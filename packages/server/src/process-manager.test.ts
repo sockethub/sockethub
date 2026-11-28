@@ -360,6 +360,50 @@ describe("ProcessManager", () => {
         sandbox.assert.called(queue.disconnect);
     });
 
+    it("commits a replacement before the old queue finishes closing", async () => {
+        maxInstancesPerIp = 1;
+        for (const session of ["s1", "s2"]) {
+            submitCredentials(session, "a", { password: "shared" });
+        }
+        const first = await manager.get("fakeplatform", "a", "s1", "10.0.0.1");
+        setAlive(first, false);
+        let release: () => void = () => {};
+        first.queue.disconnect.returns(
+            new Promise<void>((resolve) => {
+                release = resolve;
+            }),
+        );
+        // Another address restarts the shared worker. While the dead worker's
+        // queue is still closing, that address must already be charged for it.
+        const replacementPromise = manager.get("fakeplatform", "a", "s2", "10.0.0.2");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        await expect(manager.get("fakeplatform", "b", "s2", "10.0.0.2")).rejects.toThrow("per-address");
+        release();
+        const replacement = await replacementPromise;
+        expect(replacement).not.toBe(first);
+        expect(replacement.id).toBe(first.id);
+        expect(platformInstances.get(replacement.id)).toBe(replacement);
+        expect(platformInstances.size).toBe(1);
+    });
+
+    it("answers a dead worker's jobs and frees its slot when the replacement fails to start", async () => {
+        maxPlatformInstances = 1;
+        const first = await manager.get("fakeplatform", "a", "a");
+        const queue = first.queue;
+        const pending = sandbox.spy();
+        first.registerCompletedJobHandler("running-send", pending);
+        setAlive(first, false);
+        // biome-ignore lint/suspicious/noExplicitAny: private factory
+        const create = sandbox.stub(manager as any, "createPlatformInstance").throws(new Error("fork failed"));
+        await expect(manager.get("fakeplatform", "a", "a")).rejects.toThrow("fork failed");
+        sandbox.assert.calledOnce(pending);
+        expect(pending.firstCall.args[0].error).toContain("could not be restarted");
+        sandbox.assert.calledOnce(queue.shutdown);
+        expect(platformInstances.size).toBe(0);
+        create.restore();
+        await manager.get("fakeplatform", "b", "b");
+    });
+
     it("bounds concurrent actor churn per session while admitting another client", async () => {
         maxPlatformInstances = 3;
         maxInstancesPerSession = 1;

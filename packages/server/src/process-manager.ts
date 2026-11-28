@@ -244,27 +244,39 @@ class ProcessManager {
                     false,
                 );
                 if (actor !== undefined) this.assertStartRate(sessionIp, true);
-                // Disconnect only after the start is allowed. Until then the
-                // queue object is the only handle that can obliterate it.
-                await existing.releaseReplacedQueue();
             } catch (err) {
                 await existing.abandonReplacement();
                 throw err;
             }
-            pendingHandlers = existing.takePendingJobHandlers();
         } else if (!reusable && actor !== undefined) {
             // Charge only a start that is about to fork.
             this.assertStartRate(sessionIp, true);
         }
-        const platformInstance = reusable
-            ? existing
-            : this.createPlatformInstance(
-                  identifier,
-                  platform,
-                  actor,
-                  connectionScope?.scope,
-                  inheritedQueueId,
-              );
+        // Synchronous from the checks above to the map commit below, so no
+        // other start can pass the same caps in between.
+        let platformInstance: PlatformInstance;
+        try {
+            platformInstance = reusable
+                ? existing
+                : this.createPlatformInstance(
+                      identifier,
+                      platform,
+                      actor,
+                      connectionScope?.scope,
+                      inheritedQueueId,
+                  );
+        } catch (err) {
+            if (existing && !reusable) await existing.abandonReplacement();
+            throw err;
+        }
+        let released: Promise<void> | undefined;
+        if (existing && !reusable) {
+            pendingHandlers = existing.takePendingJobHandlers();
+            // Only now that the replacement exists. Until then the old queue
+            // object is the only handle that can obliterate the jobs.
+            // disconnect() drops its listeners before it first yields.
+            released = existing.releaseReplacedQueue().catch(() => undefined);
+        }
         for (const [title, handler] of pendingHandlers) {
             platformInstance.registerCompletedJobHandler(title, handler);
         }
@@ -286,6 +298,7 @@ class ProcessManager {
                 sessionId,
             );
         }
+        await released;
         return platformInstance;
     }
 
