@@ -311,6 +311,8 @@ describe("JobQueue", () => {
             sinon.assert.called(jobQueue.queue.removeAllListeners);
             sinon.assert.called(jobQueue.queue.close);
             sinon.assert.called(jobQueue.events.close);
+            sinon.assert.calledWith(jobQueue.events.removeAllListeners, "completed");
+            sinon.assert.calledWith(jobQueue.events.removeAllListeners, "failed");
             sinon.assert.notCalled(jobQueue.queue.pause);
             sinon.assert.notCalled(jobQueue.queue.obliterate);
         });

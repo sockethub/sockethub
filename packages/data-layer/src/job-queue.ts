@@ -256,6 +256,10 @@ export class JobQueue extends JobBase {
     async disconnect() {
         this.removeAllListeners();
         this.queue.removeAllListeners();
+        // Before the first await: a replacement may already share this
+        // queue, and these handlers remove the jobs whose results it reads.
+        this.events.removeAllListeners("completed");
+        this.events.removeAllListeners("failed");
         await this.queue.close();
         await this.events.close();
     }
