@@ -314,6 +314,32 @@ describe("media download", () => {
         }
     });
 
+    it("reports undici's own header and body timeouts as a timeout", async () => {
+        for (const code of ["UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"]) {
+            const cause = Object.assign(new Error("timed out"), { code });
+            // biome-ignore lint/suspicious/noExplicitAny: minimal fake session
+            const platform = new Media({ log: { debug() {} } } as any);
+            // biome-ignore lint/suspicious/noExplicitAny: test-only overrides
+            Object.assign(platform as any, {
+                fetchImpl: () =>
+                    Promise.reject(new TypeError("fetch failed", { cause })),
+            });
+            const err = await new Promise<Error | undefined>((resolve) => {
+                platform.download(
+                    {
+                        "@context": ["x"],
+                        type: "download",
+                        actor: { id: "https://example.com/", type: "website" },
+                        object: { type: "image", url: "/a.png" },
+                        // biome-ignore lint/suspicious/noExplicitAny: test job
+                    } as any,
+                    (e) => resolve(e as Error | undefined),
+                );
+            });
+            expect(err?.message).toContain("(timeout)");
+        }
+    });
+
     it("cancels a body that is still open when the deadline passes", async () => {
         let pulls = 0;
         let cancelled = false;

@@ -105,9 +105,10 @@ export default class Media implements PlatformInterface {
                 allowPrivateAddresses:
                     this.config.allowPrivateAddresses === true,
                 maxResponseBytes: maxBytes,
-                // Same budget as the job. Undici then closes a socket that
-                // stays silent after the caller has already given up.
-                timeoutMs,
+                // Backstop for a socket that stays silent after the job gave
+                // up. Undici's timers tick about once a second and can fire
+                // early, so give them a second past the job's own deadline.
+                timeoutMs: timeoutMs + 1000,
             });
         }
         return this.dispatcher;
@@ -176,7 +177,9 @@ export default class Media implements PlatformInterface {
             error.name === "TimeoutError" ||
             error.name === "AbortError" ||
             errorCause(error).name === "TimeoutError" ||
-            errorCause(error).name === "AbortError";
+            errorCause(error).name === "AbortError" ||
+            errorCause(error).code === "UND_ERR_HEADERS_TIMEOUT" ||
+            errorCause(error).code === "UND_ERR_BODY_TIMEOUT";
         let res: Response;
         try {
             try {
