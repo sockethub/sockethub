@@ -8,12 +8,15 @@ the Sockethub server this app was loaded from.
 
 The home page catalogs the examples. Once the service descriptor has loaded, a
 card whose platform is missing from it is greyed out. The sidebar keeps every
-link disabled until that answer arrives (the hint is "Checking server…").
-Afterward a missing platform is labeled "off". If discovery fails, every
-sidebar link stays disabled and is labeled "off".
+example link disabled until that answer arrives (the hint is "Checking
+server…"). Afterward a missing platform is labeled "off". If discovery fails,
+every example link stays disabled and is labeled "off". The overview, client
+guide, and source links stay available either way.
 
-Each example is a sequence of numbered steps. A later step stays locked, or
-shows what is missing, until the earlier step has succeeded. On a wide screen
+Each example is a sequence of steps. A step that depends on another stays
+locked, or shows what is missing, until that step has succeeded. Not every
+step depends on the one before it: Email can send over SMTP without fetching
+first, and CalDAV's public feed needs no account step. On a wide screen
 the activity log sits beside the steps. On a narrow screen it sits below them,
 and a dismissible pill under the header reports the latest request or reply.
 
@@ -44,7 +47,7 @@ documented in their package READMEs.
 
 ## Platform examples
 
-| Example | Route | Activities | Access |
+| Example | Route (under `/examples`) | Selected activities | Access |
 |---------|-------|------------|--------|
 | **Dummy** | `/dummy` | echo, greet, fail, throw | No account |
 | **Feeds** | `/feeds` | fetch | No account. Actor type is `feed` |
@@ -90,8 +93,10 @@ with `VITE_SOCKETHUB_URL=http://localhost:10550 bun run dev`.
 **Send fails before ready** — Wait for the socket `ready` event or call
 `await sc.ready()` before building messages (the example `send()` helper does this).
 
-**A page is marked off** — That platform is not in this server's `platforms`
-list. Enable it in `sockethub.config.json` and restart.
+**A page is marked off** — Either discovery failed (every example link is
+off), or that platform is not in this server's `platforms` list. Check that
+the server answered discovery before changing `platforms`; if it did, enable
+the platform in `sockethub.config.json` and restart.
 
 **IRC connects with TLS even if you change the port** — The page always sends
 `secure: true` (the default port is 6697). Editing the port does not turn TLS

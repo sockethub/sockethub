@@ -41,7 +41,8 @@ or `https:`, sent to push services so they can reach whoever runs the server.
 It is stored as `vapid.subject`, the name the Web Push standard gives it, and
 is needed whenever a key pair is created.
 
-The generated file lists every bundled platform except `dummy`. That platform
+The generated file lists the schema's default platforms, minus `dummy`. Web
+Push is bundled but not a default; `--write-config-webpush-enabled` adds it. That platform
 exists for tests and the examples and should not be enabled in production;
 add `@sockethub/platform-dummy` to `platforms` yourself if you want it.
 

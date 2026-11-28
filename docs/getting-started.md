@@ -40,7 +40,7 @@ server's service descriptor does not include that platform.
 
 Each page is a short sequence of steps. On a wide screen the activity log sits
 beside the steps and shows the JSON that was sent and the reply. The catalog,
-and which activity each page sends, is in the
+and the main activities each page sends, is in the
 [examples README](../packages/examples/README.md).
 
 - **Dummy**: echo, fail, throw, and greet, with nothing to configure
