@@ -703,18 +703,37 @@ describe("ScheduledDelivery.tick", () => {
         expect(skips[1]).toEqual(["id-0"]);
     });
 
-    it("does not reclaim unreadable subscriptions in the same poll", async () => {
+    it("drains past unreadable subscriptions without reclaiming them in the same poll", async () => {
+        // One and a half batches due, none readable here. A released claim
+        // is due again at once, so only the skip list keeps it from being
+        // taken a second time.
+        const due = new Set(
+            Array.from({ length: 30 }, (_value, i) => `id-${i}`),
+        );
+        const claimed: Array<string> = [];
         let claims = 0;
         const store = {
-            async claimDue(_now: number, _leaseMs: number, limit: number) {
+            async claimDue(
+                _now: number,
+                _leaseMs: number,
+                limit: number,
+                skip: Array<string> = [],
+            ) {
                 claims += 1;
-                if (claims > 2) throw new Error(`claimed ${claims} times`);
-                return Array.from({ length: limit }, (_value, i) => `id-${i}`);
+                if (claims > 3) throw new Error(`claimed ${claims} times`);
+                const ids = [...due]
+                    .filter((id) => !skip.includes(id))
+                    .slice(0, limit);
+                for (const id of ids) due.delete(id);
+                claimed.push(...ids);
+                return ids;
             },
             async loadOutcome() {
                 return { kind: "unreadable" as const };
             },
-            async releaseClaim() {},
+            async releaseClaim(id: string) {
+                due.add(id);
+            },
         };
         const scheduler = new ScheduledDelivery(
             store as unknown as ScheduleStore,
@@ -725,7 +744,9 @@ describe("ScheduledDelivery.tick", () => {
             () => NOW,
         );
         await scheduler.tick();
-        expect(claims).toBe(1);
+        expect(claims).toBe(2);
+        expect(claimed).toHaveLength(30);
+        expect(new Set(claimed).size).toBe(30);
     });
 });
 

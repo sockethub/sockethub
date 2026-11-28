@@ -393,25 +393,19 @@ export class ScheduledDelivery {
                 BATCH_SIZE,
                 this.unreadableIds(now),
             );
-            const outcomes = await Promise.all(
+            await Promise.all(
                 ids.map((id) =>
                     this.process(id, leaseUntil, now).catch((err: unknown) => {
                         // Left claimed: it comes due again when the lease ends.
                         log.warn(
                             `scheduled delivery ${id.slice(0, 8)} failed: ${errorMessage(err)}`,
                         );
-                        return "failed" as const;
                     }),
                 ),
             );
-            // A full batch of records this server cannot read would otherwise
-            // be claimed again on the next iteration, forever.
-            if (
-                ids.length < BATCH_SIZE ||
-                outcomes.some((outcome) => outcome === "unreadable")
-            ) {
-                return;
-            }
+            // Unreadable ids are in the skip list now, so the next claim
+            // moves past them instead of taking them again.
+            if (ids.length < BATCH_SIZE) return;
         }
     }
 
@@ -438,25 +432,19 @@ export class ScheduledDelivery {
         id: string,
         leaseUntil: number,
         claimedAt: number,
-    ): Promise<"ok" | "unreadable"> {
-        // Claimed again before the skip expired: hand it back without
-        // spending another lease on a record this server still cannot open.
-        if ((this.unreadableUntil.get(id) ?? 0) > claimedAt) {
-            await this.store.releaseClaim(id, leaseUntil, claimedAt);
-            return "unreadable";
-        }
+    ): Promise<void> {
         const found = await this.store.loadOutcome(id);
-        if (found.kind === "missing") return "ok";
+        if (found.kind === "missing") return;
         if (found.kind === "unreadable") {
             // The record stays. Holding the claim would keep every server
             // that has the right secret from sending it until the lease
             // ended, and this one would take it again.
             this.rememberUnreadable(id, claimedAt);
             log.warn(
-                `scheduled delivery ${id.slice(0, 8)} cannot be read with this server's secret; the claim was released`,
+                `scheduled delivery ${id.slice(0, 8)} cannot be read with this server's secret; releasing the claim`,
             );
             await this.store.releaseClaim(id, leaseUntil, claimedAt);
-            return "unreadable";
+            return;
         }
         const loaded = found.loaded;
         const started = this.now();
@@ -469,7 +457,7 @@ export class ScheduledDelivery {
             if (!(await this.store.unchanged(id, loaded))) {
                 // The app replaced or cancelled this list while an earlier
                 // message was being sent. The new list has its own wake-up.
-                return "ok";
+                return;
             }
             // Everything below is decided on the time after that read, as
             // close to the send as this process gets.
@@ -504,7 +492,7 @@ export class ScheduledDelivery {
                 log.debug(
                     `subscription ${id.slice(0, 8)} is gone; schedule removed`,
                 );
-                return "ok";
+                return;
             }
             if (outcome.status !== "retry") {
                 // Sent, or refused for good. Either way it is finished.
@@ -525,6 +513,5 @@ export class ScheduledDelivery {
             }
         }
         await this.store.save(id, loaded, remaining);
-        return "ok";
     }
 }
