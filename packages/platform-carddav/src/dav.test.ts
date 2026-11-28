@@ -159,6 +159,38 @@ describe("CardDAV client", () => {
         expect(written).toContain("PHOTO;ENCODING=b;TYPE=JPEG:aGVsbG8=\r\n");
         expect(written).toContain("X-SERVER:keep\r\n");
     });
+
+    it("removes ORG when an update sends an empty organization", async () => {
+        let written = "";
+        const fetch: DavFetch = async (_url, init) => {
+            if (init.method === "GET")
+                return new Response(
+                    "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:alice-1\r\nFN:Alice\r\nN:;Alice;;;\r\nORG;TYPE=work:Acme;Engineering\r\nEND:VCARD\r\n",
+                );
+            written = init.body?.toString() ?? "";
+            return new Response(null, {
+                status: 204,
+                headers: { etag: '"v2"' },
+            });
+        };
+        const client = new CardDavClient(
+            "https://dav.example/",
+            { token: "access-token" },
+            15_000,
+            { fetch },
+        );
+        await client.update({
+            id: "https://dav.example/books/alice/alice.vcf",
+            etag: '"v1"',
+            uid: "alice-1",
+            type: "person",
+            name: "Alice",
+            organization: "",
+        });
+        expect(written).toContain("FN:Alice\r\n");
+        expect(written).not.toMatch(/^ORG[;:]/im);
+        expect(written).not.toContain("Engineering");
+    });
 });
 
 describe("CardDAV sync", () => {

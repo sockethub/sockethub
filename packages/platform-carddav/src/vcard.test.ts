@@ -251,6 +251,14 @@ describe("vCard", () => {
         expect(body).toContain("https://example.test/alice.jpg");
     });
 
+    it("removes organization and nickname when the update sends them empty", () => {
+        const body = rewrite({ organization: "", nickname: "" });
+        expect(body).not.toContain("ORG");
+        expect(body).not.toContain("Engineering");
+        expect(body).not.toContain("NICKNAME");
+        expect(body).toContain("PHOTO;ENCODING=b;TYPE=JPEG:aGVsbG8=");
+    });
+
     it("drops inline photos when the client changes photo URLs", () => {
         const body = rewrite({
             photoUrls: ["https://example.test/new.jpg"],
