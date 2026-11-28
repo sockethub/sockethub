@@ -306,7 +306,7 @@ function replaceOrganizationName(line: string, name: string): string {
  * so echoing those values used to delete departments, collapse nickname
  * lists, and drop inline photos. Replay the server's line when the client
  * sent the same parsed value back, and keep the rest of ORG when only the
- * organization name changed.
+ * organization name changed. An empty organization removes ORG entirely.
  */
 export function prepareVCardUpdate(
     input: ContactInput,
@@ -318,7 +318,7 @@ export function prepareVCardUpdate(
 } {
     const record = originalLines.get(stored);
     const retainedLines: { organization?: string; nickname?: string } = {};
-    if (record?.organization && input.organization !== undefined) {
+    if (record?.organization && input.organization) {
         retainedLines.organization =
             input.organization === stored.organization
                 ? assertRetained(record.organization, "ORG")
