@@ -217,6 +217,11 @@ export class ScheduledDelivery {
         string,
         { start: number; count: number }
     >();
+    /**
+     * Subscriptions this server could not decrypt, and when it may try them
+     * again. A wrong secret would otherwise reclaim them on every poll.
+     */
+    private readonly unreadableUntil = new Map<string, number>();
 
     constructor(
         private readonly store: ScheduleStore,
@@ -380,14 +385,17 @@ export class ScheduledDelivery {
     /** Send everything that is due now. Runs on a timer; public for tests. */
     async tick(): Promise<void> {
         while (!this.stopped) {
+            const now = this.now();
+            const leaseUntil = now + LEASE_MS;
             const ids = await this.store.claimDue(
-                this.now(),
+                now,
                 LEASE_MS,
                 BATCH_SIZE,
+                this.unreadableIds(now),
             );
             await Promise.all(
                 ids.map((id) =>
-                    this.process(id).catch((err: unknown) => {
+                    this.process(id, leaseUntil, now).catch((err: unknown) => {
                         // Left claimed: it comes due again when the lease ends.
                         log.warn(
                             `scheduled delivery ${id.slice(0, 8)} failed: ${errorMessage(err)}`,
@@ -395,13 +403,50 @@ export class ScheduledDelivery {
                     }),
                 ),
             );
+            // Unreadable ids are in the skip list now, so the next claim
+            // moves past them instead of taking them again.
             if (ids.length < BATCH_SIZE) return;
         }
     }
 
-    private async process(id: string): Promise<void> {
-        const loaded = await this.store.load(id);
-        if (!loaded) return;
+    /**
+     * Subscriptions this server failed to decrypt and may not claim again
+     * yet. Expired entries are dropped here, which caps the map at however
+     * many are still inside the skip window.
+     */
+    private unreadableIds(now: number): Array<string> {
+        const skip: Array<string> = [];
+        for (const [id, until] of this.unreadableUntil) {
+            if (until > now) skip.push(id);
+            else this.unreadableUntil.delete(id);
+        }
+        return skip;
+    }
+
+    /** Skip `id` until the lease would have ended, then try once more. */
+    private rememberUnreadable(id: string, now: number): void {
+        this.unreadableUntil.set(id, now + LEASE_MS);
+    }
+
+    private async process(
+        id: string,
+        leaseUntil: number,
+        claimedAt: number,
+    ): Promise<void> {
+        const found = await this.store.loadOutcome(id);
+        if (found.kind === "missing") return;
+        if (found.kind === "unreadable") {
+            // The record stays. Holding the claim would keep every server
+            // that has the right secret from sending it until the lease
+            // ended, and this one would take it again.
+            this.rememberUnreadable(id, claimedAt);
+            log.warn(
+                `scheduled delivery ${id.slice(0, 8)} cannot be read with this server's secret; releasing the claim`,
+            );
+            await this.store.releaseClaim(id, leaseUntil, claimedAt);
+            return;
+        }
+        const loaded = found.loaded;
         const started = this.now();
         const remaining: Array<ScheduledMessage> = [];
         for (const message of loaded.record.messages) {
