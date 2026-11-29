@@ -281,6 +281,17 @@ export class JobQueue extends JobBase {
         }
         this.log.debug(`completed ${job.data.title} ${job.data.msg.type}`);
         this.emit("completed", job.data, returnvalue);
+        // Cleanup is not waited on by settleResults(): the result is
+        // already delivered, and a slow Redis call must not hold up a
+        // replacement.
+        void this.removeResult(job, jobId, eventId);
+    }
+
+    private async removeResult(
+        job: JobDecrypted,
+        jobId: string,
+        eventId: string,
+    ): Promise<void> {
         // The result is handed off. Both the job and this event hold a
         // copy of it, which would otherwise stay in Redis for
         // `removeOnComplete`'s five minutes and until 10,000 later events

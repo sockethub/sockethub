@@ -1281,6 +1281,44 @@ describe("PlatformInstance", () => {
                 // Queue must be paused
                 sinon.assert.calledOnce(queueMock.pause);
             });
+
+            test("a replaced worker's late credential failure leaves the shared queue running", async () => {
+                const TestPlatformInstance = getTestPlatformInstanceClass();
+                pi = new TestPlatformInstance({
+                    identifier: "test-platform-id",
+                    platform: "xmpp",
+                    parentId: "test-parent",
+                    actor: "testuser@localhost",
+                });
+                pi.queue = queueMock;
+                pi.process = processMock;
+                pi.config = {
+                    persist: true,
+                    initialized: false,
+                    requireCredentials: ["connect"],
+                };
+                const callback = sandbox.stub();
+                pi.registerCompletedJobHandler("xmpp-1", callback);
+                pi.markReplaced();
+
+                await pi.handleJobResult(
+                    "failed",
+                    {
+                        sessionId: "session123",
+                        msg: {
+                            type: "connect",
+                            actor: { id: "testuser@localhost", type: "person" },
+                        },
+                        title: "xmpp-1",
+                    },
+                    "connection failed",
+                );
+
+                // The replacement shares this queue; pausing it would make
+                // every later add() fail with "queue closed".
+                sinon.assert.notCalled(queueMock.pause);
+                sinon.assert.calledOnce(callback);
+            });
         });
     });
 });
