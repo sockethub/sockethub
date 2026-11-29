@@ -91,6 +91,12 @@ export class JobQueue extends JobBase {
      */
     private readonly generation = randomBytes(4).toString("hex");
     private initialized = false;
+    /**
+     * Completions already being read. A replacement has to let these finish
+     * before it drops the listeners they emit on: its own event stream starts
+     * at the end and will not see a result this handler then deletes.
+     */
+    private readonly settlingResults = new Set<Promise<void>>();
 
     /**
      * Creates a new JobQueue instance.
@@ -143,46 +149,23 @@ export class JobQueue extends JobBase {
             this.log.warn(`events error: ${err.message}`);
         });
 
-        this.events.on("completed", async ({ jobId, returnvalue }, eventId) => {
-            const job = await this.getJob(jobId);
-            if (!job) {
-                this.log.debug(`completed job ${jobId} (already removed)`);
-                return;
-            }
-            this.log.debug(`completed ${job.data.title} ${job.data.msg.type}`);
-            this.emit("completed", job.data, returnvalue);
-            // The result is handed off. Both the job and this event hold a
-            // copy of it, which would otherwise stay in Redis for
-            // `removeOnComplete`'s five minutes and until 10,000 later events
-            // trim the stream.
-            await job.remove().catch((err: unknown) => {
-                this.log.debug(
-                    `could not remove completed job ${jobId}: ${err}`,
-                );
-            });
-            await this.queue.client
-                .then((client) => client.xdel(this.queue.keys.events, eventId))
-                .catch((err: unknown) => {
-                    this.log.debug(
-                        `could not delete completed event for job ${jobId}: ${err}`,
-                    );
-                });
+        this.bindResultEvents();
+        this.log.info("initialized");
+    }
+
+    /** Read completions and failures onto this queue's own listeners. */
+    private bindResultEvents(): void {
+        this.events.on("completed", (payload, eventId) => {
+            this.trackResult(
+                this.onCompleted(payload.jobId, payload.returnvalue, eventId),
+            );
         });
 
-        this.events.on("failed", async ({ jobId, failedReason }) => {
-            const job = await this.getJob(jobId);
-            if (!job) {
-                this.log.debug(
-                    `failed job ${jobId} (already removed): ${failedReason}`,
-                );
-                return;
-            }
-            this.log.warn(
-                `failed ${job.data.title} ${job.data.msg.type}: ${failedReason}`,
+        this.events.on("failed", (payload) => {
+            this.trackResult(
+                this.onFailed(payload.jobId, payload.failedReason),
             );
-            this.emit("failed", job.data, failedReason);
         });
-        this.log.info("initialized");
     }
 
     /**
@@ -247,6 +230,21 @@ export class JobQueue extends JobBase {
     }
 
     /**
+     * Stop reading new results and wait for one already in flight to be
+     * emitted. Call this before moving completion callbacks off this queue:
+     * {@link disconnect} drops the listeners the handler emits on, and a
+     * replacement stream starts at the end, so it never sees the result this
+     * handler then deletes.
+     */
+    async settleResults(): Promise<void> {
+        this.events.removeAllListeners("completed");
+        this.events.removeAllListeners("failed");
+        while (this.settlingResults.size > 0) {
+            await Promise.allSettled([...this.settlingResults]);
+        }
+    }
+
+    /**
      * Closes this queue's connections without pausing or obliterating the
      * underlying Redis queue. The queue name is derived from the platform
      * instance identifier, so a replacement instance for the same identifier
@@ -254,14 +252,63 @@ export class JobQueue extends JobBase {
      * and must keep accepting and processing jobs.
      */
     async disconnect() {
+        // Emit a result already being read before its listeners go away.
+        // The handler deletes that result, and a replacement stream starts
+        // at the end, so nobody else will see it.
+        await this.settleResults();
         this.removeAllListeners();
         this.queue.removeAllListeners();
-        // Before the first await: a replacement may already share this
-        // queue, and these handlers remove the jobs whose results it reads.
-        this.events.removeAllListeners("completed");
-        this.events.removeAllListeners("failed");
         await this.queue.close();
         await this.events.close();
+    }
+
+    private trackResult(work: Promise<void>): void {
+        const tracked = work.finally(() => {
+            this.settlingResults.delete(tracked);
+        });
+        this.settlingResults.add(tracked);
+    }
+
+    private async onCompleted(
+        jobId: string,
+        returnvalue: unknown,
+        eventId: string,
+    ): Promise<void> {
+        const job = await this.getJob(jobId);
+        if (!job) {
+            this.log.debug(`completed job ${jobId} (already removed)`);
+            return;
+        }
+        this.log.debug(`completed ${job.data.title} ${job.data.msg.type}`);
+        this.emit("completed", job.data, returnvalue);
+        // The result is handed off. Both the job and this event hold a
+        // copy of it, which would otherwise stay in Redis for
+        // `removeOnComplete`'s five minutes and until 10,000 later events
+        // trim the stream.
+        await job.remove().catch((err: unknown) => {
+            this.log.debug(`could not remove completed job ${jobId}: ${err}`);
+        });
+        await this.queue.client
+            .then((client) => client.xdel(this.queue.keys.events, eventId))
+            .catch((err: unknown) => {
+                this.log.debug(
+                    `could not delete completed event for job ${jobId}: ${err}`,
+                );
+            });
+    }
+
+    private async onFailed(jobId: string, failedReason: string): Promise<void> {
+        const job = await this.getJob(jobId);
+        if (!job) {
+            this.log.debug(
+                `failed job ${jobId} (already removed): ${failedReason}`,
+            );
+            return;
+        }
+        this.log.warn(
+            `failed ${job.data.title} ${job.data.msg.type}: ${failedReason}`,
+        );
+        this.emit("failed", job.data, failedReason);
     }
 
     private async getJob(jobId: string): Promise<JobDecrypted> {

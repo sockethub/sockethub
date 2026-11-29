@@ -360,6 +360,30 @@ describe("ProcessManager", () => {
         sandbox.assert.called(queue.disconnect);
     });
 
+    it("delivers an in-flight result before moving the dead worker's callbacks", async () => {
+        const first = await manager.get("fakeplatform", "a", "a");
+        const pending = sandbox.spy();
+        first.registerCompletedJobHandler("running-send", pending);
+        setAlive(first, false);
+        const order: Array<string> = [];
+        first.queue.settleResults = sandbox.stub().callsFake(async () => {
+            order.push("settle");
+            // The callback must still be here: the result handler emits on
+            // this instance, and the replacement never reads the old event.
+            expect(first.completedJobHandlers.has("running-send")).toBe(true);
+        });
+        first.queue.disconnect = sandbox.stub().callsFake(async () => {
+            order.push("disconnect");
+        });
+        const replacement = await manager.get("fakeplatform", "a", "a");
+        expect(order).toEqual(["settle", "disconnect"]);
+        expect(replacement).not.toBe(first);
+        expect(replacement.completedJobHandlers.get("running-send")).toBe(
+            pending,
+        );
+        sinon.assert.notCalled(pending);
+    });
+
     it("commits a replacement before the old queue finishes closing", async () => {
         maxInstancesPerIp = 1;
         for (const session of ["s1", "s2"]) {

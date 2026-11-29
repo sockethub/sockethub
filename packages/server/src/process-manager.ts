@@ -230,6 +230,13 @@ class ProcessManager {
             inheritedQueueId = existing.queueId;
             existing.markReplaced();
             await existing.shutdown();
+            // A completion already awaiting its job record emits on this
+            // queue. The replacement's event stream starts at the end and
+            // will not see it, and disconnect() drops the listener, so the
+            // handler would then delete the result with nobody waiting.
+            // Deliver it now, while the callback is still registered here.
+            // The slot stays taken across this yield, as it did for shutdown.
+            await existing.settleQueueResults();
             try {
                 // Still rechecked: a start that removed this entry (or a
                 // per-session / per-address cap) can make the replacement
@@ -274,7 +281,7 @@ class ProcessManager {
             pendingHandlers = existing.takePendingJobHandlers();
             // Only now that the replacement exists. Until then the old queue
             // object is the only handle that can obliterate the jobs.
-            // disconnect() drops its listeners before it first yields.
+            // An in-flight result was delivered before the callbacks moved.
             released = existing.releaseReplacedQueue().catch(() => undefined);
         }
         for (const [title, handler] of pendingHandlers) {

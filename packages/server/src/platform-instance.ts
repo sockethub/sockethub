@@ -371,6 +371,15 @@ export default class PlatformInstance {
      * Drop the Redis connection kept across a committed handoff. The jobs
      * stay; the replacement opens its own connection to the same queue.
      */
+    /**
+     * Deliver a result this queue is already reading, before its callbacks
+     * move to a replacement. The replacement's event stream starts at the
+     * end, and disconnect() drops the listener that would have reported it.
+     */
+    public settleQueueResults(): Promise<void> {
+        return this.queue?.settleResults?.() ?? Promise.resolve();
+    }
+
     public async releaseReplacedQueue(): Promise<void> {
         // Clear the reference only after disconnect succeeds. A failure leaves
         // the queue in place so abandonReplacement can still obliterate it.

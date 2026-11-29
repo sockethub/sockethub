@@ -1,3 +1,4 @@
+import EventEmitter from "node:events";
 import { expect } from "chai";
 import * as sinon from "sinon";
 
@@ -315,6 +316,64 @@ describe("JobQueue", () => {
             sinon.assert.calledWith(jobQueue.events.removeAllListeners, "failed");
             sinon.assert.notCalled(jobQueue.queue.pause);
             sinon.assert.notCalled(jobQueue.queue.obliterate);
+        });
+
+        it("emits an in-flight completion before it drops listeners", async () => {
+            let release: (job: unknown) => void = () => {};
+            const pending = new Promise((resolve) => {
+                release = resolve;
+            });
+            const job = {
+                data: {
+                    title: "irc-1",
+                    msg: { type: "send" },
+                    sessionId: "socket-1",
+                },
+                remove: sandbox.stub().resolves(),
+            };
+            jobQueue.queue.getJob.returns(pending);
+            jobQueue.queue.client = Promise.resolve({
+                xdel: sandbox.stub().resolves(),
+            });
+            jobQueue.queue.keys = { events: "bull:events" };
+            cryptoMocks.decrypt.returns({ type: "send" });
+            let completed: (
+                payload: { jobId: string; returnvalue: unknown },
+                eventId: string,
+            ) => void = () => {};
+            jobQueue.events.on = sandbox
+                .stub()
+                .callsFake(
+                    (
+                        event: string,
+                        handler: (
+                            payload: { jobId: string; returnvalue: unknown },
+                            eventId: string,
+                        ) => void,
+                    ) => {
+                        if (event === "completed") completed = handler;
+                    },
+                );
+            // The test double replaces init(), so bind the real handlers now.
+            jobQueue.bindResultEvents();
+            const delivered = sandbox.stub();
+            jobQueue.emit = EventEmitter.prototype.emit;
+            jobQueue.on("completed", delivered);
+            jobQueue.queue.removeAllListeners = sandbox.stub().callsFake((event?: string) => {
+                // The queue and the event stream are one mock. Dropping the
+                // stream listeners happens before the result is emitted;
+                // dropping this queue's own listeners must happen after.
+                if (event) return;
+                sinon.assert.calledOnce(delivered);
+            });
+            completed({ jobId: "job-1", returnvalue: "ok" }, "10-0");
+            const closing = jobQueue.disconnect();
+            await Promise.resolve();
+            sinon.assert.notCalled(delivered);
+            release(job);
+            await closing;
+            sinon.assert.calledOnce(delivered);
+            sinon.assert.calledWithExactly(jobQueue.queue.removeAllListeners);
         });
 
         it("propagates errors from the underlying connection close", async () => {
