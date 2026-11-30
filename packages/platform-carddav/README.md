@@ -168,6 +168,15 @@ writing. Unknown properties and parameters from the authoritative stored card
 are retained, preventing an application from accidentally erasing data it does
 not understand.
 
+`organization` is only the first part of the stored `ORG` line. A query
+returns that name; a department or other unit after the semicolon stays on
+the card and is not in the response. Sending the queried name back keeps the
+whole line, parameters included, so `ORG;TYPE=work:Acme;Engineering` stays as
+stored. A different non-empty name replaces just that first part, so `Other`
+writes `ORG;TYPE=work:Other;Engineering`. An empty string removes the whole
+line, units included, the same as leaving `organization` out. `""` does not
+leave `ORG;TYPE=work:;Engineering`.
+
 Only HTTP(S) `PHOTO` URIs appear as `photoUrls`. CardDAV never downloads those
 images. Existing inline photos are hidden from responses and preserved during
 updates. Supplying `photoUrls` explicitly replaces all stored photos; an empty
