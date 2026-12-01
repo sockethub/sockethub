@@ -562,6 +562,153 @@ describe("ScheduledDelivery.tick", () => {
         expect(store.due.get(ENDPOINT)).toBe(NOW + HOUR);
     });
 
+    it("does not send again a message a schedule update puts back while it is in flight", async () => {
+        const store = new MemoryStore();
+        const clock = { now: NOW };
+        const sent: Array<string> = [];
+        const scheduler: ScheduledDelivery = new ScheduledDelivery(
+            store as unknown as ScheduleStore,
+            async (_endpoint, message) => {
+                sent.push(message.content);
+                if (message.content === "DUE") {
+                    // The app saves its list, including the message that is
+                    // being sent right now and one new reminder.
+                    await scheduler.schedule(
+                        schedule([
+                            { deliverAt: at(DUE), content: "DUE" },
+                            { deliverAt: at(HOUR), content: "LATER" },
+                            { deliverAt: at(2 * HOUR), content: "NEW" },
+                        ]),
+                    );
+                }
+                return { status: "accepted" };
+            },
+            limits,
+            () => clock.now,
+        );
+        await scheduler.schedule(
+            schedule([
+                { deliverAt: at(DUE), content: "DUE" },
+                { deliverAt: at(HOUR), content: "LATER" },
+            ]),
+        );
+        clock.now = NOW + DUE;
+        await scheduler.tick();
+
+        expect(sent).toEqual(["DUE"]);
+        expect(store.records.get(ENDPOINT)?.map((m) => m.content)).toEqual([
+            "LATER",
+            "NEW",
+        ]);
+
+        await scheduler.tick();
+        expect(sent).toEqual(["DUE"]);
+    });
+
+    it("leaves the rest of a replaced list for the next poll after a send", async () => {
+        const store = new MemoryStore();
+        const clock = { now: NOW };
+        const sent: Array<string> = [];
+        const scheduler: ScheduledDelivery = new ScheduledDelivery(
+            store as unknown as ScheduleStore,
+            async (_endpoint, message) => {
+                sent.push(message.content);
+                if (message.content === "ONE") {
+                    await scheduler.schedule(
+                        schedule([
+                            { deliverAt: at(DUE), content: "ONE" },
+                            { deliverAt: at(DUE), content: "TWO" },
+                            { deliverAt: at(HOUR), content: "NEW" },
+                        ]),
+                    );
+                }
+                return { status: "accepted" };
+            },
+            limits,
+            () => clock.now,
+        );
+        await scheduler.schedule(
+            schedule([
+                { deliverAt: at(DUE), content: "ONE" },
+                { deliverAt: at(DUE), content: "TWO" },
+            ]),
+        );
+        clock.now = NOW + DUE;
+        await scheduler.tick();
+        expect(sent).toEqual(["ONE"]);
+        expect(store.records.get(ENDPOINT)?.map((m) => m.content)).toEqual([
+            "TWO",
+            "NEW",
+        ]);
+
+        await scheduler.tick();
+        expect(sent).toEqual(["ONE", "TWO"]);
+        expect(store.records.get(ENDPOINT)?.map((m) => m.content)).toEqual([
+            "NEW",
+        ]);
+    });
+
+    it("keeps a retry delay when a schedule update lands during the send", async () => {
+        const store = new MemoryStore();
+        const clock = { now: NOW };
+        const sent: Array<string> = [];
+        const scheduler: ScheduledDelivery = new ScheduledDelivery(
+            store as unknown as ScheduleStore,
+            async (_endpoint, message) => {
+                sent.push(message.content);
+                await scheduler.schedule(
+                    schedule([
+                        { deliverAt: at(DUE), content: "DUE" },
+                        { deliverAt: at(HOUR), content: "NEW" },
+                    ]),
+                );
+                return { status: "retry" };
+            },
+            limits,
+            () => clock.now,
+        );
+        await scheduler.schedule(
+            schedule([{ deliverAt: at(DUE), content: "DUE" }]),
+        );
+        clock.now = NOW + DUE;
+        await scheduler.tick();
+
+        expect(sent).toEqual(["DUE"]);
+        expect(store.records.get(ENDPOINT)?.[0]).toMatchObject({
+            content: "DUE",
+            attempts: 1,
+            retryAt: NOW + DUE + MINUTE,
+        });
+        expect(store.due.get(ENDPOINT)).toBe(NOW + DUE + MINUTE);
+
+        await scheduler.tick();
+        expect(sent).toEqual(["DUE"]);
+    });
+
+    it("removes a schedule a client replaces after the subscription is gone", async () => {
+        const store = new MemoryStore();
+        const clock = { now: NOW };
+        const scheduler: ScheduledDelivery = new ScheduledDelivery(
+            store as unknown as ScheduleStore,
+            async () => {
+                await scheduler.schedule(
+                    schedule([{ deliverAt: at(HOUR), content: "NEW" }]),
+                );
+                return { status: "gone" };
+            },
+            limits,
+            () => clock.now,
+        );
+        await scheduler.schedule(
+            schedule([{ deliverAt: at(DUE), content: "DUE" }]),
+        );
+        clock.now = NOW + DUE;
+        await scheduler.tick();
+
+        expect(store.records.size).toBe(0);
+        expect(store.due.size).toBe(0);
+    });
+
     it("starts no further send once it has been stopped", async () => {
         const store = new MemoryStore();
         const clock = { now: NOW };

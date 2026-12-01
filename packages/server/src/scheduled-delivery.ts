@@ -13,6 +13,7 @@
  * isolation and the per-boot queue encryption stay as they are.
  */
 import {
+    type LoadedSchedule,
     nextAttempt,
     type ScheduledMessage,
     type ScheduleStore,
@@ -182,6 +183,17 @@ export function createQueueDeliver(
  * is still pending, and then exactly as stored, retry state included. One
  * that has been dealt with is not sent a second time.
  */
+/** Identity of a scheduled message, ignoring retry bookkeeping. */
+function sameMessage(a: ScheduledMessage, b: ScheduledMessage): boolean {
+    return (
+        a.deliverAt === b.deliverAt &&
+        a.content === b.content &&
+        a.ttl === b.ttl &&
+        a.urgency === b.urgency &&
+        a.topic === b.topic
+    );
+}
+
 function merge(
     wanted: Array<ScheduledMessage>,
     pending: Array<ScheduledMessage>,
@@ -194,18 +206,48 @@ function merge(
             messages.push(message);
             continue;
         }
-        const index = waiting.findIndex(
-            (stored) =>
-                stored.deliverAt === message.deliverAt &&
-                stored.content === message.content &&
-                stored.ttl === message.ttl &&
-                stored.urgency === message.urgency &&
-                stored.topic === message.topic,
+        const index = waiting.findIndex((stored) =>
+            sameMessage(stored, message),
         );
         // Each stored message answers for one submitted item.
         if (index >= 0) messages.push(...waiting.splice(index, 1));
     }
     return messages;
+}
+
+/**
+ * Take messages this pass already dealt with out of a list that replaced
+ * the one it was working from. One finished message removes one stored
+ * copy, so two identical reminders are not both dropped when only one
+ * was sent. A retry is written onto the matching copy that is still there.
+ */
+function applyOutcome(
+    messages: Array<ScheduledMessage>,
+    finished: Array<ScheduledMessage>,
+    retries: Array<ScheduledMessage>,
+): Array<ScheduledMessage> {
+    const pendingFinished = [...finished];
+    const pendingRetries = [...retries];
+    const result: Array<ScheduledMessage> = [];
+    for (const stored of messages) {
+        const done = pendingFinished.findIndex((item) =>
+            sameMessage(stored, item),
+        );
+        if (done >= 0) {
+            pendingFinished.splice(done, 1);
+            continue;
+        }
+        const retry = pendingRetries.findIndex((item) =>
+            sameMessage(stored, item),
+        );
+        if (retry >= 0) {
+            result.push(pendingRetries[retry]);
+            pendingRetries.splice(retry, 1);
+            continue;
+        }
+        result.push(stored);
+    }
+    return result;
 }
 
 export class ScheduledDelivery {
@@ -449,6 +491,12 @@ export class ScheduledDelivery {
         const loaded = found.loaded;
         const started = this.now();
         const remaining: Array<ScheduledMessage> = [];
+        // Messages this pass has already settled. A client can replace the
+        // list while a send is in flight, and that write keeps a due message
+        // it still sees pending. These have to be taken back out, or the
+        // next poll sends it again.
+        const finished: Array<ScheduledMessage> = [];
+        const retries: Array<ScheduledMessage> = [];
         for (const message of loaded.record.messages) {
             if (nextAttempt(message) > this.now()) {
                 remaining.push(message);
@@ -456,7 +504,9 @@ export class ScheduledDelivery {
             }
             if (!(await this.store.unchanged(id, loaded))) {
                 // The app replaced or cancelled this list while an earlier
-                // message was being sent. The new list has its own wake-up.
+                // message was being sent. The new list has its own wake-up
+                // for whatever it still contains.
+                await this.commitOutcome(id, finished, retries);
                 return;
             }
             // Everything below is decided on the time after that read, as
@@ -467,6 +517,7 @@ export class ScheduledDelivery {
             const expires = message.deliverAt + window * 1000;
             if (now > expires) {
                 // Too late to be worth showing, e.g. after a long outage.
+                finished.push(message);
                 continue;
             }
             if (this.stopped || now - started > LEASE_MS / 2) {
@@ -488,7 +539,7 @@ export class ScheduledDelivery {
             );
             if (outcome.status === "gone") {
                 // The subscription no longer exists; nothing can reach it.
-                await this.store.save(id, loaded, []);
+                await this.erase(id, loaded);
                 log.debug(
                     `subscription ${id.slice(0, 8)} is gone; schedule removed`,
                 );
@@ -496,6 +547,7 @@ export class ScheduledDelivery {
             }
             if (outcome.status !== "retry") {
                 // Sent, or refused for good. Either way it is finished.
+                finished.push(message);
                 continue;
             }
             const attempts = (message.attempts ?? 0) + 1;
@@ -509,9 +561,71 @@ export class ScheduledDelivery {
                     ),
                 );
             if (retryAt <= expires) {
-                remaining.push({ ...message, attempts, retryAt });
+                const updated = { ...message, attempts, retryAt };
+                remaining.push(updated);
+                retries.push(updated);
+            } else {
+                finished.push(message);
             }
         }
-        await this.store.save(id, loaded, remaining);
+        if (!(await this.store.save(id, loaded, remaining))) {
+            await this.commitOutcome(id, finished, retries);
+        }
+    }
+
+    /**
+     * The record was replaced while this pass was sending. Remove messages
+     * already delivered or dropped, and keep a retry on the copy the new
+     * list still has. Anything else in the new list is the client's.
+     */
+    private async commitOutcome(
+        id: string,
+        finished: Array<ScheduledMessage>,
+        retries: Array<ScheduledMessage>,
+    ): Promise<void> {
+        if (finished.length === 0 && retries.length === 0) return;
+        for (let attempt = 0; attempt < SCHEDULE_WRITE_ATTEMPTS; attempt++) {
+            const found = await this.store.loadOutcome(id);
+            if (found.kind !== "ready") return;
+            const loaded = found.loaded;
+            const messages = applyOutcome(
+                loaded.record.messages,
+                finished,
+                retries,
+            );
+            if (
+                JSON.stringify(messages) ===
+                JSON.stringify(loaded.record.messages)
+            ) {
+                return;
+            }
+            if (await this.store.save(id, loaded, messages)) return;
+        }
+        log.warn(
+            `scheduled delivery ${id.slice(0, 8)} changed during send; a delivered message may be sent again`,
+        );
+    }
+
+    /**
+     * Delete a schedule whose subscription is gone. A client can write a new
+     * list while that answer is in flight; the endpoint is dead either way,
+     * so the replacement is removed too.
+     */
+    private async erase(id: string, loaded: LoadedSchedule): Promise<void> {
+        let current: LoadedSchedule | undefined = loaded;
+        for (
+            let attempt = 0;
+            attempt < SCHEDULE_WRITE_ATTEMPTS && current;
+            attempt++
+        ) {
+            if (await this.store.save(id, current, [])) return;
+            const found = await this.store.loadOutcome(id);
+            current = found.kind === "ready" ? found.loaded : undefined;
+        }
+        if (current) {
+            log.warn(
+                `scheduled delivery ${id.slice(0, 8)} is gone but its schedule could not be removed`,
+            );
+        }
     }
 }
