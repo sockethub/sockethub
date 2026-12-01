@@ -177,12 +177,6 @@ export function createQueueDeliver(
         });
 }
 
-/**
- * The list to store for a `schedule` request. Sending the same list again
- * must change nothing, so a message whose time has passed is kept only if it
- * is still pending, and then exactly as stored, retry state included. One
- * that has been dealt with is not sent a second time.
- */
 /** Identity of a scheduled message, ignoring retry bookkeeping. */
 function sameMessage(a: ScheduledMessage, b: ScheduledMessage): boolean {
     return (
@@ -194,6 +188,12 @@ function sameMessage(a: ScheduledMessage, b: ScheduledMessage): boolean {
     );
 }
 
+/**
+ * The list to store for a `schedule` request. Sending the same list again
+ * must change nothing, so a message whose time has passed is kept only if it
+ * is still pending, and then exactly as stored, retry state included. One
+ * that has been dealt with is not sent a second time.
+ */
 function merge(
     wanted: Array<ScheduledMessage>,
     pending: Array<ScheduledMessage>,
