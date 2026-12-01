@@ -231,8 +231,13 @@ function applyOutcome(
     const pending = [...settled];
     const result: Array<ScheduledMessage> = [];
     for (const stored of messages) {
-        const index = pending.findIndex((item) =>
-            sameMessage(stored, item.message),
+        // `merge` keeps a due copy exactly as stored, so retry state tells
+        // a copy this pass sent apart from an identical one still waiting.
+        const index = pending.findIndex(
+            (item) =>
+                sameMessage(stored, item.message) &&
+                stored.attempts === item.message.attempts &&
+                stored.retryAt === item.message.retryAt,
         );
         if (index < 0) {
             result.push(stored);

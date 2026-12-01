@@ -720,6 +720,35 @@ describe("ScheduledDelivery.tick", () => {
         });
     });
 
+    it("keeps a backed-off copy when a schedule update lands while an identical one is sent", async () => {
+        const store = new MemoryStore();
+        const clock = { now: NOW };
+        const scheduler: ScheduledDelivery = new ScheduledDelivery(
+            store as unknown as ScheduleStore,
+            async () => {
+                await scheduler.schedule(
+                    schedule([{ deliverAt: at(DUE), content: "DUE" }]),
+                );
+                return { status: "accepted" };
+            },
+            limits,
+            () => clock.now,
+        );
+        await scheduler.schedule(
+            schedule([
+                { deliverAt: at(DUE), content: "DUE" },
+                { deliverAt: at(DUE), content: "DUE" },
+            ]),
+        );
+        const [first, second] = store.records.get(ENDPOINT) ?? [];
+        const backedOff = { ...first, attempts: 1, retryAt: NOW + HOUR };
+        store.records.set(ENDPOINT, [backedOff, second]);
+        clock.now = NOW + DUE;
+        await scheduler.tick();
+
+        expect(store.records.get(ENDPOINT)).toEqual([backedOff]);
+    });
+
     it("removes a schedule a client replaces after the subscription is gone", async () => {
         const store = new MemoryStore();
         const clock = { now: NOW };
