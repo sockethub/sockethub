@@ -38,7 +38,7 @@
   "private": true,
   "resolutions": {
     "node-fetch": "3.3.2",
-    "engine.io": "6.6.8",
+    "engine.io": "6.6.13",
     "socket.io": "4.8.3"
   },
   "scripts": {
