@@ -215,37 +215,31 @@ function merge(
     return messages;
 }
 
+/** A message this pass dealt with; `retry` is its updated copy, if any. */
+type Settled = { message: ScheduledMessage; retry?: ScheduledMessage };
+
 /**
  * Take messages this pass already dealt with out of a list that replaced
- * the one it was working from. One finished message removes one stored
- * copy, so two identical reminders are not both dropped when only one
+ * the one it was working from. Outcomes are applied in send order, one per
+ * stored copy, so two identical reminders are not both dropped when only one
  * was sent. A retry is written onto the matching copy that is still there.
  */
 function applyOutcome(
     messages: Array<ScheduledMessage>,
-    finished: Array<ScheduledMessage>,
-    retries: Array<ScheduledMessage>,
+    settled: Array<Settled>,
 ): Array<ScheduledMessage> {
-    const pendingFinished = [...finished];
-    const pendingRetries = [...retries];
+    const pending = [...settled];
     const result: Array<ScheduledMessage> = [];
     for (const stored of messages) {
-        const done = pendingFinished.findIndex((item) =>
-            sameMessage(stored, item),
+        const index = pending.findIndex((item) =>
+            sameMessage(stored, item.message),
         );
-        if (done >= 0) {
-            pendingFinished.splice(done, 1);
+        if (index < 0) {
+            result.push(stored);
             continue;
         }
-        const retry = pendingRetries.findIndex((item) =>
-            sameMessage(stored, item),
-        );
-        if (retry >= 0) {
-            result.push(pendingRetries[retry]);
-            pendingRetries.splice(retry, 1);
-            continue;
-        }
-        result.push(stored);
+        const [outcome] = pending.splice(index, 1);
+        if (outcome.retry) result.push(outcome.retry);
     }
     return result;
 }
@@ -495,8 +489,7 @@ export class ScheduledDelivery {
         // list while a send is in flight, and that write keeps a due message
         // it still sees pending. These have to be taken back out, or the
         // next poll sends it again.
-        const finished: Array<ScheduledMessage> = [];
-        const retries: Array<ScheduledMessage> = [];
+        const settled: Array<Settled> = [];
         for (const message of loaded.record.messages) {
             if (nextAttempt(message) > this.now()) {
                 remaining.push(message);
@@ -506,7 +499,7 @@ export class ScheduledDelivery {
                 // The app replaced or cancelled this list while an earlier
                 // message was being sent. The new list has its own wake-up
                 // for whatever it still contains.
-                await this.commitOutcome(id, finished, retries);
+                await this.commitOutcome(id, settled);
                 return;
             }
             // Everything below is decided on the time after that read, as
@@ -517,7 +510,7 @@ export class ScheduledDelivery {
             const expires = message.deliverAt + window * 1000;
             if (now > expires) {
                 // Too late to be worth showing, e.g. after a long outage.
-                finished.push(message);
+                settled.push({ message });
                 continue;
             }
             if (this.stopped || now - started > LEASE_MS / 2) {
@@ -547,7 +540,7 @@ export class ScheduledDelivery {
             }
             if (outcome.status !== "retry") {
                 // Sent, or refused for good. Either way it is finished.
-                finished.push(message);
+                settled.push({ message });
                 continue;
             }
             const attempts = (message.attempts ?? 0) + 1;
@@ -563,13 +556,13 @@ export class ScheduledDelivery {
             if (retryAt <= expires) {
                 const updated = { ...message, attempts, retryAt };
                 remaining.push(updated);
-                retries.push(updated);
+                settled.push({ message, retry: updated });
             } else {
-                finished.push(message);
+                settled.push({ message });
             }
         }
         if (!(await this.store.save(id, loaded, remaining))) {
-            await this.commitOutcome(id, finished, retries);
+            await this.commitOutcome(id, settled);
         }
     }
 
@@ -580,19 +573,14 @@ export class ScheduledDelivery {
      */
     private async commitOutcome(
         id: string,
-        finished: Array<ScheduledMessage>,
-        retries: Array<ScheduledMessage>,
+        settled: Array<Settled>,
     ): Promise<void> {
-        if (finished.length === 0 && retries.length === 0) return;
+        if (settled.length === 0) return;
         for (let attempt = 0; attempt < SCHEDULE_WRITE_ATTEMPTS; attempt++) {
             const found = await this.store.loadOutcome(id);
             if (found.kind !== "ready") return;
             const loaded = found.loaded;
-            const messages = applyOutcome(
-                loaded.record.messages,
-                finished,
-                retries,
-            );
+            const messages = applyOutcome(loaded.record.messages, settled);
             if (
                 JSON.stringify(messages) ===
                 JSON.stringify(loaded.record.messages)

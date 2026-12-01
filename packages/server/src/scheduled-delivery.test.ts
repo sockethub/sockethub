@@ -685,6 +685,41 @@ describe("ScheduledDelivery.tick", () => {
         expect(sent).toEqual(["DUE"]);
     });
 
+    it("keeps a retry on the copy a schedule update keeps of two identical messages", async () => {
+        const store = new MemoryStore();
+        const clock = { now: NOW };
+        let sends = 0;
+        const scheduler: ScheduledDelivery = new ScheduledDelivery(
+            store as unknown as ScheduleStore,
+            async () => {
+                sends++;
+                if (sends === 1) return { status: "retry" };
+                await scheduler.schedule(
+                    schedule([{ deliverAt: at(DUE), content: "DUE" }]),
+                );
+                return { status: "accepted" };
+            },
+            limits,
+            () => clock.now,
+        );
+        await scheduler.schedule(
+            schedule([
+                { deliverAt: at(DUE), content: "DUE" },
+                { deliverAt: at(DUE), content: "DUE" },
+            ]),
+        );
+        clock.now = NOW + DUE;
+        await scheduler.tick();
+
+        expect(sends).toBe(2);
+        expect(store.records.get(ENDPOINT)).toHaveLength(1);
+        expect(store.records.get(ENDPOINT)?.[0]).toMatchObject({
+            content: "DUE",
+            attempts: 1,
+            retryAt: NOW + DUE + MINUTE,
+        });
+    });
+
     it("removes a schedule a client replaces after the subscription is gone", async () => {
         const store = new MemoryStore();
         const clock = { now: NOW };
