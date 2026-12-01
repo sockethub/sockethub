@@ -368,6 +368,15 @@ export default class PlatformInstance {
     }
 
     /**
+     * Deliver a result this queue is already reading, before its callbacks
+     * move to a replacement. The replacement's event stream starts at the
+     * end, and disconnect() drops the listener that would have reported it.
+     */
+    public settleQueueResults(): Promise<void> {
+        return this.queue?.settleResults?.() ?? Promise.resolve();
+    }
+
+    /**
      * Drop the Redis connection kept across a committed handoff. The jobs
      * stay; the replacement opens its own connection to the same queue.
      */
@@ -663,8 +672,10 @@ export default class PlatformInstance {
             this.broadcastToSharedPeers(job.sessionId, payload);
         }
 
-        // persistent
+        // persistent. A replaced worker's late result must not pause or
+        // resume the queue its replacement now shares.
         if (
+            !this.replaced &&
             this.config.persist &&
             this.config.requireCredentials?.includes(job.msg.type)
         ) {
