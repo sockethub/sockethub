@@ -68,7 +68,7 @@
   },
   "dependencies": {
     "ajv": "^8.17.1",
-    "ajv-formats": "^2.1.1",
+    "ajv-formats": "^3.0.0",
     "ajv-formats-draft2019": "^1.6.1"
   },
   "gitHead": "483bff5c43a92b8e17e7dbed00f91adba66e8b6c",
