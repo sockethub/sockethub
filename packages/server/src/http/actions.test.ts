@@ -12,7 +12,11 @@ import express from "express";
 import { buildPlatformRegistryPayload } from "../api-info.js";
 import { createMessageHandlers } from "../message-handlers.js";
 import type { PlatformMap } from "../bootstrap/load-platforms.js";
-import { apiVersionFromSemver, SOCKETHUB_VERSION } from "../version.js";
+import {
+    apiVersionFromSemver,
+    SOCKETHUB_API_VERSION,
+    SOCKETHUB_VERSION,
+} from "../version.js";
 import { redactRequestId, registerHttpActionsRoutes } from "./actions.js";
 import {
     hasHttpSessions,
@@ -705,7 +709,7 @@ describe("http actions", () => {
         expect(res.headers["cache-control"]).toBe("no-store");
         expect(res.jsonBody).toEqual({
             name: "sockethub",
-            apiVersion: apiVersionFromSemver(SOCKETHUB_VERSION),
+            apiVersion: SOCKETHUB_API_VERSION,
             endpoints: { socketIO: "/sockethub", httpActions: "/sockethub-http" },
             platforms: [
                 { id: "caldav", apiVersion: 1 },
@@ -1338,7 +1342,7 @@ describe("http actions service descriptor over HTTP", () => {
             expect(res.headers.get("cache-control")).toBe("no-store");
             expect(await res.json()).toEqual({
                 name: "sockethub",
-                apiVersion: apiVersionFromSemver(SOCKETHUB_VERSION),
+                apiVersion: SOCKETHUB_API_VERSION,
                 endpoints: {
                     socketIO: "/sockethub",
                     httpActions: "/sockethub-http",

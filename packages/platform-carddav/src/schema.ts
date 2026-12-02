@@ -197,6 +197,7 @@ const credentialsObject = {
 export const PlatformCardDavSchema = {
     name: "carddav",
     version: packageJson.version,
+    apiVersion: 1,
     contextUrl: "https://sockethub.org/ns/context/platform/carddav/v1.jsonld",
     contextVersion: "1",
     schemaVersion: "1",

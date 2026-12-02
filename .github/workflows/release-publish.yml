@@ -554,11 +554,11 @@ jobs:
   # the sync + build + gh-pages deploy all run in website-sockethub.org using
   # that repo's own GITHUB_TOKEN, so the token here is dispatch-scoped only.
   #
-  # The schemas artifact version is the @sockethub/schemas package version
-  # (independent of the server release version). The website workflow is
-  # idempotent — a release where @sockethub/schemas did not bump ends up a
-  # no-op there. The website's sync step retries `npm pack` to ride out
-  # registry propagation, so no explicit wait is needed here.
+  # The schemas artifact version is the @sockethub/schemas package version,
+  # which is the release version. The website workflow is idempotent, so
+  # re-running this job is a no-op there. The website's sync step retries
+  # `npm pack` to ride out registry propagation, so no explicit wait is
+  # needed here.
   #
   # Requires repo secret WEBSITE_DISPATCH_TOKEN: a fine-grained PAT scoped to
   # sockethub/website-sockethub.org with Contents: read & write (the minimum

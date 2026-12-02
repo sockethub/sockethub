@@ -231,6 +231,7 @@ const mutationObject = {
 export const PlatformCalDavSchema = {
     name: "caldav",
     version: packageJson.version,
+    apiVersion: 1,
     contextUrl: "https://sockethub.org/ns/context/platform/caldav/v1.jsonld",
     contextVersion: "1",
     schemaVersion: "1",

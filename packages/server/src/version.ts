@@ -14,9 +14,8 @@ const SEMVER_MAJOR_PATTERN =
 
 /**
  * Derive a public API version from a package SemVer string: the major version.
- * Breaking API changes always require a major bump (prereleases included), so
- * the major is the compatibility number clients check, and the exact release
- * never has to be published. `5.2.1` and `5.0.0-alpha.24` both report `5`.
+ * Used for platforms that do not declare an `apiVersion` in their schema.
+ * `5.2.1` and `5.0.0-alpha.24` both report `5`.
  *
  * The whole string must be well formed, so malformed metadata (`1.invalid`,
  * `1.`, `1+`) is rejected instead of being published as an API version. Minor
@@ -32,10 +31,13 @@ export function apiVersionFromSemver(version: string): number {
     return major;
 }
 
-/** The global Sockethub API version published to clients. */
-export const SOCKETHUB_API_VERSION: number = apiVersionFromSemver(
-    packageJson.version,
-);
+/**
+ * The global Sockethub API version published to clients. Raise it in the same
+ * change that breaks the server's API. It is not read from the package
+ * version: every package shares the Sockethub release version, whose major
+ * also moves when only one platform's API breaks.
+ */
+export const SOCKETHUB_API_VERSION = 5;
 
 /**
  * The Sentry release identifier to report when the deployment has not set one

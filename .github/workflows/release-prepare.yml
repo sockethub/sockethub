@@ -253,7 +253,7 @@ jobs:
           - Prerelease ID: \`${{ inputs.preid || 'none (stable release)' }}\`
 
           ### Changes Included
-          - Version bumps across all changed packages
+          - The new version in every package and in \`lerna.json\`
 
           ### Review Checklist
           - [ ] Version numbers are correct

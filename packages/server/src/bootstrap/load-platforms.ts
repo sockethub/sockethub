@@ -30,7 +30,8 @@ export type PlatformStruct = {
     schemas: PlatformSchemaRegistry;
     // Exact package version: for logs and diagnostics only, never published.
     version: string;
-    // Public compatibility number, the package's SemVer major.
+    // Public compatibility number: the schema's `apiVersion`, or the major of
+    // its `version` for platforms that do not declare one.
     apiVersion: number;
     contextUrl: string;
     contextVersion: string;
@@ -164,7 +165,8 @@ export default async function loadPlatforms(
 
         let apiVersion: number;
         try {
-            apiVersion = apiVersionFromSemver(p.schema.version);
+            apiVersion =
+                p.schema.apiVersion ?? apiVersionFromSemver(p.schema.version);
         } catch (err) {
             throw new Error(`${platformName} ${errorMessage(err)}`);
         }

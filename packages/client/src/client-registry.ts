@@ -8,7 +8,7 @@ function isPlainObject(value: unknown): value is object {
     return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-/** An API version is a SemVer major: a non-negative safe integer. */
+/** An API version is a non-negative safe integer. */
 function isApiVersion(value: unknown): value is number {
     return (
         typeof value === "number" && Number.isSafeInteger(value) && value >= 0
@@ -17,8 +17,9 @@ function isApiVersion(value: unknown): value is number {
 
 /**
  * Read an API version off a registry payload or platform entry. Servers that
- * predate API versions published an exact package `version` instead; its
- * SemVer major is the same number, so derive it rather than report nothing.
+ * predate API versions published an exact package `version` instead; back
+ * then its SemVer major was the API version, so derive it rather than report
+ * nothing.
  */
 function resolveApiVersion(source: unknown): number | undefined {
     if (!source || typeof source !== "object") {
@@ -52,7 +53,7 @@ interface PlatformRegistrySchemas {
  */
 export interface PlatformRegistryEntry {
     id: string;
-    // Platform API version (the platform package's SemVer major).
+    // Platform API version.
     apiVersion: number;
     contextUrl: string;
     contextVersion: string;
@@ -62,7 +63,7 @@ export interface PlatformRegistryEntry {
 }
 
 export interface PlatformRegistryPayload {
-    // Global Sockethub API version (the server package's SemVer major).
+    // Global Sockethub API version.
     apiVersion?: number;
     // Server-computed content fingerprint of the registry. The client echoes
     // this on re-request so the server can reply "unchanged" instead of
