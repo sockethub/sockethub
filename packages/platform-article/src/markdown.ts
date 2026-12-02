@@ -73,12 +73,15 @@ function addTableRules(service: TurndownService) {
         filter: ["th", "td"],
         replacement(content, node) {
             if (skipTable(parentTable(node))) return `\n\n${content}\n\n`;
+            // `content` is already markdown, with text backslashes escaped;
+            // only the pipes that would end the cell are left to escape.
             const text = content
                 .split("\n")
                 .map((line) => line.trim())
                 .filter((line) => line !== "")
                 .join(" ")
-                .replace(/\|/g, "\\|");
+                .split("|")
+                .join("\\|");
             const extra = " |".repeat(cellSpan(node as unknown as Element) - 1);
             return ` ${text} |${extra}`;
         },
@@ -145,6 +148,35 @@ function addCodeRule(service: TurndownService) {
     });
 }
 
+/**
+ * Turndown's text escapes, plus `<`: text that looks like a tag would render
+ * as raw HTML. The backslash comes first so later escapes are not undone.
+ */
+const TEXT_ESCAPES: Array<[RegExp, string]> = [
+    [/\\/g, "\\\\"],
+    [/\*/g, "\\*"],
+    [/^-/g, "\\-"],
+    [/^\+ /g, "\\+ "],
+    [/^(=+)/g, "\\$1"],
+    [/^(#{1,6}) /g, "\\$1 "],
+    [/`/g, "\\`"],
+    [/^~~~/g, "\\~~~"],
+    [/\[/g, "\\["],
+    [/\]/g, "\\]"],
+    [/^>/g, "\\>"],
+    [/</g, "\\<"],
+    [/_/g, "\\_"],
+    [/^(\d+)\. /g, "$1\\. "],
+];
+
+function escapeText(text: string): string {
+    return TEXT_ESCAPES.reduce(
+        (escaped, [pattern, replacement]) =>
+            escaped.replace(pattern, replacement),
+        text,
+    );
+}
+
 let service: TurndownService | undefined;
 
 function getService(): TurndownService {
@@ -157,9 +189,7 @@ function getService(): TurndownService {
         // Anything without a rule (an unknown element) becomes its text.
         keepReplacement: (content) => content,
     });
-    const escapeText = service.escape.bind(service);
-    // Text that looks like a tag would render as raw HTML.
-    service.escape = (text: string) => escapeText(text).replace(/</g, "\\<");
+    service.escape = escapeText;
     service.remove(["script", "style", "noscript", "template", "iframe"]);
     addTableRules(service);
     addCodeRule(service);

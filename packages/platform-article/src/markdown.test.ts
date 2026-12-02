@@ -72,6 +72,9 @@ describe("toMarkdown", () => {
         expect(md).not.toMatch(/(?<!\\)<[a-z/]/i);
         expect(md).toContain("custom");
         expect(md).toContain("a \\<b> tag");
+        expect(toMarkdown("<p>C:\\path\\&lt;dir&gt; [x] *y*</p>")).toBe(
+            "C:\\\\path\\\\\\<dir> \\[x\\] \\*y\\*",
+        );
         expect(md).not.toContain("alert");
     });
 });
