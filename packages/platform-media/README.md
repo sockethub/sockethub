@@ -102,7 +102,15 @@ Operators can narrow downloads under `packageConfig`:
   Later ones wait in the platform's queue. Peak memory in the platform is
   roughly `concurrency × maxBytes × 2.5`, about 75 MB with the defaults.
 * `timeoutMs` (default 12000): time allowed for one download, response and
-  body together.
+  body together. At the deadline the body read is cancelled, so a slow or
+  endless response does not keep filling memory after the job has failed.
+  As a backstop, the guarded dispatcher gives up when the headers take, or
+  a gap in the body lasts, one second longer than `timeoutMs`. Undici's
+  timers are coarse and can fire early, so this sits a second past the
+  job's own deadline and the job reports `timeout` first. If the dispatcher
+  does fire, a headers or body timeout is still `timeout`. While waiting for
+  the response the detail is `no response in <ms>ms`. While reading its body
+  it is `not received in <ms>ms`.
 * `types` (default all seven): image types that may be returned, matched
   against the file's bytes rather than its URL extension.
 * `userAgent`: sent with every request. Defaults to `SockethubBot`.

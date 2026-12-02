@@ -277,11 +277,20 @@ send as possibly delivered. The exact strings are in
 
 A later request that routes to that same connection can find the process
 already dead. The server waits until any teardown already in progress has
-finished, then starts a replacement on the same Redis queue. Callbacks the dead worker had
-not yet answered move onto the replacement, so the job can still finish
-once. Teardown of a replaced worker closes its own Redis
-connections and leaves the shared queue in place. Shutdown of a worker that
-has no replacement deletes the queue.
+finished, then starts a replacement on the same Redis queue. The dead worker
+keeps its slot through that handoff, so another start cannot pass the same
+cap before the replacement is recorded. A result the server was already
+reading from the old queue is delivered first. Callbacks still waiting then
+move onto the replacement, and the job can still finish once. The old queue connection
+closes and leaves the shared queue in place.
+
+If the request passes the first cap and start-rate checks and the
+replacement is then refused during the handoff, or the new process fails to
+start, those callbacks are answered instead and the queue is deleted. The reason begins
+`platform worker stopped and could not be restarted`, and nothing retries
+the handoff. The request that asked for the worker still receives the
+refusal. See [Interrupted jobs](client-guide.md#interrupted-jobs). Shutdown
+of a worker that has no replacement also deletes the queue.
 
 After the server has handed a completed result to the caller, it deletes
 that job and its completion event from Redis. If the delete fails, the job

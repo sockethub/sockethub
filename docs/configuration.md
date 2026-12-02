@@ -386,9 +386,21 @@ configured limit filled in:
 - `platform instance limit reached (100); cannot start new irc instance`
 - `per-session platform instance limit reached (10)`
 - `per-address platform instance limit reached (20)`
+- `per-address platform start rate limit reached (60 per minute)`
 
 The acknowledgement is the short summary described in
 [Message limits](client-guide.md#message-limits).
+
+A persistent worker that has already exited keeps its slot through the
+handoff, so another start cannot take it before the replacement is recorded.
+If the replacement is refused during that handoff by one of the caps above
+or by the start rate, or the new process fails to start, the slot is freed and the queue is
+deleted. Jobs still waiting on the dead worker are answered with
+`platform worker stopped and could not be restarted`. That is an
+[interrupted job](client-guide.md#interrupted-jobs). The send may already
+have gone out. The request that tried to start the worker gets the cap,
+start-rate or process start error. A refusal by the first checks, before the
+handoff begins, does not answer those jobs this way.
 
 `maxConnectionsPerIp` counts open sockets from one address. At that cap the
 server emits a socket `error` event with `type: "Error"` and the `summary`
@@ -822,8 +834,8 @@ changes what the deployment needs:
   [Redis Configuration](#redis-configuration).
 - The secret and the Web Push key pair need to be backed up.
 
-The limits, what is stored, and what happens when a secret is lost are
-covered in the
+The limits, what is stored, and what happens when a secret is lost or
+differs between servers, are covered in the
 [Web Push README](../packages/platform-webpush/README.md#operating-scheduled-delivery).
 
 ### Redis Configuration
