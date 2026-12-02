@@ -75,6 +75,7 @@ function timedOut(error: Error): boolean {
         error.name === "AbortError" ||
         cause.name === "TimeoutError" ||
         cause.name === "AbortError" ||
+        cause.code === "UND_ERR_CONNECT_TIMEOUT" ||
         cause.code === "UND_ERR_HEADERS_TIMEOUT" ||
         cause.code === "UND_ERR_BODY_TIMEOUT"
     );
@@ -313,7 +314,10 @@ function metaCharset(bytes: Uint8Array): string | undefined {
     const head = new TextDecoder("latin1").decode(bytes.subarray(0, 1024));
     const match =
         /<meta[^>]{0,512}?charset\s*=\s*["']?\s*([\w.:-]{1,40})/i.exec(head);
-    return match?.[1];
+    const label = match?.[1];
+    // The declaration was found by reading the bytes as ASCII, so the page
+    // cannot be UTF-16; browsers read such a page as UTF-8.
+    return label && /^utf-?16/i.test(label) ? "utf-8" : label;
 }
 
 function decoderFor(label: string | undefined): TextDecoder | undefined {

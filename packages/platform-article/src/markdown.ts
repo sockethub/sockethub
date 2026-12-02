@@ -29,10 +29,16 @@ function containsTable(node: Node): boolean {
 }
 
 const skipped = new WeakMap<Node, boolean>();
+/**
+ * Every row is padded to the widest, so a very wide row would multiply the
+ * output by the number of rows; such tables are laid out as paragraphs.
+ */
+const MAX_TABLE_COLUMNS = 30;
 
 /**
- * A table is laid out as plain paragraphs when it holds another table or a
- * single cell. Every cell asks, so the answer is kept per table.
+ * A table is laid out as plain paragraphs when it holds another table, a
+ * single cell, or more than MAX_TABLE_COLUMNS columns. Every cell asks, so
+ * the answer is kept per table.
  */
 function skipTable(table: Node | null): boolean {
     if (!table) return true;
@@ -41,7 +47,8 @@ function skipTable(table: Node | null): boolean {
         skip =
             containsTable(table) ||
             (table as unknown as Element).querySelectorAll("td, th").length <=
-                1;
+                1 ||
+            rowsOf(table).some((row) => rowWidth(row) > MAX_TABLE_COLUMNS);
         skipped.set(table, skip);
     }
     return skip;

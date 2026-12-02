@@ -100,7 +100,8 @@ export default class Article implements PlatformInterface {
             this.dispatcher = createGuardedDispatcher({
                 allowPrivateAddresses:
                     this.config.allowPrivateAddresses === true,
-                maxResponseBytes: maxBytes,
+                // The availability answer has its own, smaller cap when read.
+                maxResponseBytes: Math.max(maxBytes, MAX_AVAILABILITY_BYTES),
                 // Backstop for a silent socket; a second past the job's own
                 // deadline, because undici's timers are coarse.
                 timeoutMs: timeoutMs + 1000,

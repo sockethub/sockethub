@@ -33,16 +33,18 @@ export const PlatformArticleSchema = {
             "@context": { type: "array", items: { type: "string" } },
             id: { type: "string" },
             type: { enum: ["fetch"] },
+            // The request is echoed, so every envelope field a request may
+            // carry is allowed here; only `object` is the platform's own.
             actor: {
                 type: "object",
                 required: ["id", "type"],
-                additionalProperties: false,
                 properties: {
                     id: { type: "string" },
                     type: { enum: ["website"] },
-                    name: { type: "string" },
                 },
             },
+            target: { type: "object" },
+            published: { type: "string" },
             object: {
                 type: "object",
                 required: [

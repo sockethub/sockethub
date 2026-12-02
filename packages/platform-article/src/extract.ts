@@ -342,6 +342,35 @@ function headingSignals(content: Element, pageUrl: string) {
     return { headings: headings.length, teaserHeadings: teasers.length };
 }
 
+/**
+ * Non-space characters in `root`'s text, counting no further than just past
+ * `limit`: a heading in a large flat container must not cost a read of the
+ * whole container.
+ */
+function nonSpaceLengthUpTo(root: Node, limit: number): number {
+    let count = 0;
+    let node: Node | null = root.firstChild;
+    while (node) {
+        if (node.nodeType === 3) {
+            const text = node.textContent ?? "";
+            for (let i = 0; i < text.length; i++) {
+                if (!isSpace(text.charCodeAt(i)) && ++count > limit) {
+                    return count;
+                }
+            }
+        }
+        if (node.firstChild) {
+            node = node.firstChild;
+            continue;
+        }
+        while (node && node !== root && !node.nextSibling) {
+            node = node.parentNode;
+        }
+        node = node && node !== root ? node.nextSibling : null;
+    }
+    return count;
+}
+
 /** Marks a link card found before Readability, so it can be removed after. */
 const CARD = "data-sockethub-card";
 /** Characters a card may hold besides its heading, such as a "Related" label. */
@@ -370,7 +399,8 @@ function markLinkCards(document: Document, pageUrl: string) {
         while (
             parent &&
             parent !== document.body &&
-            nonSpaceLength(parent.textContent ?? "") - own <= CARD_LABEL_CHARS
+            nonSpaceLengthUpTo(parent, own + CARD_LABEL_CHARS) - own <=
+                CARD_LABEL_CHARS
         ) {
             card = parent;
             parent = parent.parentElement;

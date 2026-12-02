@@ -47,6 +47,18 @@ describe("toMarkdown", () => {
         );
     });
 
+    it("lays out a table wider than 30 columns as paragraphs, so rows are not padded", () => {
+        const wide = `<tr>${"<td>w</td>".repeat(40)}</tr>`;
+        const narrow = "<tr><td>n</td></tr>".repeat(200);
+        const md = toMarkdown(`<table>${wide}${narrow}</table>`);
+        expect(md).not.toContain("|");
+        expect(md.length).toBeLessThan(2000);
+        const thirty = toMarkdown(
+            `<table><tr>${"<td>w</td>".repeat(30)}</tr><tr><td>n</td></tr></table>`,
+        );
+        expect(thirty.split("\n")[2]).toBe(`| n |${" |".repeat(29)}`);
+    });
+
     it("keeps blank lines inside fenced code", () => {
         expect(
             toMarkdown('<pre><code class="language-python">s = """a\n\n\n\nb"""</code></pre>'),

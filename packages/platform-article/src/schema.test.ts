@@ -63,6 +63,21 @@ describe("article platform schema", () => {
         }
     });
 
+    it("accepts the echo of every request it accepts", () => {
+        const request = {
+            "@context": CONTEXT,
+            type: "fetch",
+            actor: { ...actor, url: "https://example.com/blog/a-post" },
+            target: { id: "https://example.com/", type: "website" },
+            published: "2026-12-02T10:00:00Z",
+            object: { type: "article", archive: true },
+        };
+        expect(validateActivityStream(request)).toEqual("");
+        expect(
+            validateActivityStreamResponse({ ...request, object: article } as never),
+        ).toEqual("");
+    });
+
     it("accepts a live or archived article, and nothing extra", () => {
         const response = (object: unknown) =>
             validateActivityStreamResponse({

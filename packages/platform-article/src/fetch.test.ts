@@ -22,6 +22,13 @@ describe("decodeHtml", () => {
         expect(decodeHtml(late, "text/html")).not.toContain("café");
     });
 
+    it("reads a page whose <meta> claims UTF-16 as UTF-8", () => {
+        const utf8 = new TextEncoder().encode(
+            '<html><head><meta charset="utf-16"></head><body>café</body></html>',
+        );
+        expect(decodeHtml(utf8, "text/html")).toContain("café");
+    });
+
     it("falls back to UTF-8, also for an unknown label", () => {
         const utf8 = new TextEncoder().encode("<p>café</p>");
         expect(decodeHtml(utf8, "text/html")).toBe("<p>café</p>");
