@@ -314,10 +314,7 @@ function metaCharset(bytes: Uint8Array): string | undefined {
     const head = new TextDecoder("latin1").decode(bytes.subarray(0, 1024));
     const match =
         /<meta[^>]{0,512}?charset\s*=\s*["']?\s*([\w.:-]{1,40})/i.exec(head);
-    const label = match?.[1];
-    // The declaration was found by reading the bytes as ASCII, so the page
-    // cannot be UTF-16; browsers read such a page as UTF-8.
-    return label && /^utf-?16/i.test(label) ? "utf-8" : label;
+    return match?.[1];
 }
 
 function decoderFor(label: string | undefined): TextDecoder | undefined {
@@ -334,9 +331,13 @@ function decoderFor(label: string | undefined): TextDecoder | undefined {
  * in the page's first 1,024 bytes, then UTF-8.
  */
 export function decodeHtml(bytes: Uint8Array, contentType: string): string {
+    let meta = decoderFor(metaCharset(bytes));
+    // The declaration was found by reading the bytes as ASCII, so the page
+    // cannot be UTF-16 under any of its names; browsers read it as UTF-8.
+    if (meta?.encoding.startsWith("utf-16")) meta = undefined;
     const decoder =
         decoderFor(charsetParam(contentType)) ??
-        decoderFor(metaCharset(bytes)) ??
+        meta ??
         new TextDecoder("utf-8");
     return decoder.decode(bytes);
 }
