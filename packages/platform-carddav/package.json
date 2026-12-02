@@ -1,7 +1,7 @@
 {
   "name": "@sockethub/platform-carddav",
   "description": "A Sockethub platform for CardDAV address books and contacts",
-  "version": "1.0.0-beta.7",
+  "version": "1.0.0-beta.8",
   "type": "module",
   "private": false,
   "license": "LGPL-3.0+",
@@ -30,19 +30,19 @@
     "test": "bun test src/"
   },
   "dependencies": {
-    "@sockethub/dav": "^1.0.0-beta.7",
-    "@sockethub/schemas": "^3.0.0-beta.7"
+    "@sockethub/dav": "^1.0.0-beta.8",
+    "@sockethub/schemas": "^3.0.0-beta.8"
   },
   "devDependencies": {
     "@types/bun": "latest"
   },
   "peerDependencies": {
-    "@sockethub/server": "^5.0.0-beta.7"
+    "@sockethub/server": "^5.0.0-beta.8"
   },
   "peerDependenciesMeta": {
     "@sockethub/server": {
       "optional": true
     }
   },
-  "gitHead": "483bff5c43a92b8e17e7dbed00f91adba66e8b6c"
+  "gitHead": "233dd28a3071bd44dd6be09fbd8d33af2ffae58c"
 }

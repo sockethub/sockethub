@@ -1,7 +1,7 @@
 {
   "name": "@sockethub/platform-webpush",
   "description": "A sockethub platform module that delivers Web Push notifications for web apps with no backend of their own",
-  "version": "1.0.0-beta.7",
+  "version": "1.0.0-beta.8",
   "type": "module",
   "private": false,
   "author": "Nick Jennings <nick@silverbucket.net>",
@@ -45,20 +45,21 @@
     "test": "bun test src/"
   },
   "dependencies": {
-    "@sockethub/util": "^1.0.0-beta.7",
+    "@sockethub/util": "^1.0.0-beta.8",
     "undici": "^7.30.0"
   },
   "devDependencies": {
-    "@sockethub/schemas": "^3.0.0-beta.7",
+    "@sockethub/schemas": "^3.0.0-beta.8",
     "@types/bun": "latest"
   },
   "peerDependencies": {
-    "@sockethub/server": "^5.0.0-beta.7"
+    "@sockethub/server": "^5.0.0-beta.8"
   },
   "peerDependenciesMeta": {
     "@sockethub/server": {
       "optional": true
     }
   },
-  "types": "./dist/index.d.ts"
+  "types": "./dist/index.d.ts",
+  "gitHead": "233dd28a3071bd44dd6be09fbd8d33af2ffae58c"
 }

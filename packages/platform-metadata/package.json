@@ -1,6 +1,6 @@
 {
   "name": "@sockethub/platform-metadata",
-  "version": "1.0.1-beta.7",
+  "version": "1.0.1-beta.8",
   "description": "Fetch metadata from a given URL",
   "author": "Nick Jennings <nick@silverbucket.net>",
   "license": "LGPL-3.0+",
@@ -42,16 +42,16 @@
     "clean:deps": "rm -rf node_modules"
   },
   "dependencies": {
-    "@sockethub/util": "^1.0.0-beta.7",
+    "@sockethub/util": "^1.0.0-beta.8",
     "open-graph-scraper": "^6.11.0",
     "undici": "^7.30.0"
   },
   "devDependencies": {
-    "@sockethub/schemas": "^3.0.0-beta.7"
+    "@sockethub/schemas": "^3.0.0-beta.8"
   },
   "peerDependencies": {
-    "@sockethub/server": "^5.0.0-beta.7"
+    "@sockethub/server": "^5.0.0-beta.8"
   },
-  "gitHead": "483bff5c43a92b8e17e7dbed00f91adba66e8b6c",
+  "gitHead": "233dd28a3071bd44dd6be09fbd8d33af2ffae58c",
   "types": "./dist/index.d.ts"
 }

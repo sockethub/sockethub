@@ -1,7 +1,7 @@
 {
   "name": "sockethub",
   "description": "A polyglot messaging service",
-  "version": "5.0.0-beta.7",
+  "version": "5.0.0-beta.8",
   "private": false,
   "author": "Nick Jennings <nick@silverbucket.net>",
   "license": "LGPL-3.0+",
@@ -37,20 +37,20 @@
   },
   "homepage": "https://sockethub.org",
   "dependencies": {
-    "@sockethub/platform-caldav": "^1.0.0-beta.7",
-    "@sockethub/platform-carddav": "^1.0.0-beta.7",
-    "@sockethub/platform-dummy": "^3.0.0-beta.7",
-    "@sockethub/platform-email": "^1.0.0-beta.7",
-    "@sockethub/platform-feeds": "^4.0.0-beta.7",
-    "@sockethub/platform-instagram": "^1.0.0-beta.7",
-    "@sockethub/platform-irc": "^4.0.0-beta.7",
-    "@sockethub/platform-media": "^1.0.0-beta.7",
-    "@sockethub/platform-messenger": "^1.0.0-beta.7",
-    "@sockethub/platform-metadata": "^1.0.1-beta.7",
-    "@sockethub/platform-webpush": "^1.0.0-beta.7",
-    "@sockethub/platform-whatsapp": "^1.0.0-beta.7",
-    "@sockethub/platform-xmpp": "^5.0.0-beta.7",
-    "@sockethub/server": "^5.0.0-beta.7"
+    "@sockethub/platform-caldav": "^1.0.0-beta.8",
+    "@sockethub/platform-carddav": "^1.0.0-beta.8",
+    "@sockethub/platform-dummy": "^3.0.0-beta.8",
+    "@sockethub/platform-email": "^1.0.0-beta.8",
+    "@sockethub/platform-feeds": "^4.0.0-beta.8",
+    "@sockethub/platform-instagram": "^1.0.0-beta.8",
+    "@sockethub/platform-irc": "^4.0.0-beta.8",
+    "@sockethub/platform-media": "^1.0.0-beta.8",
+    "@sockethub/platform-messenger": "^1.0.0-beta.8",
+    "@sockethub/platform-metadata": "^1.0.1-beta.8",
+    "@sockethub/platform-webpush": "^1.0.0-beta.8",
+    "@sockethub/platform-whatsapp": "^1.0.0-beta.8",
+    "@sockethub/platform-xmpp": "^5.0.0-beta.8",
+    "@sockethub/server": "^5.0.0-beta.8"
   },
   "scripts": {
     "build": "bun build.js",
@@ -60,5 +60,5 @@
     "start": "node ./bin/sockethub",
     "start:logged": "bun ./bin/sockethub-logged"
   },
-  "gitHead": "483bff5c43a92b8e17e7dbed00f91adba66e8b6c"
+  "gitHead": "233dd28a3071bd44dd6be09fbd8d33af2ffae58c"
 }

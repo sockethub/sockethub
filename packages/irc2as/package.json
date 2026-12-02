@@ -1,6 +1,6 @@
 {
   "name": "@sockethub/irc2as",
-  "version": "4.0.0-beta.7",
+  "version": "4.0.0-beta.8",
   "description": "IRC to ActivityStreams objects",
   "type": "module",
   "main": "dist/index.js",
@@ -45,8 +45,8 @@
     "fast-deep-equal": "^3.1.3"
   },
   "devDependencies": {
-    "@sockethub/schemas": "^3.0.0-beta.7"
+    "@sockethub/schemas": "^3.0.0-beta.8"
   },
-  "gitHead": "483bff5c43a92b8e17e7dbed00f91adba66e8b6c",
+  "gitHead": "233dd28a3071bd44dd6be09fbd8d33af2ffae58c",
   "types": "./dist/index.d.ts"
 }
