@@ -45,6 +45,34 @@ function clean(value: unknown): string | undefined {
 }
 
 const WORDS = new Intl.Segmenter(undefined, { granularity: "word" });
+/**
+ * Text is segmented in pieces of about this many characters. Node 20's V8
+ * copies the whole input for every segment, so one long string costs
+ * quadratic time there (40,000 words took 6 s).
+ */
+const SEGMENT_CHUNK = 1000;
+
+function isSpace(code: number): boolean {
+    return (
+        code === 32 ||
+        (code >= 9 && code <= 13) ||
+        code === 0xa0 ||
+        code === 0x3000
+    );
+}
+
+/** Where to end the piece that starts at `start`: at whitespace when there is some. */
+function chunkEnd(text: string, start: number): number {
+    const end = start + SEGMENT_CHUNK;
+    if (end >= text.length) return text.length;
+    for (let i = end; i > start + SEGMENT_CHUNK / 2; i--) {
+        if (isSpace(text.charCodeAt(i - 1))) return i;
+    }
+    // No whitespace (Chinese, Japanese, Thai): cut anywhere but inside a
+    // surrogate pair. At most one word per piece is split.
+    const code = text.charCodeAt(end - 1);
+    return code >= 0xd800 && code <= 0xdbff ? end - 1 : end;
+}
 
 /**
  * Words in plain text, by Unicode word segmentation rather than whitespace:
@@ -52,8 +80,12 @@ const WORDS = new Intl.Segmenter(undefined, { granularity: "word" });
  */
 export function countWords(text: string): number {
     let count = 0;
-    for (const segment of WORDS.segment(text)) {
-        if (segment.isWordLike) count++;
+    for (let start = 0; start < text.length; ) {
+        const end = chunkEnd(text, start);
+        for (const segment of WORDS.segment(text.slice(start, end))) {
+            if (segment.isWordLike) count++;
+        }
+        start = end;
     }
     return count;
 }
