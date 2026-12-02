@@ -279,13 +279,13 @@ A later request that routes to that same connection can find the process
 already dead. The server waits until any teardown already in progress has
 finished, then starts a replacement on the same Redis queue. The dead worker
 keeps its slot through that handoff, so another start cannot pass the same
-cap before the replacement is recorded. A result the dead worker was already
-reading is delivered first. Callbacks it had not yet answered then move onto
-the replacement, and the job can still finish once. The old queue connection
+cap before the replacement is recorded. A result the server was already
+reading from the old queue is delivered first. Callbacks still waiting then
+move onto the replacement, and the job can still finish once. The old queue connection
 closes and leaves the shared queue in place.
 
-If the replacement is refused, or the new process fails to start, those
-callbacks are answered instead and the queue is deleted. The reason begins
+If the replacement is refused once that teardown has started, or the new
+process fails to start, those callbacks are answered instead and the queue is deleted. The reason begins
 `platform worker stopped and could not be restarted`, and nothing retries
 the handoff. The request that asked for the worker still receives the
 refusal. See [Interrupted jobs](client-guide.md#interrupted-jobs). Shutdown

@@ -170,8 +170,8 @@ not understand.
 
 `organization` is only the first part of the stored `ORG` line. A query
 returns that name; a department or other unit after the semicolon stays on
-the card and is not in the response. Sending the queried name back keeps the
-whole line, parameters included, so `ORG;TYPE=work:Acme;Engineering` stays as
+the card and is not in the response. Sending a non-empty queried name back
+keeps the whole line, parameters included, so `ORG;TYPE=work:Acme;Engineering` stays as
 stored. A different non-empty name replaces just that first part, so `Other`
 writes `ORG;TYPE=work:Other;Engineering`. An empty string removes the whole
 line, units included, the same as leaving `organization` out. `""` does not

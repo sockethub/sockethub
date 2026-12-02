@@ -331,12 +331,13 @@ to look after.
   sharing the Redis: the key pair and `scheduledDelivery.secret`. Back both
   up.
   * Losing or changing the secret makes stored schedules unreadable. They
-    are not deleted. They stay in Redis until they expire, and they are sent
-    if the old secret is restored before then. A server with a different
-    secret does not hold them: it releases each claim, as described under
-    several servers below. When every server has the wrong secret, nothing
-    is sent until the secret is restored or the record expires. Each app's
-    next sync writes a new schedule.
+    are not deleted. They stay in Redis until they expire. Restoring the old
+    secret makes them readable again, and messages still inside their
+    delivery window are sent. A server with a different secret does not hold
+    them: it releases each claim, as described under several servers below.
+    When every server has the wrong secret, none of those schedules is sent.
+    Each app's next sync writes a new, separate schedule under the new
+    secret.
   * Losing or changing the key pair invalidates every subscription. Each app
     must subscribe again.
 * **What is stored.** One encrypted record per subscription under
@@ -345,8 +346,9 @@ to look after.
   secret it reveals delivery URLs and times, never content.
 * **Several servers can share one Redis.** Each due subscription is claimed
   by one of them for 2 minutes, and another takes over if that one stops.
-  A poll runs every 5 seconds and claims up to 20 subscriptions. It keeps
-  claiming until a batch comes back short. A server whose secret cannot open
+  A server polls at startup and then 5 seconds after each poll finishes. A
+  poll claims batches of up to 20 subscriptions until a batch comes back
+  short. A server whose secret cannot open
   a record gives that claim back at once and skips the subscription for the
   rest of the 2 minutes, so the record does not fill the next batch. A server
   that can read it may send on its next poll, without waiting out the lease.

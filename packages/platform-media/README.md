@@ -104,14 +104,13 @@ Operators can narrow downloads under `packageConfig`:
 * `timeoutMs` (default 12000): time allowed for one download, response and
   body together. At the deadline the body read is cancelled, so a slow or
   endless response does not keep filling memory after the job has failed.
-  The guarded dispatcher also aborts a socket that stays silent for one
-  second longer than `timeoutMs`, either with no headers or between body
-  chunks.
-  Undici's timers tick about once a second and can fire early, so this sits
-  a second past the job's own deadline and the job reports `timeout` first.
-  If the dispatcher does fire, a headers or body timeout is still `timeout`.
-  Before any response the detail is `no response in <ms>ms`. Once the body
-  has started it is `not received in <ms>ms`.
+  As a backstop, the guarded dispatcher gives up when the headers take, or
+  a gap in the body lasts, one second longer than `timeoutMs`. Undici's
+  timers are coarse and can fire early, so this sits a second past the
+  job's own deadline and the job reports `timeout` first. If the dispatcher
+  does fire, a headers or body timeout is still `timeout`. While waiting for
+  the response the detail is `no response in <ms>ms`. While reading its body
+  it is `not received in <ms>ms`.
 * `types` (default all seven): image types that may be returned, matched
   against the file's bytes rather than its URL extension.
 * `userAgent`: sent with every request. Defaults to `SockethubBot`.
