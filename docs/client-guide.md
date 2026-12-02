@@ -354,10 +354,11 @@ The reason in front of that suffix is one of:
 - `credentials replaced` when this session submits new credentials for the
   same actor on a platform that does not share a worker (email).
 - `platform worker stopped and could not be restarted` when the process is
-  already dead, its teardown has started, a replacement cannot be committed,
-  and this callback is still waiting. The request that tried to start the worker receives the
-  instance-cap error, the per-address start-rate error, or the error from
-  starting the process. The queue is deleted. See
+  already dead, a request has started handing its jobs to a replacement,
+  that replacement cannot be committed, and this callback is still waiting.
+  The request that tried to start the worker receives the instance-cap error,
+  the per-address start-rate error, or the error from starting the process.
+  The queue is deleted. See
   [Rate limiting](configuration.md#rate-limiting).
 
 Treat a send that was in flight as possibly delivered. A read or a connect

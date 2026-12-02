@@ -284,8 +284,9 @@ reading from the old queue is delivered first. Callbacks still waiting then
 move onto the replacement, and the job can still finish once. The old queue connection
 closes and leaves the shared queue in place.
 
-If the replacement is refused once that teardown has started, or the new
-process fails to start, those callbacks are answered instead and the queue is deleted. The reason begins
+If the request passes the first cap and start-rate checks and the
+replacement is then refused during the handoff, or the new process fails to
+start, those callbacks are answered instead and the queue is deleted. The reason begins
 `platform worker stopped and could not be restarted`, and nothing retries
 the handoff. The request that asked for the worker still receives the
 refusal. See [Interrupted jobs](client-guide.md#interrupted-jobs). Shutdown

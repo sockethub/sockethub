@@ -332,12 +332,12 @@ to look after.
   up.
   * Losing or changing the secret makes stored schedules unreadable. They
     are not deleted. They stay in Redis until they expire. Restoring the old
-    secret makes them readable again, and messages still inside their
-    delivery window are sent. A server with a different secret does not hold
+    secret makes them readable again, and each message is sent if it is still
+    inside its delivery window when a server gets to it. A server with a different secret does not hold
     them: it releases each claim, as described under several servers below.
     When every server has the wrong secret, none of those schedules is sent.
-    Each app's next sync writes a new, separate schedule under the new
-    secret.
+    An app's next sync with future messages writes a new, separate schedule
+    under the new secret.
   * Losing or changing the key pair invalidates every subscription. Each app
     must subscribe again.
 * **What is stored.** One encrypted record per subscription under

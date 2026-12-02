@@ -393,14 +393,15 @@ The acknowledgement is the short summary described in
 
 A persistent worker that has already exited keeps its slot through the
 handoff, so another start cannot take it before the replacement is recorded.
-If, once its teardown has started, the replacement is refused by one of the caps above or by the start
-rate, or the new process fails to start, the slot is freed and the queue is
+If the replacement is refused during that handoff by one of the caps above
+or by the start rate, or the new process fails to start, the slot is freed and the queue is
 deleted. Jobs still waiting on the dead worker are answered with
 `platform worker stopped and could not be restarted`. That is an
 [interrupted job](client-guide.md#interrupted-jobs). The send may already
 have gone out. The request that tried to start the worker gets the cap,
-start-rate or process start error. A refusal that happens before any
-teardown leaves the previous worker as it was.
+start-rate or process start error. A refusal by the first checks, before the
+handoff begins, does not answer those jobs this way and leaves any previous
+worker as it was.
 
 `maxConnectionsPerIp` counts open sockets from one address. At that cap the
 server emits a socket `error` event with `type: "Error"` and the `summary`
