@@ -54,6 +54,20 @@ function errorCause(err: Error): Error & { code?: string } {
     return cause instanceof Error ? cause : err;
 }
 
+/**
+ * A fixed description of a network failure. undici's own messages can quote
+ * the request URL, credentials included.
+ */
+function networkDetail(error: Error): string {
+    const cause = errorCause(error);
+    if (cause.message.startsWith("blocked non-public address")) {
+        return "blocked non-public address";
+    }
+    return typeof cause.code === "string" && /^[A-Z_]{1,40}$/.test(cause.code)
+        ? `network error (${cause.code})`
+        : "network error";
+}
+
 function timedOut(error: Error): boolean {
     const cause = errorCause(error);
     return (
@@ -162,6 +176,9 @@ export async function fetchBody(
     options: FetchOptions,
     fetchImpl: typeof undiciFetch = undiciFetch,
 ): Promise<FetchedBody> {
+    if (Date.now() >= options.deadline) {
+        throw new ArticleFailure("timeout", url, "no time left to request");
+    }
     const controller = new AbortController();
     const abortTimer = setTimeout(
         () => controller.abort(),
@@ -187,11 +204,7 @@ export async function fetchBody(
             if (timedOut(error)) {
                 throw new ArticleFailure("timeout", url, "no response in time");
             }
-            throw new ArticleFailure(
-                "fetch-failed",
-                url,
-                errorCause(error).message,
-            );
+            throw new ArticleFailure("fetch-failed", url, networkDetail(error));
         }
         const finalUrl = res.url || url;
         if (!res.ok) {
@@ -203,15 +216,6 @@ export async function fetchBody(
             );
         }
         const contentType = res.headers.get("content-type") ?? "";
-        const declaredLength = Number(res.headers.get("content-length"));
-        if (declaredLength > options.maxBytes) {
-            await res.body?.cancel().catch(() => undefined);
-            throw new ArticleFailure(
-                "too-large",
-                finalUrl,
-                `response is ${declaredLength} bytes; the limit is ${options.maxBytes}`,
-            );
-        }
         // Checked before the body is read, so a PDF is not downloaded only
         // to be refused.
         if (options.requireHtml && !isHtmlType(contentType)) {
@@ -220,6 +224,15 @@ export async function fetchBody(
                 "not-html",
                 finalUrl,
                 `response is ${mediaTypeOf(contentType) || "untyped"}, not HTML`,
+            );
+        }
+        const declaredLength = Number(res.headers.get("content-length"));
+        if (declaredLength > options.maxBytes) {
+            await res.body?.cancel().catch(() => undefined);
+            throw new ArticleFailure(
+                "too-large",
+                finalUrl,
+                `response is ${declaredLength} bytes; the limit is ${options.maxBytes}`,
             );
         }
         return {
@@ -267,11 +280,7 @@ async function readBody(
                 "body not received in time",
             );
         }
-        throw new ArticleFailure(
-            "fetch-failed",
-            url,
-            errorCause(error).message,
-        );
+        throw new ArticleFailure("fetch-failed", url, networkDetail(error));
     }
 }
 

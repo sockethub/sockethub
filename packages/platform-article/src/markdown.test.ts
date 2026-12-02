@@ -47,6 +47,24 @@ describe("toMarkdown", () => {
         );
     });
 
+    it("keeps blank lines inside fenced code", () => {
+        expect(
+            toMarkdown('<pre><code class="language-python">s = """a\n\n\n\nb"""</code></pre>'),
+        ).toBe('```python\ns = """a\n\n\n\nb"""\n```');
+    });
+
+    it("converts a large table in linear time", () => {
+        const rows = Array.from(
+            { length: 200 },
+            (_, r) =>
+                `<tr>${Array.from({ length: 8 }, (_, c) => `<td>r${r}c${c}</td>`).join("")}</tr>`,
+        ).join("");
+        const started = performance.now();
+        const md = toMarkdown(`<table>${rows}</table>`);
+        expect(performance.now() - started).toBeLessThan(250);
+        expect(md.split("\n")).toHaveLength(201);
+    });
+
     it("never passes raw HTML through", () => {
         const md = toMarkdown(
             "<div><custom-el>custom</custom-el><span>span</span><p>a &lt;b&gt; tag</p><table><tr><td><pre><code>x</code></pre></td><td><ul><li>y</li></ul></td></tr></table><script>alert(1)</script><style>p{}</style></div>",

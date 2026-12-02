@@ -134,6 +134,15 @@ export default class Article implements PlatformInterface {
         const html = decodeHtml(page.bytes, page.contentType);
         const base = extractFrom ?? page.url;
         const article = extractArticle(html, base);
+        // Extraction is synchronous and cannot be cut short; a result that
+        // arrives after the deadline is still a timeout.
+        if (Date.now() > deadline) {
+            throw new ArticleFailure(
+                "timeout",
+                page.url,
+                "page not extracted in time",
+            );
+        }
         if (!article) {
             throw new ArticleFailure(
                 "no-article",
@@ -194,6 +203,14 @@ export default class Article implements PlatformInterface {
         }
         if (url.protocol !== "http:" && url.protocol !== "https:") {
             fail("invalid-url", requested, "only http(s) URLs can be fetched");
+            return;
+        }
+        if (url.username || url.password) {
+            fail(
+                "invalid-url",
+                requested,
+                "URLs with credentials cannot be fetched",
+            );
             return;
         }
 

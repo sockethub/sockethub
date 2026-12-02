@@ -28,11 +28,23 @@ function containsTable(node: Node): boolean {
     return (node as unknown as Element).querySelector("table") != null;
 }
 
-/** A table is laid out as plain paragraphs when it holds another table or a single cell. */
+const skipped = new WeakMap<Node, boolean>();
+
+/**
+ * A table is laid out as plain paragraphs when it holds another table or a
+ * single cell. Every cell asks, so the answer is kept per table.
+ */
 function skipTable(table: Node | null): boolean {
-    if (!table || containsTable(table)) return true;
-    const cells = (table as unknown as Element).querySelectorAll("td, th");
-    return cells.length <= 1;
+    if (!table) return true;
+    let skip = skipped.get(table);
+    if (skip === undefined) {
+        skip =
+            containsTable(table) ||
+            (table as unknown as Element).querySelectorAll("td, th").length <=
+                1;
+        skipped.set(table, skip);
+    }
+    return skip;
 }
 
 function rowsOf(table: Node): Element[] {
@@ -156,10 +168,7 @@ function getService(): TurndownService {
 
 /** Convert an article's HTML to markdown. */
 export function toMarkdown(html: string): string {
-    return getService()
-        .turndown(html)
-        .replace(/\n{3,}/g, "\n\n")
-        .trim();
+    return getService().turndown(html).trim();
 }
 
 /** Escape text so it renders as itself, not as markdown or HTML. */

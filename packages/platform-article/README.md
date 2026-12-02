@@ -102,7 +102,7 @@ On failure, the error reads `article fetch failed (<code>) for <url>:
 
 | Code | Meaning |
 |---|---|
-| `invalid-url` | The URL does not parse or is not `http(s)` |
+| `invalid-url` | The URL does not parse, is not `http(s)`, or contains a user name or password |
 | `not-found` | The origin answered 404 or 410 |
 | `origin-refused` | The origin answered 401, 403, 429 or 451, usually a bot block |
 | `origin-error` | Any other non-2xx answer |

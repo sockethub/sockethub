@@ -190,7 +190,11 @@ describe("fetch", () => {
         }
 
         it("invalid-url", async () => {
-            for (const url of ["not a url", "ftp://example.com/a"]) {
+            for (const url of [
+                "not a url",
+                "ftp://example.com/a",
+                "https://ada:s3cret@example.com/a",
+            ]) {
                 expect((await failure(url)).message).toStartWith(
                     "article fetch failed (invalid-url) for ",
                 );
@@ -270,6 +274,41 @@ describe("fetch", () => {
                     "(not-html)",
                 );
             }
+        });
+
+        it("timeout when extraction finishes after the deadline", async () => {
+            handler = () =>
+                html(page({ body: `<article>${paragraphs(8000, 60)}</article>` }));
+            const { message } = await failure(`${base}/huge`, undefined, {
+                timeoutMs: 200,
+            });
+            expect(message).toContain("(timeout)");
+            expect(message).toContain("page not extracted in time");
+        });
+
+        it("not-html for a large PDF, before its size is checked", async () => {
+            handler = () => ({
+                headers: {
+                    "content-type": "application/pdf",
+                    "content-length": "4096",
+                },
+                body: "%PDF".padEnd(4096, " "),
+            });
+            const { message } = await failure(`${base}/big.pdf`, undefined, {
+                maxBytes: 1024,
+            });
+            expect(message).toContain("(not-html)");
+        });
+
+        it("fetch-failed for a refused connection, with a fixed detail", async () => {
+            const closed = createServer();
+            await new Promise<void>((r) => closed.listen(0, "127.0.0.1", r));
+            const port = (closed.address() as AddressInfo).port;
+            await new Promise((r) => closed.close(r));
+            const { message } = await failure(`http://127.0.0.1:${port}/a`);
+            expect(message).toBe(
+                `article fetch failed (fetch-failed) for http://127.0.0.1:${port}/a: network error (ECONNREFUSED)`,
+            );
         });
 
         it("no-article for a short page or a JavaScript shell", async () => {
