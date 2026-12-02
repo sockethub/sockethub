@@ -231,6 +231,8 @@ describe("ScheduleStore", () => {
         const leaseMs = 60_000;
         await put(ENDPOINT, [due]);
         expect(await store.claimDue(now, leaseMs, 10)).toEqual([id]);
+        // A client moves the wake-up past the lease before it is given back.
+        await put(ENDPOINT, [message(now - NOW + HOUR)]);
         await store.releaseClaim(id, now + leaseMs, now);
         expect(await redis.hget(SCHEDULE_LEASE_KEY, id)).toBeNull();
 

@@ -114,12 +114,13 @@ return claimed`;
 // finish while a client's new list is being worked out. Whoever wrote first
 // wins, and the other reads again.
 //
-// ARGV[6] is the writer's clock and ARGV[7] is 'hold' or 'release'. A client
-// ('hold') must not move the wake-up earlier than an active lease: the score
-// is the only thing stopping another server from claiming this subscription,
-// and the message being sent is still in the new list until the claim holder
-// takes it back out. The holder ('release') clears the lease and sets the
-// real wake-up, because its send has finished.
+// ARGV[6] is 'hold' or 'release'. A client ('hold') must not move the
+// wake-up earlier than a lease: the score is the only thing stopping another
+// server from claiming this subscription, and the message being sent is
+// still in the new list until the claim holder takes it back out. No clock
+// is read here. A lease that has ended is already in the past, so holding
+// the wake-up at it leaves the subscription due. The holder ('release')
+// clears the lease and sets the real wake-up, because its send has finished.
 const SAVE_SCRIPT = `
 if (redis.call('GET', KEYS[1]) or '') ~= ARGV[1] then
     return 0
@@ -134,12 +135,10 @@ else
     redis.call('PEXPIREAT', KEYS[1], ARGV[4])
     local wake = ARGV[5]
     local lease = redis.call('HGET', KEYS[3], id)
-    local now = tonumber(ARGV[6])
-    local leaseUntil = lease and tonumber(lease) or 0
-    if ARGV[7] == 'hold' and leaseUntil > now and tonumber(wake) < leaseUntil then
-        wake = lease
-    elseif ARGV[7] ~= 'hold' or leaseUntil <= now then
+    if ARGV[6] ~= 'hold' then
         redis.call('HDEL', KEYS[3], id)
+    elseif lease and tonumber(wake) < tonumber(lease) then
+        wake = lease
     end
     redis.call('ZADD', KEYS[2], wake, id)
 end
@@ -157,12 +156,15 @@ return 1`;
 // Gives back a claim this server cannot use. The score is moved only when it
 // is still the lease this server took: a wake-up written since (a client
 // syncing its list, or a server that can read the record) is left alone.
-// The lease record goes with the score, so a later client write is not held
-// back by a claim this server has already given up.
+// The lease record is dropped either way while it is still this claim's, so
+// a later client write is not held back by a claim this server gave up.
 const RELEASE_CLAIM_SCRIPT = `
 local score = redis.call('ZSCORE', KEYS[1], ARGV[1])
 if score and tonumber(score) == tonumber(ARGV[2]) then
     redis.call('ZADD', KEYS[1], ARGV[3], ARGV[1])
+end
+local lease = redis.call('HGET', KEYS[2], ARGV[1])
+if lease and tonumber(lease) == tonumber(ARGV[2]) then
     redis.call('HDEL', KEYS[2], ARGV[1])
 end
 return 1`;
@@ -335,7 +337,6 @@ export class ScheduleStore {
                 SCHEDULE_LEASE_KEY,
                 expected,
                 ...args,
-                Date.now(),
                 claim,
             )) === 1
         );
