@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { countWords, extractArticle } from "./extract";
 import {
     jsonLd,
+    ogType,
     linkList,
     markedArticle,
     markedListing,
@@ -176,6 +177,70 @@ describe("extractArticle", () => {
         expect(extract(html("Something else")).title).toBe(
             "Readability (service)",
         );
+    });
+
+    it("reads a page that leaves out its <head> and <body> tags", () => {
+        const html = `<!DOCTYPE html><html lang=en><meta charset=utf-8><title>An essay</title><style>p{}</style><header><a href=/>Home</a><hr></header><main>${paragraphs(5, 40).replaceAll("</p>", "")}</main><footer>footer</footer>`;
+        const article = extract(html);
+        expect(article.title).toBe("An essay");
+        expect(article.wordCount).toBe(200);
+        expect(article.confidence).toBe("high");
+    });
+
+    it("removes related-article cards from an article but keeps them on a listing", () => {
+        const card = (i: number) =>
+            `<div class="article-link"><strong>RECOMMENDED ARTICLE</strong><div class="article"><a href="/other/${i}"><img src="/t${i}.jpg"></a><h3><a href="/other/${i}">Another story ${i}</a></h3></div></div>`;
+        const article = extract(
+            page({
+                head: ogType("article"),
+                body: `<article>${paragraphs(2, 40)}${card(1)}${paragraphs(2, 40)}${card(2)}${paragraphs(2, 40)}</article>`,
+            }),
+        );
+        expect(article.content).not.toContain("RECOMMENDED");
+        expect(article.content).not.toContain("Another story");
+        expect(article.wordCount).toBe(240);
+
+        const teaser = (i: number) =>
+            `<li><a href="/other/${i}"><img src="/t${i}.jpg"></a><h3><a href="/other/${i}">Another story ${i}</a></h3><p>${words(15, `t${i}w`)}</p></li>`;
+        const listing = extract(
+            page({
+                head: ogType("article"),
+                body: `<section><ul>${Array.from({ length: 12 }, (_, i) => teaser(i)).join("")}</ul></section>`,
+            }),
+        );
+        expect(listing.content).toContain(
+            "### [Another story 3](https://example.com/other/3)",
+        );
+        expect(listing.wordCount).toBeGreaterThanOrEqual(200);
+        expect(listing.confidence).toBe("low");
+    });
+
+    it("rates a page of linked headings low even when it says og:type article", () => {
+        const body = `<section>${Array.from(
+            { length: 10 },
+            (_, i) =>
+                `<h2><a href="/2026/12/post-${i}">Post number ${i}</a></h2><p>${words(30, `t${i}w`)} <a href="/2026/12/post-${i}">Read more</a></p>`,
+        ).join("")}</section>`;
+        const listing = extract(page({ head: ogType("article"), body }));
+        expect(listing.wordCount).toBeGreaterThanOrEqual(200);
+        expect(listing.confidence).toBe("low");
+    });
+
+    it("rates a marked article that is mostly links low", () => {
+        const paragraph = (i: number) =>
+            `<p>${words(10, `p${i}w`)} ${Array.from(
+                { length: 6 },
+                (_, j) => `<a href="/n/${i}-${j}">linked headline words ${i} ${j}</a>`,
+            ).join(" ")}</p>`;
+        const article = extract(
+            page({
+                head: jsonLd({ "@type": "NewsArticle", headline: "Teaser" }),
+                body: `<article>${Array.from({ length: 8 }, (_, i) => paragraph(i)).join("")}</article>`,
+            }),
+        );
+        expect(article.wordCount).toBeGreaterThanOrEqual(200);
+        expect(article.signals.linkDensity).toBeGreaterThan(0.5);
+        expect(article.confidence).toBe("low");
     });
 
     it("falls back to the URL's host when the page has no title", () => {

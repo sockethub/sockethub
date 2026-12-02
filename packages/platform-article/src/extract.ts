@@ -6,7 +6,13 @@
 
 import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
-import { classify, isArticleType, MIN_ARTICLE_WORDS } from "./classify";
+import {
+    type ClassifySignals,
+    classify,
+    hasListingMarker,
+    isArticleType,
+    MIN_ARTICLE_WORDS,
+} from "./classify";
 import { escapeMarkdown, toMarkdown } from "./markdown";
 
 /** Use JSON-LD `articleBody` when it is this much longer than Readability's text. */
@@ -33,6 +39,8 @@ export interface ExtractedArticle {
     confidence: "high" | "low";
     /** The page declares itself paywalled; the text may be a preview. */
     paywalled: boolean;
+    /** What `confidence` was decided from; not sent to clients. */
+    signals: ClassifySignals;
 }
 
 type JsonLdNode = Record<string, unknown>;
@@ -213,6 +221,37 @@ function meta(document: Document, key: string): string | undefined {
     return clean(el?.getAttribute("content"));
 }
 
+/** Elements that belong in `<head>` when a page leaves its tags out. */
+const HEAD_ELEMENTS = new Set([
+    "BASE",
+    "LINK",
+    "META",
+    "NOSCRIPT",
+    "SCRIPT",
+    "STYLE",
+    "TEMPLATE",
+    "TITLE",
+]);
+
+/**
+ * HTML lets a page leave out `<head>` and `<body>`; a browser puts the
+ * content where it belongs, but linkedom leaves it beside an empty body,
+ * where Readability cannot find it.
+ */
+function placeImpliedContent(document: Document) {
+    const root = document.documentElement;
+    const { head, body } = document;
+    if (!root || !head || !body) return;
+    for (const node of Array.from(root.childNodes)) {
+        if (node === head || node === body) continue;
+        if (node.nodeType === 1 && HEAD_ELEMENTS.has(node.nodeName)) {
+            head.append(node);
+        } else {
+            body.append(node);
+        }
+    }
+}
+
 /** The page's base URL: a `<base href>` resolved against the page URL. */
 function baseUrl(document: Document, pageUrl: string): string {
     const href = document.querySelector("base[href]")?.getAttribute("href");
@@ -272,6 +311,78 @@ function tidyContent(content: Element, base: string) {
         const h2 = document.createElement("h2");
         h2.append(...Array.from(h1.childNodes));
         h1.replaceWith(h2);
+    }
+}
+
+/** Does this link go to another page (not a fragment of this one)? */
+function linksElsewhere(link: Element | null, page: URL): boolean {
+    if (!link) return false;
+    try {
+        const target = new URL(link.getAttribute("href") ?? "", page);
+        return !(
+            target.origin === page.origin && target.pathname === page.pathname
+        );
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Headings, and teaser headings: ones that link to another page or sit in a
+ * list item, as on a section front or an index of posts.
+ */
+function headingSignals(content: Element, pageUrl: string) {
+    const page = new URL(pageUrl);
+    const headings = Array.from(content.querySelectorAll("h2, h3, h4, h5, h6"));
+    const teasers = headings.filter(
+        (heading) =>
+            heading.closest("li") !== null ||
+            linksElsewhere(heading.querySelector("a[href]"), page) ||
+            linksElsewhere(heading.closest("a[href]"), page),
+    );
+    return { headings: headings.length, teaserHeadings: teasers.length };
+}
+
+/** Marks a link card found before Readability, so it can be removed after. */
+const CARD = "data-sockethub-card";
+/** Characters a card may hold besides its heading, such as a "Related" label. */
+const CARD_LABEL_CHARS = 40;
+
+/**
+ * Mark "related article" cards: a heading that links to another page, in a
+ * block holding only that, an image and a short label. Readability keeps
+ * some of these (their classes often contain "article") but drops their
+ * headings, leaving the label behind.
+ */
+function markLinkCards(document: Document, pageUrl: string) {
+    const page = new URL(pageUrl);
+    for (const heading of Array.from(
+        document.querySelectorAll("h1, h2, h3, h4, h5, h6"),
+    )) {
+        if (
+            !linksElsewhere(heading.querySelector("a[href]"), page) &&
+            !linksElsewhere(heading.closest("a[href]"), page)
+        ) {
+            continue;
+        }
+        const own = nonSpaceLength(heading.textContent ?? "");
+        let card: Element = heading;
+        let parent = heading.parentElement;
+        while (
+            parent &&
+            parent !== document.body &&
+            nonSpaceLength(parent.textContent ?? "") - own <= CARD_LABEL_CHARS
+        ) {
+            card = parent;
+            parent = parent.parentElement;
+        }
+        const extra = nonSpaceLength(card.textContent ?? "") - own;
+        if (
+            card !== heading &&
+            (extra > 0 || card.querySelector("img, picture"))
+        ) {
+            card.setAttribute(CARD, "");
+        }
     }
 }
 
@@ -346,6 +457,7 @@ export function extractArticle(
     pageUrl: string,
 ): ExtractedArticle | undefined {
     const { document } = parseHTML(html) as unknown as { document: Document };
+    placeImpliedContent(document);
     const base = baseUrl(document, pageUrl);
 
     // Signals that live in elements the pre-clean removes.
@@ -364,6 +476,7 @@ export function extractArticle(
     for (const el of Array.from(document.querySelectorAll(PRECLEAN))) {
         el.remove();
     }
+    markLinkCards(document, pageUrl);
 
     let parsed: ReturnType<Readability<Element>["parse"]> = null;
     try {
@@ -389,6 +502,21 @@ export function extractArticle(
     }
     if (!content) return undefined;
 
+    // On an article, a card that points elsewhere is a promotion; on a
+    // listing page, the cards are the content.
+    const headings = headingSignals(content, pageUrl);
+    if (
+        !hasListingMarker({
+            ogType,
+            jsonLdTypes,
+            ...headings,
+        } as ClassifySignals)
+    ) {
+        for (const card of Array.from(content.querySelectorAll(`[${CARD}]`))) {
+            card.remove();
+        }
+    }
+
     const text = plainText(content);
     const wordCount = countWords(text);
     if (wordCount < MIN_ARTICLE_WORDS) return undefined;
@@ -398,13 +526,15 @@ export function extractArticle(
         (sum, link) => sum + nonSpaceLength(link.textContent ?? ""),
         0,
     );
-    const confidence = classify({
+    const signals: ClassifySignals = {
         ogType,
         jsonLdTypes,
         wordCount,
         linkDensity: textLength ? linkLength / textLength : 0,
         paragraphs: content.querySelectorAll("p").length,
-    });
+        ...headings,
+    };
+    const confidence = classify(signals);
 
     const title =
         structuredTitle(ld, pageTitle) ??
@@ -421,5 +551,6 @@ export function extractArticle(
         wordCount,
         confidence,
         paywalled,
+        signals,
     };
 }

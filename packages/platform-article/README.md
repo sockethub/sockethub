@@ -86,11 +86,20 @@ render it.
 A listing page, such as a news section front or a link aggregator, still has
 text. Rather than fail, the platform rates the result:
 
-* `high`: at least 200 words, and either the page marks itself as an article
-  (`og:type` `article`, or a JSON-LD type such as `NewsArticle` or
-  `BlogPosting`), or it is not marked as a listing, at most half of its text
-  is links, and its paragraphs average at least 12 words.
+* `high`: at least 200 words, at most half of the text is links, and either
+  * the page has a JSON-LD article type such as `NewsArticle` or
+    `BlogPosting`, or
+  * it does not look like a listing, and either says `og:type` `article` or
+    has paragraphs averaging at least 12 words.
 * `low`: anything else with at least 50 words.
+
+A page looks like a listing when its JSON-LD says `CollectionPage` or
+`ItemList`, or when at least five of its headings, and at least half of
+them, link to other pages or sit in list items, as on an index of posts.
+Some sites set `og:type` `article` on every page, so a listing outranks it.
+
+On an article, "related article" cards (a heading linking elsewhere with an
+image or a short label) are removed from the text.
 
 A client might save `high` results automatically and `low` ones only when the
 user asks.
