@@ -21,9 +21,15 @@ export const MIN_WORDS_PER_PARAGRAPH = 12;
  * No article in the samples had more than one.
  */
 export const MIN_TEASER_HEADINGS = 5;
+/**
+ * ...and has at most this many words per teaser heading: a headline and a
+ * blurb each. Sample listings had 16-60; an article with a few related-post
+ * headings, or a ranked list with real entries, has far more.
+ */
+export const MAX_WORDS_PER_TEASER = 100;
 
 const ARTICLE_TYPE_SUFFIXES = ["Article", "BlogPosting", "Report"];
-const LISTING_TYPES = new Set(["CollectionPage", "ItemList"]);
+const LISTING_TYPES = new Set(["WebPage", "CollectionPage", "ItemList"]);
 
 export function isArticleType(type: string): boolean {
     return ARTICLE_TYPE_SUFFIXES.some((suffix) => type.endsWith(suffix));
@@ -50,18 +56,20 @@ function hasJsonLdArticle(signals: ClassifySignals): boolean {
 }
 
 /**
- * A listing page. A JSON-LD article type outranks every listing sign; a
- * listing outranks `og:type` `article`, which some sites set on every page.
+ * A listing page: marked as one (`og:type` `website` with a JSON-LD
+ * `WebPage`, `CollectionPage` or `ItemList`), or built from teasers. A
+ * JSON-LD article type outranks both; a listing outranks `og:type`
+ * `article`, which some sites set on every page.
  */
 export function hasListingMarker(signals: ClassifySignals): boolean {
     if (hasJsonLdArticle(signals)) return false;
     const teasers = signals.teaserHeadings ?? 0;
     return (
-        signals.jsonLdTypes.some((type) => LISTING_TYPES.has(type)) ||
         (signals.ogType === "website" &&
-            signals.jsonLdTypes.includes("WebPage")) ||
+            signals.jsonLdTypes.some((type) => LISTING_TYPES.has(type))) ||
         (teasers >= MIN_TEASER_HEADINGS &&
-            teasers * 2 >= (signals.headings ?? 0))
+            teasers * 2 >= (signals.headings ?? 0) &&
+            signals.wordCount <= teasers * MAX_WORDS_PER_TEASER)
     );
 }
 

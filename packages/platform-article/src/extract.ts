@@ -9,7 +9,6 @@ import { parseHTML } from "linkedom";
 import {
     type ClassifySignals,
     classify,
-    hasListingMarker,
     isArticleType,
     MIN_ARTICLE_WORDS,
 } from "./classify";
@@ -352,7 +351,7 @@ const CARD_LABEL_CHARS = 40;
  * Mark "related article" cards: a heading that links to another page, in a
  * block holding only that, an image and a short label. Readability keeps
  * some of these (their classes often contain "article") but drops their
- * headings, leaving the label behind.
+ * headings, leaving the label behind; only such leftovers are removed.
  */
 function markLinkCards(document: Document, pageUrl: string) {
     const page = new URL(pageUrl);
@@ -456,7 +455,14 @@ export function extractArticle(
     html: string,
     pageUrl: string,
 ): ExtractedArticle | undefined {
-    const { document } = parseHTML(html) as unknown as { document: Document };
+    let { document } = parseHTML(html) as unknown as { document: Document };
+    // Without an <html> tag linkedom takes the first element as the root.
+    if (document.documentElement?.nodeName !== "HTML") {
+        ({ document } = parseHTML(`<html>${html}</html>`) as unknown as {
+            document: Document;
+        });
+    }
+    if (!document.documentElement) return undefined;
     placeImpliedContent(document);
     const base = baseUrl(document, pageUrl);
 
@@ -502,20 +508,12 @@ export function extractArticle(
     }
     if (!content) return undefined;
 
-    // On an article, a card that points elsewhere is a promotion; on a
-    // listing page, the cards are the content.
-    const headings = headingSignals(content, pageUrl);
-    if (
-        !hasListingMarker({
-            ogType,
-            jsonLdTypes,
-            ...headings,
-        } as ClassifySignals)
-    ) {
-        for (const card of Array.from(content.querySelectorAll(`[${CARD}]`))) {
-            card.remove();
-        }
+    // A card whose heading Readability dropped is a leftover label, such
+    // as "Recommended article". Cards that kept their heading stay.
+    for (const card of Array.from(content.querySelectorAll(`[${CARD}]`))) {
+        if (!card.querySelector("h1, h2, h3, h4, h5, h6")) card.remove();
     }
+    const headings = headingSignals(content, pageUrl);
 
     const text = plainText(content);
     const wordCount = countWords(text);

@@ -93,13 +93,14 @@ text. Rather than fail, the platform rates the result:
     has paragraphs averaging at least 12 words.
 * `low`: anything else with at least 50 words.
 
-A page looks like a listing when its JSON-LD says `CollectionPage` or
-`ItemList`, or when at least five of its headings, and at least half of
-them, link to other pages or sit in list items, as on an index of posts.
-Some sites set `og:type` `article` on every page, so a listing outranks it.
+A page looks like a listing when it says `og:type` `website` with a JSON-LD
+`WebPage`, `CollectionPage` or `ItemList`, or when it is built from teasers:
+at least five headings, and at least half of them, link to other pages or sit
+in list items, with no more than 100 words per such heading. Some sites set
+`og:type` `article` on every page, so a listing outranks it.
 
-On an article, "related article" cards (a heading linking elsewhere with an
-image or a short label) are removed from the text.
+On an article, the labels that "related article" cards leave behind (such as
+"Recommended article") are removed from the text.
 
 A client might save `high` results automatically and `low` ones only when the
 user asks.

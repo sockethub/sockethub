@@ -187,6 +187,29 @@ describe("extractArticle", () => {
         expect(article.confidence).toBe("high");
     });
 
+    it("reads a page that leaves out its <html> tag too, and returns nothing for an empty one", () => {
+        const html = `<!doctype html><title>An essay</title><article>${paragraphs(5, 40)}</article>`;
+        expect(extract(html).wordCount).toBe(200);
+        for (const empty of ["", "<!-- nothing -->", "   "]) {
+            expect(extractArticle(empty, URL_)).toBeUndefined();
+        }
+    });
+
+    it("keeps linked entries that Readability keeps, such as a venue guide", () => {
+        const entry = (i: number) =>
+            `<div class="venue"><h3><a href="https://v${i}.example/">Café ${i}</a></h3><p><img src="/v${i}.jpg">Address: Old Town Square ${i}, Prague</p></div>`;
+        const { content } = extract(
+            page({
+                head: ogType("article"),
+                body: `<article>${Array.from({ length: 4 }, (_, i) => paragraphs(1, 50).replaceAll("p0", `p${i}`) + entry(i)).join("")}</article>`,
+            }),
+        );
+        for (let i = 0; i < 4; i++) {
+            expect(content).toContain(`### [Café ${i}](https://v${i}.example/)`);
+            expect(content).toContain(`Address: Old Town Square ${i}, Prague`);
+        }
+    });
+
     it("removes related-article cards from an article but keeps them on a listing", () => {
         const card = (i: number) =>
             `<div class="article-link"><strong>RECOMMENDED ARTICLE</strong><div class="article"><a href="/other/${i}"><img src="/t${i}.jpg"></a><h3><a href="/other/${i}">Another story ${i}</a></h3></div></div>`;

@@ -20,7 +20,7 @@ const SAMPLE: Array<[string, ClassifySignals, "high" | "low"]> = [
 /**
  * Pages measured on 2026-12-02 (article text through extractArticle, links
  * and headings after Readability). Listings that set og:type article, a
- * page without head/body tags, a paywall teaser and Chinese, German and
+ * page without html/head/body tags, a paywall teaser and Chinese, German and
  * Japanese text are included.
  */
 const CORPUS: Array<[string, ClassifySignals, "high" | "low"]> = [
@@ -46,11 +46,12 @@ const CORPUS: Array<[string, ClassifySignals, "high" | "low"]> = [
     ["Ars Technica homepage", { ogType: "website", jsonLdTypes: ["WebSite", "WebPage", "Organization"], wordCount: 156, linkDensity: 0.28, paragraphs: 4, headings: 0, teaserHeadings: 0 }, "low"],
     ["The Verge homepage", { ogType: "website", jsonLdTypes: ["NewsMediaOrganization", "WebSite"], wordCount: 1729, linkDensity: 0.06, paragraphs: 148, headings: 0, teaserHeadings: 0 }, "low"],
     ["Spiegel homepage", { ogType: "website", jsonLdTypes: ["WebPage"], wordCount: 173, linkDensity: 0.15, paragraphs: 40, headings: 19, teaserHeadings: 3 }, "low"],
-    ["Le Monde homepage", { ogType: "website", jsonLdTypes: ["NewsMediaOrganization"], wordCount: 1560, linkDensity: 0.43, paragraphs: 160, headings: 96, teaserHeadings: 85 }, "low"],
+    ["Le Monde homepage", { ogType: "website", jsonLdTypes: ["NewsMediaOrganization"], wordCount: 1555, linkDensity: 0.43, paragraphs: 157, headings: 96, teaserHeadings: 85 }, "low"],
     ["GitHub blog index", { ogType: "website", jsonLdTypes: ["WebSite", "Organization"], wordCount: 398, linkDensity: 0.39, paragraphs: 36, headings: 14, teaserHeadings: 13 }, "low"],
-    ["Al Jazeera News index (og:type article)", { ogType: "article", jsonLdTypes: ["BreadcrumbList", "CollectionPage"], wordCount: 321, linkDensity: 0.37, paragraphs: 21, headings: 12, teaserHeadings: 11 }, "low"],
+    ["danluu.com index (a bare link list)", { jsonLdTypes: [], wordCount: 1458, linkDensity: 0.86, paragraphs: 0, headings: 0, teaserHeadings: 0 }, "low"],
+    ["Al Jazeera News index (og:type article)", { ogType: "article", jsonLdTypes: ["BreadcrumbList", "CollectionPage"], wordCount: 321, linkDensity: 0.37, paragraphs: 13, headings: 12, teaserHeadings: 11 }, "low"],
     ["Smashing articles index (og:type article)", { ogType: "article", jsonLdTypes: [], wordCount: 597, linkDensity: 0.24, paragraphs: 10, headings: 10, teaserHeadings: 10 }, "low"],
-    ["NHK News homepage", { ogType: "website", jsonLdTypes: ["WebSite"], wordCount: 1324, linkDensity: 0.83, paragraphs: 203, headings: 27, teaserHeadings: 11 }, "low"],
+    ["NHK News homepage", { ogType: "website", jsonLdTypes: ["WebSite"], wordCount: 1513, linkDensity: 0.85, paragraphs: 235, headings: 27, teaserHeadings: 11 }, "low"],
 ];
 
 describe("classify", () => {
@@ -65,6 +66,30 @@ describe("classify", () => {
             expect(classify(signals)).toBe(expected);
         });
     }
+
+    it("keeps an article with a related-posts block, or ranked entries in a list, high", () => {
+        const article = { jsonLdTypes: [], linkDensity: 0.05, paragraphs: 40 };
+        // Five related-post headings after 900 words of prose.
+        expect(
+            classify({ ...article, wordCount: 900, headings: 5, teaserHeadings: 5 }),
+        ).toBe("high");
+        // Ten ranked entries, each a heading in an <li> with a paragraph.
+        expect(
+            classify({ ...article, wordCount: 1500, headings: 10, teaserHeadings: 10 }),
+        ).toBe("high");
+    });
+
+    it("does not let a secondary ItemList outweigh og:type article", () => {
+        expect(
+            classify({
+                ogType: "article",
+                jsonLdTypes: ["ItemList"],
+                wordCount: 800,
+                linkDensity: 0,
+                paragraphs: 20,
+            }),
+        ).toBe("high");
+    });
 
     it("lets an article marker outweigh a WebPage type", () => {
         expect(
