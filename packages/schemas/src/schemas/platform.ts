@@ -72,5 +72,11 @@ export const PlatformSchema = {
             title: "version",
             type: "string",
         },
+
+        apiVersion: {
+            title: "apiVersion",
+            type: "integer",
+            minimum: 0,
+        },
     },
 };

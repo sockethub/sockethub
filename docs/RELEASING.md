@@ -23,11 +23,10 @@ Prereleases use identifiers to mark versions as unstable:
 - **Beta** (`5.0.0-beta.1`): Feature complete, stabilizing API
 - **RC** (`5.0.0-rc.1`): Release candidate, production-ready testing
 
-A prerelease identifier does not exempt a package from SemVer majors: clients
-read each package's **major** as its public `apiVersion`, so a breaking API
-change requires a major bump of the affected package even between prereleases
-(`5.0.0-alpha.24` → `6.0.0-alpha.0`). Call the break out in the release notes
-too. See [Version Bumps](CONTRIBUTING.md#version-bumps).
+A prerelease identifier does not exempt a breaking API change from being
+declared: the pull request that makes it raises the affected `apiVersion`, even
+between prereleases. Call the break out in the release notes too. See
+[Version Bumps](CONTRIBUTING.md#version-bumps).
 
 ### Stable Release
 
@@ -73,7 +72,7 @@ Enter prerelease identifier if needed:
 
 The workflow creates a PR **and a draft GitHub Release** with:
 
-- ✅ Version bumps in all changed packages
+- ✅ The new version in every package and in `lerna.json`
 - ✅ Formatted with Biome (auto-fixed)
 - ✅ Draft GitHub Release with auto-generated notes
 
@@ -324,19 +323,20 @@ See `.github/LABELS.md` for the full list of labels and categories.
 Previous prerelease entries remain in history unchanged (not merged or deleted). Users can filter
 to show/hide them in the GitHub UI.
 
-## Independent Versioning
+## One Version for Every Package
 
-Sockethub uses Lerna's **independent** versioning mode:
+Every package carries the Sockethub release version, kept in `lerna.json`. Releasing
+`5.0.0-beta.8` sets all of them to `5.0.0-beta.8` and publishes all of them, whether or not
+their code changed. The version says which Sockethub release a package belongs to, and
+whether that release is a prerelease; the release notes say what changed.
 
-- Each package has its own version number
-- Only changed packages get version bumps
-- Unchanged packages keep their current version
+Package versions do not signal API compatibility. Clients check the `apiVersion` numbers,
+which are declared in the source and only change when an API breaks. See
+[Version Bumps](CONTRIBUTING.md#version-bumps).
 
-A single release might update:
-
-- `@sockethub/client`: `5.0.0-alpha.4` → `5.0.0-alpha.5`
-- `@sockethub/platform-irc`: `5.0.0-alpha.3` → `5.0.0-alpha.4`
-- `@sockethub/server`: `5.0.0-alpha.4` (unchanged)
+Packages used to be versioned independently, so versions up to `5.0.0-beta.7` differ between
+packages (`@sockethub/data-layer@1.0.0-beta.7`, `@sockethub/platform-irc@4.0.0-beta.7`). The
+first release after that moves every package to the shared `5.x` line.
 
 ## Troubleshooting
 
@@ -554,7 +554,7 @@ A: The workflow automatically detects and deletes any existing draft release bef
 new one. This ensures fresh release notes are generated from the latest commits.
 
 **Q: Can I edit versions manually in the PR?**
-A: Yes, but be careful to update all package.json files consistently.
+A: Yes, but be careful to update `lerna.json` and all package.json files consistently.
 
 **Q: What if I merge a release PR by accident?**
 A: The publish workflow will run. If you catch it quickly, you can manually fail the
@@ -564,7 +564,7 @@ workflow in the Actions tab.
 A: npm doesn't allow unpublishing after 24 hours. Instead, publish a new patch version with the fix.
 
 **Q: Can I release just one package?**
-A: Not directly with this workflow. Use `lerna publish` manually with specific package scope.
+A: No. Every release publishes every package at the same version.
 
 **Q: Why do we wait 30 seconds to verify packages?**
 A: npm registry has eventual consistency. Packages may take a few seconds to appear after publish.

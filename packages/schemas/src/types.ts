@@ -152,6 +152,13 @@ export interface PersistentPlatformConfig extends BasePlatformConfig {
 export interface PlatformSchemaStruct {
     name: string;
     version: string;
+    /**
+     * The platform's public API version, a non-negative integer that clients
+     * check for compatibility. Raise it in the same change that breaks the
+     * platform's messages or credentials. When omitted, the server uses the
+     * major of `version`.
+     */
+    apiVersion?: number;
     contextUrl: string;
     contextVersion: string;
     schemaVersion: string;

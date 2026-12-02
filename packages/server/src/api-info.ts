@@ -5,7 +5,7 @@
  * bootstrap, the HTTP actions service descriptor, and the root info page —
  * so they cannot disagree on API versions or on where to connect. Exact
  * package versions are deliberately absent: clients check compatibility
- * against SemVer majors, and publishing release numbers would make
+ * against API versions, and publishing release numbers would make
  * deployments easy to fingerprint.
  */
 import {

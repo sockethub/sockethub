@@ -4,6 +4,7 @@ import { DOWNLOAD_IMAGE_TYPES } from "./download";
 export const PlatformMediaSchema = {
     name: "media",
     version: packageJson.version,
+    apiVersion: 1,
     contextUrl: "https://sockethub.org/ns/context/platform/media/v1.jsonld",
     contextVersion: "1",
     schemaVersion: "1",

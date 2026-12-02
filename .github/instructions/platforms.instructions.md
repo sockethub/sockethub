@@ -39,6 +39,7 @@ Every platform MUST export a schema with:
 export const PlatformMySchema = {
   name: "myplatform",      // MUST match package name suffix
   version: version,         // MUST come from package.json
+  apiVersion: 1,            // Public API version; raise it when messages or credentials break
   messages: {
     required: ["type"],
     properties: {

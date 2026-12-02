@@ -5,6 +5,7 @@ const version = packageJson.version;
 export const PlatformMetadataSchema = {
     name: "metadata",
     version: version,
+    apiVersion: 1,
     contextUrl: "https://sockethub.org/ns/context/platform/metadata/v1.jsonld",
     contextVersion: "1",
     schemaVersion: "1",

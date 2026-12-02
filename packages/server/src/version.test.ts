@@ -6,7 +6,6 @@ import { join } from "node:path";
 import {
     apiVersionFromSemver,
     defaultSentryRelease,
-    SOCKETHUB_API_VERSION,
     SOCKETHUB_VERSION,
 } from "./version.js";
 
@@ -24,7 +23,7 @@ describe("version", () => {
         try {
             writeFileSync(
                 join(dir, "package.json"),
-                JSON.stringify({ version: "5.0.0", buildVersion: "master-20261110123456" }),
+                JSON.stringify({ version: "6.1.0", buildVersion: "master-20261110123456" }),
             );
             // The module resolves its manifest one directory above itself.
             mkdirSync(join(dir, "src"));
@@ -101,12 +100,6 @@ describe("version", () => {
                     "cannot derive API version",
                 );
             }
-        });
-
-        it("derives the global API version from the server package", () => {
-            expect(SOCKETHUB_API_VERSION).toBe(
-                Number(packageJson.version.split(".")[0]),
-            );
         });
     });
 });

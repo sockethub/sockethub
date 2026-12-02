@@ -13,6 +13,7 @@ const identity = {
 export const PlatformInstagramSchema = {
     name: "instagram",
     version: packageJson.version,
+    apiVersion: 1,
     contextUrl: "https://sockethub.org/ns/context/platform/instagram/v1.jsonld",
     contextVersion: "1",
     schemaVersion: "1",

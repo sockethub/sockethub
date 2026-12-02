@@ -1,8 +1,8 @@
 /**
  * The public service descriptor served on a bare GET of the HTTP actions
  * path and on `GET /` with `Accept: application/json`. It carries API
- * versions only (the SemVer major of the server package and of each platform
- * package), never exact package versions, plus the public connection
+ * versions only (one for the server and one for each platform), never exact
+ * package versions, plus the public connection
  * endpoints so a client needs nothing but the server's base URL.
  */
 export interface ServiceDescriptor {
@@ -46,7 +46,7 @@ export interface ServiceEndpoints {
     httpActions?: string;
 }
 
-// An API version is a SemVer major: a non-negative integer.
+// An API version is a non-negative integer.
 const apiVersion = {
     type: "integer",
     minimum: 0,

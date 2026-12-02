@@ -29,6 +29,7 @@ export default class Dummy implements PlatformInterface {
         return {
             name: "dummy",
             version: packageJSON.version,
+            apiVersion: 3,
             contextUrl:
                 "https://sockethub.org/ns/context/platform/dummy/v1.jsonld",
             contextVersion: "1",

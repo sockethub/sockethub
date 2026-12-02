@@ -4,6 +4,7 @@ import PackageJSON from "../package.json" with { type: "json" };
 export const PlatformSchema: PlatformSchemaStruct = {
     name: "xmpp",
     version: PackageJSON.version,
+    apiVersion: 5,
     contextUrl: "https://sockethub.org/ns/context/platform/xmpp/v1.jsonld",
     contextVersion: "1",
     schemaVersion: "1",

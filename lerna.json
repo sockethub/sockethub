@@ -1,13 +1,13 @@
 {
   "packages": ["packages/*"],
   "npmClient": "bun",
-  "version": "independent",
+  "version": "5.0.0-beta.7",
   "command": {
     "version": {
       "conventionalCommits": true,
       "changelog": false,
       "message": "chore(release): prepare %s",
-      "ignoreChanges": ["**/*.md", "**/*.test.ts", "**/test/**"]
+      "forcePublish": "*"
     },
     "publish": {
       "registry": "https://registry.npmjs.org/"

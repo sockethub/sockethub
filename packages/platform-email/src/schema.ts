@@ -56,6 +56,7 @@ const input = (properties: object) => ({
 export const PlatformEmailSchema = {
     name: "email",
     version: packageJson.version,
+    apiVersion: 1,
     contextUrl: "https://sockethub.org/ns/context/platform/email/v1.jsonld",
     contextVersion: "1",
     schemaVersion: "1",

@@ -13,6 +13,7 @@ const identity = {
 export const PlatformMessengerSchema = {
     name: "messenger",
     version: packageJson.version,
+    apiVersion: 1,
     contextUrl: "https://sockethub.org/ns/context/platform/messenger/v1.jsonld",
     contextVersion: "1",
     schemaVersion: "1",

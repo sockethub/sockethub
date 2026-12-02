@@ -769,10 +769,11 @@ curl -H 'Accept: application/json' https://sh.example.org/
 - `endpoints.httpActions` is `httpActions.path`. It is present only when HTTP
   actions are enabled, so a client can tell "off" from "unknown" without
   probing.
-- `apiVersion` is the SemVer **major** of the server package; each platform's
-  `apiVersion` is the major of that platform's package (server `5.2.1` reports
-  `5`, a platform at `1.0.1-alpha.19` reports `1`). The Socket.IO `schemas`
-  bootstrap reports the same numbers.
+- `apiVersion` is the server's API version; each platform's `apiVersion` is
+  the one that platform declares in its schema. They are integers that only
+  change when the API breaks, and they are separate from package versions. A
+  platform that declares none reports the major of its `version`. The
+  Socket.IO `schemas` bootstrap reports the same numbers.
 - The descriptor's shape is published as a JSON Schema,
   `@sockethub/schemas/schemas/json/service-descriptor.json`, with a ready-made
   validator: `import { validateServiceDescriptor } from
@@ -940,7 +941,7 @@ Every field is optional and empty values are left off the page:
 - `links` entries must use `http://` or `https://` URLs.
 - `showVersion` adds the exact server version. It is off by default because
   publishing release numbers makes deployments easier to fingerprint; only the
-  SemVer major API version is shown otherwise.
+  API version is shown otherwise.
 - `showUptime` adds the process uptime. It is off by default because it reveals
   when the server last restarted; it is independent of `showVersion`.
 

@@ -419,8 +419,8 @@ sc.socket.emit('message', {
   endpoint from the server's service descriptor; `sc.descriptor` keeps it
 - **Schema-driven init**: `ready()` resolves when the server's schema registry is loaded
 - **API versions, not package versions**: the bootstrap reports `apiVersion` for
-  Sockethub and for each platform — the SemVer major of the corresponding
-  package. Use these for compatibility checks; exact package versions are not
+  Sockethub and for each platform — an integer that only changes when that API
+  breaks. Use these for compatibility checks; exact package versions are not
   published to clients
 - **Registry caching**: the registry is fetched once and cached; on reconnect the
   client echoes a fingerprint so the server skips re-sending an unchanged registry

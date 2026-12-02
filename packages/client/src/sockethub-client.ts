@@ -119,7 +119,7 @@ interface CustomEmitter extends EventEmitter {
 export interface ClientReadyInfo {
     state: "ready";
     reason: ReadyReason;
-    // Global Sockethub API version (the server package's SemVer major).
+    // Global Sockethub API version.
     apiVersion: number;
     contexts: {
         as: string;

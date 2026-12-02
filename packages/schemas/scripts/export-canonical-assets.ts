@@ -29,6 +29,7 @@ import {
 type PlatformSchemaShape = {
     name: string;
     version: string;
+    apiVersion?: number;
     contextUrl: string;
     contextVersion: string;
     schemaVersion: string;
@@ -129,6 +130,14 @@ async function loadPlatformSchemas(): Promise<Array<PlatformSchemaShape>> {
         if (!platform?.schema?.contextUrl) {
             throw new Error(
                 `platform package ${pkg.name ?? platformDir} does not expose canonical schema context metadata`,
+            );
+        }
+
+        // Workspace packages all carry the Sockethub release version, so its
+        // major says nothing about one platform's API.
+        if (!Number.isInteger(platform.schema.apiVersion)) {
+            throw new Error(
+                `platform package ${pkg.name ?? platformDir} does not declare an integer apiVersion in its schema`,
             );
         }
 

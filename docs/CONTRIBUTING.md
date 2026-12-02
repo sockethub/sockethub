@@ -41,7 +41,8 @@ feat(client)!: remove deprecated connect() method
 BREAKING CHANGE: The connect() method has been removed. Use connectAsync() instead.
 ```
 
-Breaking changes trigger a **major version bump** (x.0.0).
+A change that breaks a public API must also raise the matching `apiVersion`; see
+[Version Bumps](#version-bumps).
 
 ### Scopes
 
@@ -213,25 +214,25 @@ Use **squash and merge** to maintain clean commit history. The PR title becomes 
 
 ## Version Bumps
 
-Version bumps are **automatic** based on commit types:
+Every package shares one version, the Sockethub release version. It is chosen
+when a release is prepared, not in your pull request, so do not edit `version`
+fields by hand.
 
-| Commit Type | Version Bump | Example |
-| --- | --- | --- |
-| `feat` | Minor (0.x.0) | 5.0.0 → 5.1.0 |
-| `fix`, `perf` | Patch (0.0.x) | 5.0.0 → 5.0.1 |
-| `BREAKING CHANGE` | Major (x.0.0) | 5.0.0 → 6.0.0 |
-| Other types | None | No version change |
+### Breaking API changes bump an `apiVersion`
 
-### Breaking API changes always bump the major
+The API versions clients check for compatibility (published by the Socket.IO
+bootstrap and the HTTP actions descriptor) are plain integers kept in the
+source, separate from package versions:
 
-The public API version clients see is derived from package SemVer: the server
-package's major is the global `apiVersion`, and each platform package's major
-is that platform's `apiVersion` (published by the Socket.IO bootstrap and the
-HTTP actions descriptor). There is no separately maintained compatibility
-number, so a breaking API change **must** bump the major version of the package
-it breaks — **including during prereleases** (`5.0.0-alpha.24` → `6.0.0-alpha.0`,
-not `5.0.0-alpha.25`). Describe the break in the release notes as well, but
-package SemVer remains the source of truth.
+- each platform declares `apiVersion` in its schema (`src/schema.ts`);
+- the server's global one is `SOCKETHUB_API_VERSION` in
+  `packages/server/src/version.ts`.
+
+A change that breaks a platform's messages or credentials, or the server's
+API, **must** raise the matching `apiVersion` by one in the same pull request,
+**including during prereleases**. Mark the PR title with `!` and describe the
+break so it reaches the release notes. A platform outside this repository that
+declares no `apiVersion` reports the major of its own `version` instead.
 
 See [docs/RELEASING.md](RELEASING.md) for release process details.
 

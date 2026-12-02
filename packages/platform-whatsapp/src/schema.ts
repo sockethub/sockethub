@@ -27,6 +27,7 @@ const target = {
 export const PlatformWhatsAppSchema = {
     name: "whatsapp",
     version: packageJson.version,
+    apiVersion: 1,
     contextUrl: "https://sockethub.org/ns/context/platform/whatsapp/v1.jsonld",
     contextVersion: "1",
     schemaVersion: "1",
