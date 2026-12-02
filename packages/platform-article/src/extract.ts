@@ -44,8 +44,18 @@ function clean(value: unknown): string | undefined {
     return text ? text.slice(0, MAX_FIELD_LENGTH) : undefined;
 }
 
+const WORDS = new Intl.Segmenter(undefined, { granularity: "word" });
+
+/**
+ * Words in plain text, by Unicode word segmentation rather than whitespace:
+ * Chinese, Japanese and Thai are written without spaces between words.
+ */
 export function countWords(text: string): number {
-    return text.split(/\s+/).filter(Boolean).length;
+    let count = 0;
+    for (const segment of WORDS.segment(text)) {
+        if (segment.isWordLike) count++;
+    }
+    return count;
 }
 
 /** Elements whose text is separated from its neighbours when read as plain text. */

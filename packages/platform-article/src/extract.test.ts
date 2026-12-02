@@ -202,6 +202,27 @@ describe("extractArticle", () => {
     });
 });
 
+it("counts a Japanese article in the hundreds of words and rates it high", () => {
+    const sentence =
+        "今日は東京の公園を散歩しながら、新しい図書館の計画について友達と長い時間話し合いました。";
+    const body = Array.from(
+        { length: 8 },
+        () => `<p>${sentence.repeat(3)}</p>`,
+    ).join("");
+    const article = extract(
+        page({
+            title: "図書館の計画",
+            lang: "ja",
+            head: jsonLd({ "@type": "BlogPosting", headline: "図書館の計画" }),
+            body: `<article>${body}</article>`,
+        }),
+    );
+    expect(article.wordCount).toBeGreaterThanOrEqual(200);
+    expect(article.wordCount).toBeLessThan(1000);
+    expect(article.confidence).toBe("high");
+    expect(article.language).toBe("ja");
+});
+
 describe("confidence", () => {
     it("is high for an explicitly marked article", () => {
         expect(extract(markedArticle).confidence).toBe("high");
@@ -243,8 +264,14 @@ it("counts words in adjacent blocks separately", () => {
 });
 
 describe("countWords", () => {
-    it("counts whitespace-separated words", () => {
+    it("counts words, not punctuation", () => {
         expect(countWords("  one two\n\tthree  ")).toBe(3);
+        expect(countWords("Hello, world — it's 3.5 o'clock!")).toBe(5);
         expect(countWords("")).toBe(0);
+    });
+
+    it("counts words in text written without spaces", () => {
+        expect(countWords("我们今天去公园散步。")).toBeGreaterThan(3);
+        expect(countWords("今日は良い天気ですね。")).toBeGreaterThan(3);
     });
 });
