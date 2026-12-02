@@ -404,6 +404,31 @@ function nonSpaceLengthUpTo(root: Node, limit: number): number {
     return count;
 }
 
+/**
+ * Short text set apart as a label: all bold, or all capitals in a script
+ * that has them.
+ */
+function isLabel(card: Element): boolean {
+    const text = (card.textContent ?? "").trim();
+    if (!text || nonSpaceLength(text) > CARD_LABEL_CHARS) return false;
+    if (text === text.toUpperCase() && text !== text.toLowerCase()) {
+        return true;
+    }
+    const texts: Node[] = [];
+    const collect = (node: Node) => {
+        if (node.nodeType === 3) {
+            if (node.textContent?.trim()) texts.push(node);
+            return;
+        }
+        for (const child of Array.from(node.childNodes)) collect(child);
+    };
+    collect(card);
+    return texts.every((node) => {
+        const bold = node.parentElement?.closest("strong, b");
+        return bold != null && card.contains(bold);
+    });
+}
+
 /** Marks a link card found before Readability, so it can be removed after. */
 const CARD = "data-sockethub-card";
 /** Characters a card may hold besides its heading, such as a "Related" label. */
@@ -415,23 +440,11 @@ const CARD_LABEL_CHARS = 40;
  * some of these (their classes often contain "article") but drops their
  * headings, leaving the label behind; only such leftovers are removed.
  */
-function markLinkCards(
-    document: Document,
-    pageUrl: string,
-    titles: Array<string | undefined>,
-) {
+function markLinkCards(document: Document, pageUrl: string) {
     const page = new URL(pageUrl);
-    const known = titles
-        .filter(Boolean)
-        .map((title) => normalized(title ?? ""));
     for (const heading of Array.from(
         document.querySelectorAll("h1, h2, h3, h4, h5, h6"),
     )) {
-        // Readability drops a heading that repeats the page title (from
-        // <title> or the og/twitter title); what is left beside it is
-        // content, not a card's label.
-        const text = normalized(heading.textContent ?? "");
-        if (text && known.some((title) => title.includes(text))) continue;
         if (
             !linksElsewhere(heading.querySelector("a[href]"), page) &&
             !linksElsewhere(heading.closest("a[href]"), page)
@@ -557,11 +570,7 @@ export function extractArticle(
     for (const el of Array.from(document.querySelectorAll(PRECLEAN))) {
         el.remove();
     }
-    markLinkCards(document, pageUrl, [
-        pageTitle,
-        meta(document, "og:title"),
-        meta(document, "twitter:title"),
-    ]);
+    markLinkCards(document, pageUrl);
 
     let parsed: ReturnType<Readability<Element>["parse"]> = null;
     try {
@@ -587,10 +596,14 @@ export function extractArticle(
     }
     if (!content) return undefined;
 
-    // A card whose heading Readability dropped is a leftover label, such
-    // as "Recommended article". Cards that kept their heading stay.
+    // A card whose heading Readability dropped and whose remaining text is
+    // a label ("RECOMMENDED ARTICLE") is removed. Readability also drops a
+    // heading that repeats the page title, so anything else left beside it,
+    // such as an address, stays.
     for (const card of Array.from(content.querySelectorAll(`[${CARD}]`))) {
-        if (!card.querySelector("h1, h2, h3, h4, h5, h6")) card.remove();
+        if (!card.querySelector("h1, h2, h3, h4, h5, h6") && isLabel(card)) {
+            card.remove();
+        }
     }
     const headings = headingSignals(content, pageUrl);
 

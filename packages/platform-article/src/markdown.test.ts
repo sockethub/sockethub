@@ -50,7 +50,10 @@ describe("toMarkdown", () => {
     it("lays out a table wider than 30 columns as paragraphs, so rows are not padded", () => {
         const wide = `<tr>${"<td>w</td>".repeat(40)}</tr>`;
         const narrow = "<tr><td>n</td></tr>".repeat(200);
-        const md = toMarkdown(`<table>${wide}${narrow}</table>`);
+        const md = toMarkdown(
+            `<table><caption>Amounts are in thousands</caption>${wide}${narrow}</table>`,
+        );
+        expect(md).toStartWith("Amounts are in thousands\n\n");
         expect(md).not.toContain("|");
         expect(md.length).toBeLessThan(2000);
         const thirty = toMarkdown(

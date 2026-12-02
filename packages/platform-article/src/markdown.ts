@@ -114,7 +114,11 @@ function addTableRules(service: TurndownService) {
     service.addRule("table", {
         filter: "table",
         replacement(content, node) {
-            if (skipTable(node)) return `\n\n${content}\n\n`;
+            const caption = (node as unknown as Element)
+                .querySelector("caption")
+                ?.textContent?.trim();
+            const captionLine = caption ? `${service.escape(caption)}\n\n` : "";
+            if (skipTable(node)) return `\n\n${captionLine}${content}\n\n`;
             const rows = rowsOf(node);
             const lines = content.split("\n").filter((line) => line !== "");
             const width = Math.max(...rows.map(rowWidth));
@@ -124,11 +128,8 @@ function addTableRules(service: TurndownService) {
                     line + " |".repeat(width - rowWidth(rows[i] ?? rows[0])),
             );
             const divider = `|${" --- |".repeat(width)}`;
-            const caption = (node as unknown as Element)
-                .querySelector("caption")
-                ?.textContent?.trim();
             const table = [padded[0], divider, ...padded.slice(1)].join("\n");
-            return `\n\n${caption ? `${service.escape(caption)}\n\n` : ""}${table}\n\n`;
+            return `\n\n${captionLine}${table}\n\n`;
         },
     });
 }

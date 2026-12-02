@@ -225,6 +225,19 @@ describe("extractArticle", () => {
             body: `<article><div class="venue-head"><h1><a href="https://cafelouvre.example/">Café Louvre</a></h1><img src="/l.jpg"><p>Národní 22, Prague</p></div>${paragraphs(5, 50)}</article>`,
         });
         expect(extract(ogTitled).content).toContain("Národní 22, Prague");
+
+        // Titles that Readability matches loosely, or reads from DC.title.
+        for (const head of [
+            '<meta property="og:title" content="Louvre Café">',
+            '<meta name="DC.title" content="Café Louvre">',
+        ]) {
+            const variant = page({
+                title: "Prague Guide",
+                head: ogType("article") + head,
+                body: `<article><div class="venue-head"><h1><a href="https://cafelouvre.example/">Café Louvre</a></h1><img src="/l.jpg"><p>Národní 22, Prague</p></div>${paragraphs(5, 50)}</article>`,
+            });
+            expect(extract(variant).content).toContain("Národní 22, Prague");
+        }
     });
 
     it("counts links to the same script with another query as teasers", () => {
