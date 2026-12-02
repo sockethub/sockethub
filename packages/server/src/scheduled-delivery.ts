@@ -580,18 +580,13 @@ export class ScheduledDelivery {
         id: string,
         settled: Array<Settled>,
     ): Promise<void> {
-        if (settled.length === 0) return;
         for (let attempt = 0; attempt < SCHEDULE_WRITE_ATTEMPTS; attempt++) {
             const found = await this.store.loadOutcome(id);
             if (found.kind !== "ready") return;
             const loaded = found.loaded;
             const messages = applyOutcome(loaded.record.messages, settled);
-            if (
-                JSON.stringify(messages) ===
-                JSON.stringify(loaded.record.messages)
-            ) {
-                return;
-            }
+            // Written even when nothing changed: the save ends this claim,
+            // so the new list's wake-up is no longer held back by it.
             if (await this.store.save(id, loaded, messages)) return;
         }
         log.warn(

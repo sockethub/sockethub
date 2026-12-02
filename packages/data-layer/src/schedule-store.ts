@@ -11,7 +11,10 @@
  * messages, and one entry per subscription in a sorted set scored by when the
  * record next needs attention. The record is the source of truth. The sorted
  * set is only a wake-up call: a stale entry finds nothing due and is rescored
- * or removed.
+ * or removed. A claim records its lease beside that entry. A client rewriting
+ * the list must not move the wake-up earlier than an active lease, or another
+ * server claims the same subscription and sends a message this one is already
+ * sending.
  */
 import {
     createCipheriv,
@@ -26,10 +29,12 @@ import type { RedisConfig } from "./types.js";
 /**
  * Stable across boots, with no per-boot id, so the orphan sweep and the
  * shutdown purge (both scoped to a boot id) never match these keys. The hash
- * tag keeps both keys in one Redis Cluster slot, which the scripts need.
+ * tag keeps these keys in one Redis Cluster slot, which the scripts need.
  */
 const PREFIX = "sockethub:{scheduled}";
 export const SCHEDULE_DUE_KEY = `${PREFIX}:due`;
+/** Claim leases, keyed by subscription id, value is the lease end in ms. */
+export const SCHEDULE_LEASE_KEY = `${PREFIX}:leases`;
 export const scheduleRecordKey = (id: string) => `${PREFIX}:record:${id}`;
 
 /** Kept past the last message's expiry, to allow for clock differences. */
@@ -76,9 +81,11 @@ export const nextAttempt = (message: ScheduledMessage) =>
     message.retryAt ?? message.deliverAt;
 
 // Claims up to ARGV[3] ids that are due and not listed in ARGV[4..], and
-// pushes each claimed score forward by the lease. Ids this server already
-// failed to decrypt are left for a server that can read them. A server that
-// dies mid-send leaves an id to come due again when the lease ends.
+// pushes each claimed score forward by the lease. The lease end is also
+// stored under the id so a client rewrite can leave that claim in place.
+// Ids this server already failed to decrypt are left for a server that can
+// read them. A server that dies mid-send leaves an id to come due again
+// when the lease ends.
 const CLAIM_SCRIPT = `
 local skip = {}
 local window = tonumber(ARGV[3])
@@ -92,6 +99,7 @@ local max = tonumber(ARGV[3])
 for _, id in ipairs(ids) do
     if not skip[id] then
         redis.call('ZADD', KEYS[1], ARGV[2], id)
+        redis.call('HSET', KEYS[2], id, ARGV[2])
         table.insert(claimed, id)
         if #claimed >= max then
             break
@@ -105,17 +113,34 @@ return claimed`;
 // client may replace its schedule while a send is in flight, and a send may
 // finish while a client's new list is being worked out. Whoever wrote first
 // wins, and the other reads again.
+//
+// ARGV[6] is 'hold' or 'release'. A client ('hold') must not move the
+// wake-up earlier than a lease: the score is the only thing stopping another
+// server from claiming this subscription, and the message being sent is
+// still in the new list until the claim holder takes it back out. No clock
+// is read here. A lease that has ended is already in the past, so holding
+// the wake-up at it leaves the subscription due. The holder ('release')
+// clears the lease and sets the real wake-up, because its send has finished.
 const SAVE_SCRIPT = `
 if (redis.call('GET', KEYS[1]) or '') ~= ARGV[1] then
     return 0
 end
+local id = ARGV[3]
 if ARGV[2] == '' then
     redis.call('DEL', KEYS[1])
-    redis.call('ZREM', KEYS[2], ARGV[3])
+    redis.call('ZREM', KEYS[2], id)
+    redis.call('HDEL', KEYS[3], id)
 else
     redis.call('SET', KEYS[1], ARGV[2])
     redis.call('PEXPIREAT', KEYS[1], ARGV[4])
-    redis.call('ZADD', KEYS[2], ARGV[5], ARGV[3])
+    local wake = ARGV[5]
+    local lease = redis.call('HGET', KEYS[3], id)
+    if ARGV[6] ~= 'hold' then
+        redis.call('HDEL', KEYS[3], id)
+    elseif lease and tonumber(wake) < tonumber(lease) then
+        wake = lease
+    end
+    redis.call('ZADD', KEYS[2], wake, id)
 end
 return 1`;
 
@@ -124,16 +149,23 @@ return 1`;
 const FORGET_SCRIPT = `
 if redis.call('EXISTS', KEYS[1]) == 0 then
     redis.call('ZREM', KEYS[2], ARGV[1])
+    redis.call('HDEL', KEYS[3], ARGV[1])
 end
 return 1`;
 
 // Gives back a claim this server cannot use. The score is moved only when it
 // is still the lease this server took: a wake-up written since (a client
 // syncing its list, or a server that can read the record) is left alone.
+// The lease record is dropped either way while it is still this claim's, so
+// a later client write is not held back by a claim this server gave up.
 const RELEASE_CLAIM_SCRIPT = `
 local score = redis.call('ZSCORE', KEYS[1], ARGV[1])
 if score and tonumber(score) == tonumber(ARGV[2]) then
     redis.call('ZADD', KEYS[1], ARGV[3], ARGV[1])
+end
+local lease = redis.call('HGET', KEYS[2], ARGV[1])
+if lease and tonumber(lease) == tonumber(ARGV[2]) then
+    redis.call('HDEL', KEYS[2], ARGV[1])
 end
 return 1`;
 
@@ -264,6 +296,9 @@ export class ScheduleStore {
      * record expires on its own once its last message is past delivery, so
      * an abandoned subscription cleans itself up. Returns false, and changes
      * nothing, when the record is no longer the one `expected` was read from.
+     * A subscription another server is already sending stays claimed: the
+     * new list is stored, but the wake-up is not pulled earlier than that
+     * claim.
      */
     async replace(
         endpoint: string,
@@ -275,6 +310,7 @@ export class ScheduleStore {
             id,
             expected ?? "",
             messages.length === 0 ? null : { endpoint, messages },
+            "hold",
         );
     }
 
@@ -282,6 +318,7 @@ export class ScheduleStore {
         id: string,
         expected: string,
         record: ScheduleRecord | null,
+        claim: "hold" | "release",
     ): Promise<boolean> {
         const args = record
             ? [
@@ -294,11 +331,13 @@ export class ScheduleStore {
         return (
             (await this.redis.eval(
                 SAVE_SCRIPT,
-                2,
+                3,
                 scheduleRecordKey(id),
                 SCHEDULE_DUE_KEY,
+                SCHEDULE_LEASE_KEY,
                 expected,
                 ...args,
+                claim,
             )) === 1
         );
     }
@@ -315,8 +354,9 @@ export class ScheduleStore {
     ): Promise<Array<string>> {
         return (await this.redis.eval(
             CLAIM_SCRIPT,
-            1,
+            2,
             SCHEDULE_DUE_KEY,
+            SCHEDULE_LEASE_KEY,
             now,
             now + leaseMs,
             limit,
@@ -346,7 +386,14 @@ export class ScheduleStore {
         const key = scheduleRecordKey(id);
         const raw = await this.redis.get(key);
         if (raw === null) {
-            await this.redis.eval(FORGET_SCRIPT, 2, key, SCHEDULE_DUE_KEY, id);
+            await this.redis.eval(
+                FORGET_SCRIPT,
+                3,
+                key,
+                SCHEDULE_DUE_KEY,
+                SCHEDULE_LEASE_KEY,
+                id,
+            );
             return { kind: "missing" };
         }
         try {
@@ -371,8 +418,9 @@ export class ScheduleStore {
     ): Promise<void> {
         await this.redis.eval(
             RELEASE_CLAIM_SCRIPT,
-            1,
+            2,
             SCHEDULE_DUE_KEY,
+            SCHEDULE_LEASE_KEY,
             id,
             leaseUntil,
             dueAt,
@@ -388,6 +436,8 @@ export class ScheduleStore {
      * Write back what is left of a record after working on it, and set when
      * it is next due. An empty list removes the record. Returns false, and
      * changes nothing, when the record was replaced since it was read.
+     * This is the claim holder finishing: the lease is cleared so whatever
+     * is still due can be taken by the next poll.
      */
     async save(
         id: string,
@@ -398,6 +448,7 @@ export class ScheduleStore {
             id,
             loaded.raw,
             messages.length === 0 ? null : { ...loaded.record, messages },
+            "release",
         );
     }
 }
