@@ -69,7 +69,7 @@ function chunkEnd(text: string, start: number): number {
         if (isSpace(text.charCodeAt(i - 1))) return i;
     }
     // No whitespace (Chinese, Japanese, Thai): cut anywhere but inside a
-    // surrogate pair. At most one word per piece is split.
+    // surrogate pair. The count can shift by a word or two at such a cut.
     const code = text.charCodeAt(end - 1);
     return code >= 0xd800 && code <= 0xdbff ? end - 1 : end;
 }
