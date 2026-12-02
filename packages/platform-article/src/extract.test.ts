@@ -1,0 +1,250 @@
+import { describe, expect, it } from "bun:test";
+import { countWords, extractArticle } from "./extract";
+import {
+    jsonLd,
+    linkList,
+    markedArticle,
+    markedListing,
+    page,
+    paragraphs,
+    shortPage,
+    unmarkedEssay,
+    words,
+} from "./test-fixtures/pages";
+
+const URL_ = "https://example.com/blog/a-post";
+
+function extract(html: string, url = URL_) {
+    const article = extractArticle(html, url);
+    if (!article) throw new Error("no article");
+    return article;
+}
+
+describe("extractArticle", () => {
+    it("returns the title, metadata and markdown of a marked article", () => {
+        const article = extract(markedArticle);
+        expect(article.title).toBe("A post");
+        expect(article.author).toBe("Ada Example");
+        expect(article.published).toBe("2026-03-01T09:00:00Z");
+        expect(article.siteName).toBe("Example Blog");
+        expect(article.language).toBe("en");
+        expect(article.summary).toStartWith("p0w0 p0w1");
+        expect(article.wordCount).toBe(360);
+        expect(article.confidence).toBe("high");
+        expect(article.paywalled).toBe(false);
+        // The page's own <h1> is not repeated under the title.
+        expect(article.content).toStartWith("# A post\n\np0w0 p0w1");
+        expect(article.content.match(/^# /gm)).toHaveLength(1);
+        // Navigation and footer are not part of the article.
+        expect(article.content).not.toContain("Home");
+        expect(article.content).not.toContain("Copyright");
+    });
+
+    it("removes <template> and <style> text before Readability reads the page", () => {
+        const body = `<article>${paragraphs(4, 40)}</article>`;
+        const shadow = `<article><template shadowrootmode="open"><style>${words(140, "css")}</style></template>${paragraphs(4, 40)}<style>.x { color: red }</style><script>var tracking = "x";</script><noscript>enable javascript please</noscript></article>`;
+        const clean = extract(page({ body }));
+        const dirty = extract(page({ body: shadow }));
+        expect(dirty.wordCount).toBe(clean.wordCount);
+        expect(dirty.content).not.toContain("css0");
+        expect(dirty.content).not.toContain("tracking");
+        expect(dirty.content).not.toContain("javascript");
+    });
+
+    it("makes relative links absolute against the page URL or its <base href>", () => {
+        const body = `<article><p>${words(60)} <a href="next/page">a relative link</a>, <a href="/root">a root link</a>, <a href="#notes">a fragment</a>.</p>${paragraphs(3, 40)}</article>`;
+        const plain = extract(page({ body }));
+        expect(plain.content).toContain(
+            "[a relative link](https://example.com/blog/next/page)",
+        );
+        expect(plain.content).toContain("[a root link](https://example.com/root)");
+        expect(plain.content).toContain(
+            "[a fragment](https://example.com/blog/a-post#notes)",
+        );
+        const based = extract(
+            page({ head: '<base href="https://cdn.example.net/docs/">', body }),
+        );
+        expect(based.content).toContain(
+            "[a relative link](https://cdn.example.net/docs/next/page)",
+        );
+    });
+
+    it("keeps http(s) and mailto links and turns others into text", () => {
+        const body = `<article><p>${words(60)} <a href="mailto:ada@example.com">write</a> <a href="javascript:alert(1)">script</a> <a href="ftp://example.com/f">ftp</a> <a href="data:text/html,x">data</a> <a>bare</a>.</p>${paragraphs(3, 40)}</article>`;
+        const { content } = extract(page({ body }));
+        expect(content).toContain("[write](mailto:ada@example.com)");
+        for (const text of ["script", "ftp", "data", "bare"]) {
+            expect(content).toContain(` ${text}`);
+            expect(content).not.toContain(`[${text}]`);
+        }
+        expect(content).not.toContain("javascript:");
+    });
+
+    it("removes images without leaving empty links, and keeps captions", () => {
+        const body = `<article>${paragraphs(2, 40)}<figure><a href="/full.jpg"><img src="/hero.jpg" alt="hero"></a><figcaption>The caption stays</figcaption></figure><p>Inline <img src="/x.png"> image and <a href="/p"><picture><source srcset="/y.webp"><img src="/y.png"></picture></a> picture.</p>${paragraphs(2, 40)}</article>`;
+        const { content } = extract(page({ body }));
+        expect(content).toContain("The caption stays");
+        expect(content).not.toContain("![");
+        expect(content).not.toContain("[]");
+        expect(content).not.toContain(".jpg");
+        expect(content).not.toContain(".png");
+        expect(content).toContain("Inline image and picture.");
+    });
+
+    it("converts tables to GFM and keeps a code block's language", () => {
+        const body = `<article>${paragraphs(3, 40)}<table><thead><tr><th>Name</th><th>Size</th></tr></thead><tbody><tr><td>alpha</td><td>1</td></tr><tr><td>beta</td><td>2</td></tr></tbody></table><pre><code class="language-python">print("hi")</code></pre>${paragraphs(2, 40)}</article>`;
+        const { content } = extract(page({ body }));
+        expect(content).toContain(
+            "| Name | Size |\n| --- | --- |\n| alpha | 1 |\n| beta | 2 |",
+        );
+        expect(content).toContain('```python\nprint("hi")\n```');
+    });
+
+    it("prefers a JSON-LD articleBody at least 1.3 times longer than the visible text", () => {
+        const visible = paragraphs(2, 50);
+        const body = `${words(150, "full")}\n\n${words(150, "rest")}`;
+        const head = jsonLd({
+            "@context": "https://schema.org",
+            "@type": "NewsArticle",
+            headline: "Full",
+            articleBody: body,
+        });
+        const article = extract(
+            page({ head, body: `<article>${visible}</article>` }),
+        );
+        expect(article.wordCount).toBe(300);
+        expect(article.content).toContain(`${words(150, "full")}\n\n${words(150, "rest")}`);
+
+        const close = jsonLd({
+            "@type": "NewsArticle",
+            articleBody: words(120, "body"),
+        });
+        const kept = extract(
+            page({ head: close, body: `<article>${visible}</article>` }),
+        );
+        expect(kept.content).not.toContain("body0");
+        expect(kept.wordCount).toBe(100);
+    });
+
+    it("flags a page that declares itself not free", () => {
+        const head = jsonLd({
+            "@context": "https://schema.org",
+            "@graph": [
+                {
+                    "@type": "NewsArticle",
+                    headline: "Paid",
+                    isAccessibleForFree: "False",
+                },
+            ],
+        });
+        const article = extract(
+            page({ head, body: `<article>${paragraphs(4, 40)}</article>` }),
+        );
+        expect(article.paywalled).toBe(true);
+        expect(article.title).toBe("Paid");
+    });
+
+    it("reads a page whose JSON-LD is broken", () => {
+        const head =
+            '<script type="application/ld+json">{ not json</script>' +
+            jsonLd({ "@type": "schema:BlogPosting", headline: "Still here" });
+        const article = extract(
+            page({ head, body: `<article>${paragraphs(6, 40)}</article>` }),
+        );
+        expect(article.title).toBe("Still here");
+        expect(article.confidence).toBe("high");
+    });
+
+    it("picks the JSON-LD name or headline that the page title contains", () => {
+        const html = (title: string) =>
+            page({
+                title,
+                head: jsonLd({
+                    "@type": "Article",
+                    name: "Readability (service)",
+                    headline: "service for cleaning up web pages for reading",
+                }),
+                body: `<article>${paragraphs(4, 40)}</article>`,
+            });
+        expect(extract(html("Readability (service) - Wikipedia")).title).toBe(
+            "Readability (service)",
+        );
+        expect(
+            extract(html("Service for cleaning up web pages for reading | Site"))
+                .title,
+        ).toBe("service for cleaning up web pages for reading");
+        expect(extract(html("Something else")).title).toBe(
+            "Readability (service)",
+        );
+    });
+
+    it("falls back to the URL's host when the page has no title", () => {
+        const html = `<html><body><article>${paragraphs(4, 40)}</article></body></html>`;
+        expect(extract(html).title).toBe("example.com");
+    });
+
+    it("escapes text that would render as HTML or markdown", () => {
+        const body = `<article><p>${words(60)} &lt;script&gt;alert(1)&lt;/script&gt; and *stars*.</p>${paragraphs(3, 40)}</article>`;
+        const { content } = extract(page({ title: "A *bold* <title>", body }));
+        expect(content).toContain("\\<script>alert(1)\\</script>");
+        expect(content).toContain("\\*stars\\*");
+        expect(content).not.toMatch(/(?<!\\)<[a-z/]/i);
+    });
+
+    it("returns nothing for a page with fewer than 50 words or no text", () => {
+        expect(extractArticle(shortPage, URL_)).toBeUndefined();
+        expect(
+            extractArticle(
+                "<html><body><div id=app></div><script>render()</script></body></html>",
+                URL_,
+            ),
+        ).toBeUndefined();
+    });
+});
+
+describe("confidence", () => {
+    it("is high for an explicitly marked article", () => {
+        expect(extract(markedArticle).confidence).toBe("high");
+    });
+
+    it("is high for an unmarked long essay", () => {
+        const article = extract(unmarkedEssay);
+        expect(article.wordCount).toBe(1000);
+        expect(article.confidence).toBe("high");
+    });
+
+    it("is low for a page marked as a listing", () => {
+        const article = extract(markedListing);
+        expect(article.wordCount).toBeGreaterThanOrEqual(200);
+        expect(article.confidence).toBe("low");
+    });
+
+    it("is low for a link list", () => {
+        const article = extract(linkList);
+        expect(article.wordCount).toBeGreaterThanOrEqual(200);
+        expect(article.confidence).toBe("low");
+    });
+
+    it("is low for a short marked article", () => {
+        const html = page({
+            head: jsonLd({ "@type": "Article", headline: "Short" }),
+            body: `<article>${paragraphs(3, 40)}</article>`,
+        });
+        const article = extract(html);
+        expect(article.wordCount).toBe(120);
+        expect(article.confidence).toBe("low");
+    });
+});
+
+it("counts words in adjacent blocks separately", () => {
+    // No whitespace between the paragraphs.
+    const html = `<article>${paragraphs(5, 30).replaceAll("\n", "")}</article>`;
+    expect(extract(page({ body: html })).wordCount).toBe(150);
+});
+
+describe("countWords", () => {
+    it("counts whitespace-separated words", () => {
+        expect(countWords("  one two\n\tthree  ")).toBe(3);
+        expect(countWords("")).toBe(0);
+    });
+});

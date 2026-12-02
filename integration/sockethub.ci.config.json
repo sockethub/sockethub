@@ -11,6 +11,9 @@
     "@sockethub/platform-metadata": {
       "allowPrivateAddresses": true
     },
+    "@sockethub/platform-article": {
+      "allowPrivateAddresses": true
+    },
     "@sockethub/platform-media": {
       "allowPrivateAddresses": true
     },

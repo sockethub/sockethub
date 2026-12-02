@@ -1,0 +1,59 @@
+import { describe, expect, it } from "bun:test";
+import { toMarkdown } from "./markdown";
+
+describe("toMarkdown", () => {
+    it("uses ATX headings and - bullets", () => {
+        expect(toMarkdown("<h2>Part</h2><ul><li>one</li><li>two</li></ul>")).toBe(
+            "## Part\n\n-   one\n-   two",
+        );
+    });
+
+    it("converts a table without a header row, padding short rows", () => {
+        expect(
+            toMarkdown(
+                "<table><caption>Sizes</caption><tr><td>a</td><td>b</td><td>c</td></tr><tr><td>d</td></tr><tr><td colspan=2>e</td><td>f</td></tr></table>",
+            ),
+        ).toBe("Sizes\n\n| a | b | c |\n| --- | --- | --- |\n| d | | |\n| e | | f |");
+    });
+
+    it("keeps a table cell on one line and escapes its pipes", () => {
+        expect(
+            toMarkdown(
+                "<table><tr><th>k</th><th>v</th></tr><tr><td><p>a | b</p><p>c</p></td><td>1</td></tr></table>",
+            ),
+        ).toBe("| k | v |\n| --- | --- |\n| a \\| b c | 1 |");
+    });
+
+    it("lays out a table that holds another table, or one cell, as paragraphs", () => {
+        const md = toMarkdown(
+            "<table><tr><td><p>layout</p><table><tr><td>x</td><td>y</td></tr></table></td></tr></table><table><tr><td>lonely</td></tr></table>",
+        );
+        expect(md).toContain("layout");
+        expect(md).toContain("| x | y |");
+        expect(md).toContain("lonely");
+        expect(md).not.toContain("| lonely |");
+        expect(md).not.toContain("<");
+    });
+
+    it("fences code with its language from <code> or <pre>, longer than any backtick run", () => {
+        expect(
+            toMarkdown('<pre><code class="hljs language-js">a = `b`\n</code></pre>'),
+        ).toBe("```js\na = `b`\n```");
+        expect(toMarkdown('<pre class="lang-rust">fn x() {}</pre>')).toBe(
+            "```rust\nfn x() {}\n```",
+        );
+        expect(toMarkdown("<pre><code>use ```fences```</code></pre>")).toBe(
+            "````\nuse ```fences```\n````",
+        );
+    });
+
+    it("never passes raw HTML through", () => {
+        const md = toMarkdown(
+            "<div><custom-el>custom</custom-el><span>span</span><p>a &lt;b&gt; tag</p><table><tr><td><pre><code>x</code></pre></td><td><ul><li>y</li></ul></td></tr></table><script>alert(1)</script><style>p{}</style></div>",
+        );
+        expect(md).not.toMatch(/(?<!\\)<[a-z/]/i);
+        expect(md).toContain("custom");
+        expect(md).toContain("a \\<b> tag");
+        expect(md).not.toContain("alert");
+    });
+});

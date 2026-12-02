@@ -113,6 +113,7 @@ example, an XMPP friend request can be modeled as `request-friend`,
 * **[XMPP](packages/platform-xmpp)** - Extensible Messaging and Presence Protocol
 * **[Metadata](packages/platform-metadata)** - Link preview and metadata extraction
 * **[Media](packages/platform-media)** - Image downloads for browser clients blocked by CORS
+* **[Article](packages/platform-article)** - A page's readable text as markdown, for read-later clients
 * **[Web Push](packages/platform-webpush)** - Notifications for closed web apps, now or scheduled
 
 ### Build Your Own
@@ -196,6 +197,7 @@ For debugging and configuration options, see the [Server package documentation](
 * **[@sockethub/platform-messenger](packages/platform-messenger)** - Outgoing Facebook Page messages
 * **[@sockethub/platform-instagram](packages/platform-instagram)** - Outgoing Instagram messages
 * **[@sockethub/platform-whatsapp](packages/platform-whatsapp)** - Outgoing WhatsApp Business messages
+* **[@sockethub/platform-article](packages/platform-article)** - Readable article text as markdown
 * **[@sockethub/platform-feeds](packages/platform-feeds)** - RSS and Atom feed processing
 * **[@sockethub/platform-irc](packages/platform-irc)** - IRC protocol support
 * **[@sockethub/platform-metadata](packages/platform-metadata)** - Link preview and metadata extraction

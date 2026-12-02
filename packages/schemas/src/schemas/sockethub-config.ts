@@ -103,6 +103,7 @@ export const SockethubConfigSchema = {
             },
             description: "Platform packages to load",
             default: [
+                "@sockethub/platform-article",
                 "@sockethub/platform-carddav",
                 "@sockethub/platform-caldav",
                 "@sockethub/platform-dummy",
@@ -127,6 +128,47 @@ export const SockethubConfigSchema = {
                 "Per-platform config keyed by package name, validated against " +
                 "each platform's config schema and forwarded to its child process",
             properties: {
+                "@sockethub/platform-article": {
+                    type: "object",
+                    additionalProperties: false,
+                    properties: {
+                        allowPrivateAddresses: { type: "boolean" },
+                        concurrency: {
+                            type: "integer",
+                            minimum: 1,
+                            default: 3,
+                            description:
+                                "Articles fetched and parsed at once across all clients",
+                        },
+                        userAgent: {
+                            type: "string",
+                            minLength: 1,
+                            description:
+                                "User agent for page requests (defaults to SockethubBot)",
+                        },
+                        maxBytes: {
+                            type: "integer",
+                            minimum: 1,
+                            maximum: 10485760,
+                            default: 5242880,
+                            description:
+                                "Largest HTML page read, in bytes (at most 10 MiB)",
+                        },
+                        timeoutMs: {
+                            type: "integer",
+                            minimum: 1,
+                            default: 12000,
+                            description:
+                                "Time allowed for one job: live fetch, any archive fallback, and extraction. Keep it under httpActions.idleTimeoutMs",
+                        },
+                        archiveFallback: {
+                            type: "boolean",
+                            default: true,
+                            description:
+                                "Honour a request's archive: true by reading a Wayback Machine snapshot when the live page fails. false never contacts archive.org",
+                        },
+                    },
+                },
                 "@sockethub/platform-carddav": {
                     type: "object",
                     additionalProperties: false,

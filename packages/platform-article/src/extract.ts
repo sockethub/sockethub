@@ -1,0 +1,383 @@
+/**
+ * Extraction, as an ordered list of strategies: the page's own structured
+ * data (JSON-LD) first, then Readability on a pre-cleaned DOM. Site-specific
+ * resolvers can be added in between later.
+ */
+
+import { Readability } from "@mozilla/readability";
+import { parseHTML } from "linkedom";
+import { classify, isArticleType, MIN_ARTICLE_WORDS } from "./classify";
+import { escapeMarkdown, toMarkdown } from "./markdown";
+
+/** Use JSON-LD `articleBody` when it is this much longer than Readability's text. */
+export const ARTICLE_BODY_PREFERENCE = 1.3;
+/** Metadata strings come from an untrusted page; keep them short. */
+const MAX_FIELD_LENGTH = 1000;
+
+/** Never part of the article. Removed before Readability runs. */
+const PRECLEAN = "template, style, script, noscript, svg, iframe";
+/** Media removed from the extracted content; `<figcaption>` text stays. */
+const MEDIA =
+    "img, picture, video, audio, source, track, object, embed, canvas, svg, iframe, map, button, input, select, textarea";
+const LINK_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
+
+export interface ExtractedArticle {
+    title: string;
+    author?: string;
+    published?: string;
+    siteName?: string;
+    language?: string;
+    summary?: string;
+    content: string;
+    wordCount: number;
+    confidence: "high" | "low";
+    /** The page declares itself paywalled; the text may be a preview. */
+    paywalled: boolean;
+}
+
+type JsonLdNode = Record<string, unknown>;
+
+/** Collapse whitespace and cap the length. Linear: no regex over page text. */
+function clean(value: unknown): string | undefined {
+    if (typeof value !== "string") return undefined;
+    const text = value.split(/\s+/).filter(Boolean).join(" ");
+    return text ? text.slice(0, MAX_FIELD_LENGTH) : undefined;
+}
+
+export function countWords(text: string): number {
+    return text.split(/\s+/).filter(Boolean).length;
+}
+
+/** Elements whose text is separated from its neighbours when read as plain text. */
+const BLOCKS = new Set([
+    "ADDRESS",
+    "ARTICLE",
+    "ASIDE",
+    "BLOCKQUOTE",
+    "BR",
+    "DD",
+    "DIV",
+    "DL",
+    "DT",
+    "FIGCAPTION",
+    "FIGURE",
+    "FOOTER",
+    "H1",
+    "H2",
+    "H3",
+    "H4",
+    "H5",
+    "H6",
+    "HEADER",
+    "HR",
+    "LI",
+    "MAIN",
+    "OL",
+    "P",
+    "PRE",
+    "SECTION",
+    "TABLE",
+    "TD",
+    "TH",
+    "TR",
+    "UL",
+]);
+
+/**
+ * The element's text with block elements kept apart. `textContent` runs
+ * `<p>a</p><p>b</p>` together as one word.
+ */
+export function plainText(root: Node): string {
+    const parts: string[] = [];
+    const walk = (node: Node) => {
+        if (node.nodeType === 3) {
+            parts.push(node.textContent ?? "");
+            return;
+        }
+        const block = BLOCKS.has(node.nodeName);
+        if (block) parts.push(" ");
+        for (const child of Array.from(node.childNodes)) walk(child);
+        if (block) parts.push(" ");
+    };
+    walk(root);
+    return parts.join("");
+}
+
+function nonSpaceLength(text: string): number {
+    return text.replace(/\s+/g, "").length;
+}
+
+function flattenJsonLd(value: unknown, out: JsonLdNode[], depth = 0) {
+    if (depth > 4 || !value || typeof value !== "object") return;
+    if (Array.isArray(value)) {
+        for (const item of value) flattenJsonLd(item, out, depth + 1);
+        return;
+    }
+    const node = value as JsonLdNode;
+    out.push(node);
+    if (node["@graph"]) flattenJsonLd(node["@graph"], out, depth + 1);
+}
+
+function readJsonLd(document: Document): JsonLdNode[] {
+    const nodes: JsonLdNode[] = [];
+    for (const script of Array.from(
+        document.querySelectorAll('script[type="application/ld+json"]'),
+    )) {
+        try {
+            flattenJsonLd(JSON.parse(script.textContent ?? ""), nodes);
+        } catch {
+            // A broken block is skipped; the page is still extracted.
+        }
+    }
+    return nodes;
+}
+
+/** `@type` values without a vocabulary prefix (`schema:Article`, `https://schema.org/Article`). */
+function typesOf(node: JsonLdNode): string[] {
+    const raw = node["@type"];
+    const list = Array.isArray(raw) ? raw : [raw];
+    return list
+        .filter((type): type is string => typeof type === "string")
+        .map((type) =>
+            type.slice(
+                Math.max(type.lastIndexOf("/"), type.lastIndexOf(":")) + 1,
+            ),
+        );
+}
+
+function nameOf(value: unknown): string | undefined {
+    if (typeof value === "string") return clean(value);
+    if (Array.isArray(value)) {
+        const names = value.map(nameOf).filter(Boolean);
+        return names.length ? clean(names.join(", ")) : undefined;
+    }
+    if (value && typeof value === "object") {
+        return clean((value as JsonLdNode).name);
+    }
+    return undefined;
+}
+
+function isNotFree(value: unknown): boolean {
+    return (
+        value === false ||
+        (typeof value === "string" && value.toLowerCase() === "false")
+    );
+}
+
+function meta(document: Document, key: string): string | undefined {
+    const el = document.querySelector(
+        `meta[property="${key}"], meta[name="${key}"]`,
+    );
+    return clean(el?.getAttribute("content"));
+}
+
+/** The page's base URL: a `<base href>` resolved against the page URL. */
+function baseUrl(document: Document, pageUrl: string): string {
+    const href = document.querySelector("base[href]")?.getAttribute("href");
+    if (!href) return pageUrl;
+    try {
+        const base = new URL(href, pageUrl);
+        return base.protocol === "http:" || base.protocol === "https:"
+            ? base.href
+            : pageUrl;
+    } catch {
+        return pageUrl;
+    }
+}
+
+/** Classes that carry a code block's language, kept through Readability. */
+function languageClasses(document: Document): string[] {
+    const classes = new Set<string>();
+    for (const el of Array.from(document.querySelectorAll("pre, code"))) {
+        for (const name of (el.getAttribute("class") ?? "").split(/\s+/)) {
+            if (name.startsWith("language-") || name.startsWith("lang-")) {
+                classes.add(name);
+            }
+        }
+    }
+    return [...classes];
+}
+
+function replaceWithChildren(el: Element) {
+    el.replaceWith(...Array.from(el.childNodes));
+}
+
+/** Remove media, make links absolute and drop unsafe or empty ones, demote `<h1>`. */
+function tidyContent(content: Element, base: string) {
+    for (const el of Array.from(content.querySelectorAll(MEDIA))) el.remove();
+    for (const link of Array.from(content.querySelectorAll("a"))) {
+        let href: URL | undefined;
+        try {
+            href = new URL(link.getAttribute("href") ?? "", base);
+        } catch {
+            href = undefined;
+        }
+        if (!link.textContent?.trim()) {
+            link.remove();
+        } else if (
+            href &&
+            link.getAttribute("href") &&
+            LINK_PROTOCOLS.has(href.protocol)
+        ) {
+            link.setAttribute("href", href.href);
+        } else {
+            replaceWithChildren(link);
+        }
+    }
+    // One `#` heading at most, the title, at the top.
+    const document = content.ownerDocument;
+    for (const h1 of Array.from(content.querySelectorAll("h1"))) {
+        const h2 = document.createElement("h2");
+        h2.append(...Array.from(h1.childNodes));
+        h1.replaceWith(h2);
+    }
+}
+
+/** `articleBody` as paragraphs: lines grouped on blank lines. */
+function paragraphsFrom(document: Document, text: string): Element {
+    const container = document.createElement("div");
+    let lines: string[] = [];
+    const flush = () => {
+        if (lines.length) {
+            const p = document.createElement("p");
+            p.textContent = lines.join(" ");
+            container.append(p);
+            lines = [];
+        }
+    };
+    for (const line of text.split("\n")) {
+        const trimmed = line.trim();
+        if (trimmed) lines.push(trimmed);
+        else flush();
+    }
+    flush();
+    return container;
+}
+
+function normalized(text: string): string {
+    return text.toLowerCase().split(/\s+/).filter(Boolean).join(" ");
+}
+
+/**
+ * The title from JSON-LD. `name` and `headline` should agree, but some sites
+ * put a description in `headline` (Wikipedia) or their own name in `name`;
+ * use whichever the page's `<title>` contains, else `name`, as Readability
+ * does.
+ */
+function structuredTitle(
+    ld: JsonLdNode,
+    pageTitle: string | undefined,
+): string | undefined {
+    const name = clean(ld.name);
+    const headline = clean(ld.headline);
+    if (!name || !headline || name === headline) return name ?? headline;
+    const inTitle = normalized(pageTitle ?? "");
+    if (inTitle.includes(normalized(name))) return name;
+    if (inTitle.includes(normalized(headline))) return headline;
+    return name;
+}
+
+/** Remove a leading heading that repeats the title, then put the title on top. */
+function withTitle(markdown: string, title: string): string {
+    const newline = markdown.indexOf("\n");
+    const first = newline === -1 ? markdown : markdown.slice(0, newline);
+    const heading = /^#{1,6} (.*)$/.exec(first);
+    let body = markdown;
+    if (
+        heading &&
+        normalized(heading[1].replace(/\\(.)/g, "$1")) === normalized(title)
+    ) {
+        body = (newline === -1 ? "" : markdown.slice(newline)).trimStart();
+    }
+    return `# ${escapeMarkdown(title)}\n\n${body}`.trim();
+}
+
+/**
+ * Extract the readable article from a page. Returns `undefined` when there is
+ * no readable text, or fewer than {@link MIN_ARTICLE_WORDS} words.
+ *
+ * `pageUrl` is what links resolve against: the final URL of a live page, or
+ * the original page URL for an archived copy.
+ */
+export function extractArticle(
+    html: string,
+    pageUrl: string,
+): ExtractedArticle | undefined {
+    const { document } = parseHTML(html) as unknown as { document: Document };
+    const base = baseUrl(document, pageUrl);
+
+    // Signals that live in elements the pre-clean removes.
+    const jsonLd = readJsonLd(document);
+    const jsonLdTypes = jsonLd.flatMap(typesOf);
+    const ld = jsonLd.find((node) => typesOf(node).some(isArticleType)) ?? {};
+    const ogType = meta(document, "og:type")?.toLowerCase();
+    const paywalled = jsonLd.some((node) =>
+        isNotFree(node.isAccessibleForFree),
+    );
+    const htmlLang = clean(document.documentElement?.getAttribute("lang"));
+    const pageTitle = clean(document.querySelector("title")?.textContent);
+
+    // `<style>` inside `<template>` (declarative shadow DOM) would otherwise
+    // be read as article text.
+    for (const el of Array.from(document.querySelectorAll(PRECLEAN))) {
+        el.remove();
+    }
+
+    let parsed: ReturnType<Readability<Element>["parse"]> = null;
+    try {
+        parsed = new Readability<Element>(document, {
+            classesToPreserve: languageClasses(document),
+            disableJSONLD: true,
+            serializer: (node) => node as Element,
+        }).parse();
+    } catch {
+        parsed = null;
+    }
+
+    let content = parsed?.content ?? undefined;
+    if (content) tidyContent(content, base);
+    const readabilityWords = content ? countWords(plainText(content)) : 0;
+    const articleBody =
+        typeof ld.articleBody === "string" ? ld.articleBody : "";
+    if (
+        articleBody &&
+        countWords(articleBody) >= readabilityWords * ARTICLE_BODY_PREFERENCE
+    ) {
+        content = paragraphsFrom(document, articleBody);
+    }
+    if (!content) return undefined;
+
+    const text = plainText(content);
+    const wordCount = countWords(text);
+    if (wordCount < MIN_ARTICLE_WORDS) return undefined;
+
+    const textLength = nonSpaceLength(text);
+    const linkLength = Array.from(content.querySelectorAll("a")).reduce(
+        (sum, link) => sum + nonSpaceLength(link.textContent ?? ""),
+        0,
+    );
+    const confidence = classify({
+        ogType,
+        jsonLdTypes,
+        wordCount,
+        linkDensity: textLength ? linkLength / textLength : 0,
+        paragraphs: content.querySelectorAll("p").length,
+    });
+
+    const title =
+        structuredTitle(ld, pageTitle) ??
+        clean(parsed?.title) ??
+        new URL(pageUrl).host;
+    return {
+        title,
+        author: nameOf(ld.author) ?? clean(parsed?.byline),
+        published: clean(ld.datePublished) ?? clean(parsed?.publishedTime),
+        siteName: clean(parsed?.siteName) ?? nameOf(ld.publisher),
+        language: clean(parsed?.lang) ?? htmlLang,
+        summary: clean(parsed?.excerpt) ?? clean(ld.description),
+        content: withTitle(toMarkdown(content.innerHTML), title),
+        wordCount,
+        confidence,
+        paywalled,
+    };
+}

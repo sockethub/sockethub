@@ -1,0 +1,39 @@
+import { describe, expect, it } from "bun:test";
+import { decodeHtml, isHtmlType } from "./fetch";
+
+const latin1 = (text: string) => Uint8Array.from(text, (c) => c.charCodeAt(0));
+
+describe("decodeHtml", () => {
+    const page = (meta: string) => latin1(`<html><head>${meta}</head><body>café</body></html>`);
+
+    it("uses the charset from Content-Type first", () => {
+        expect(decodeHtml(page('<meta charset="utf-8">'), "text/html; charset=ISO-8859-1")).toContain("café");
+    });
+
+    it("then a <meta charset> or http-equiv in the first 1,024 bytes", () => {
+        expect(decodeHtml(page('<meta charset="windows-1252">'), "text/html")).toContain("café");
+        expect(
+            decodeHtml(
+                page('<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1">'),
+                "text/html",
+            ),
+        ).toContain("café");
+        const late = latin1(`<html><head>${" ".repeat(1100)}<meta charset="latin1"></head><body>café</body></html>`);
+        expect(decodeHtml(late, "text/html")).not.toContain("café");
+    });
+
+    it("falls back to UTF-8, also for an unknown label", () => {
+        const utf8 = new TextEncoder().encode("<p>café</p>");
+        expect(decodeHtml(utf8, "text/html")).toBe("<p>café</p>");
+        expect(decodeHtml(utf8, "text/html; charset=nonsense")).toBe("<p>café</p>");
+    });
+});
+
+describe("isHtmlType", () => {
+    it("accepts HTML and XHTML only", () => {
+        expect(isHtmlType("text/html; charset=utf-8")).toBe(true);
+        expect(isHtmlType("Application/XHTML+XML")).toBe(true);
+        expect(isHtmlType("application/pdf")).toBe(false);
+        expect(isHtmlType("")).toBe(false);
+    });
+});

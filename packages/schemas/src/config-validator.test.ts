@@ -103,6 +103,27 @@ describe("validateSockethubConfig", () => {
         ).not.toEqual("");
     });
 
+    it("accepts article platform settings and rejects out-of-range ones", () => {
+        const withArticle = (entry: unknown) =>
+            validateSockethubConfig({
+                ...base,
+                packageConfig: { "@sockethub/platform-article": entry },
+            });
+        expect(
+            withArticle({
+                maxBytes: 2097152,
+                timeoutMs: 10000,
+                concurrency: 2,
+                archiveFallback: false,
+                userAgent: "MyDeployment/1.0",
+                allowPrivateAddresses: true,
+            }),
+        ).toEqual("");
+        expect(withArticle({ maxBytes: 10485761 })).not.toEqual("");
+        expect(withArticle({ archiveFallback: "no" })).not.toEqual("");
+        expect(withArticle({ images: true })).not.toEqual("");
+    });
+
     it("accepts media platform limits and rejects out-of-range ones", () => {
         const withImage = (entry: unknown) =>
             validateSockethubConfig({
