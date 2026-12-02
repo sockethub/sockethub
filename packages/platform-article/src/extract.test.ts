@@ -210,6 +210,31 @@ describe("extractArticle", () => {
         }
     });
 
+    it("keeps the details beside a linked heading that repeats the page title", () => {
+        const venue = page({
+            title: "Café Louvre | Prague Guide",
+            head: ogType("article"),
+            body: `<article><div class="venue-head"><h1><a href="https://cafelouvre.example/">Café Louvre</a></h1><img src="/l.jpg"><p>Národní 22, Prague</p></div>${paragraphs(5, 50)}</article>`,
+        });
+        expect(extract(venue).content).toContain("Národní 22, Prague");
+    });
+
+    it("rates a short article followed by related-story links high", () => {
+        const related = `<section><h2>Related</h2>${Array.from(
+            { length: 5 },
+            (_, i) => `<h3><a href="/story/${i}">Related story ${i}</a></h3>`,
+        ).join("")}</section>`;
+        const article = extract(
+            page({
+                head: ogType("article"),
+                body: `<article>${paragraphs(7, 45)}${related}</article>`,
+            }),
+        );
+        expect(article.signals.teaserHeadings).toBe(5);
+        expect(article.wordCount).toBeLessThan(500);
+        expect(article.confidence).toBe("high");
+    });
+
     it("removes related-article cards from an article but keeps them on a listing", () => {
         const card = (i: number) =>
             `<div class="article-link"><strong>RECOMMENDED ARTICLE</strong><div class="article"><a href="/other/${i}"><img src="/t${i}.jpg"></a><h3><a href="/other/${i}">Another story ${i}</a></h3></div></div>`;

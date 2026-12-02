@@ -96,7 +96,9 @@ text. Rather than fail, the platform rates the result:
 A page looks like a listing when it says `og:type` `website` with a JSON-LD
 `WebPage`, `CollectionPage` or `ItemList`, or when it is built from teasers:
 at least five headings, and at least half of them, link to other pages or sit
-in list items, with no more than 100 words per such heading. Some sites set
+in list items, with no more than 100 words per such heading and less than
+half of the text before the first one (an article's own text comes before its
+related links). Some sites set
 `og:type` `article` on every page, so a listing outranks it.
 
 On an article, the labels that "related article" cards leave behind (such as

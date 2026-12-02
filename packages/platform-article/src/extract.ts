@@ -339,7 +339,38 @@ function headingSignals(content: Element, pageUrl: string) {
             linksElsewhere(heading.querySelector("a[href]"), page) ||
             linksElsewhere(heading.closest("a[href]"), page),
     );
-    return { headings: headings.length, teaserHeadings: teasers.length };
+    return {
+        headings: headings.length,
+        teaserHeadings: teasers.length,
+        leadWords: teasers.length
+            ? countWords(plainTextBefore(content, teasers[0]))
+            : 0,
+    };
+}
+
+/** Plain text of `root` that comes before `stop` in document order. */
+function plainTextBefore(root: Node, stop: Node): string {
+    const parts: string[] = [];
+    let found = false;
+    const walk = (node: Node) => {
+        if (node === stop) {
+            found = true;
+            return;
+        }
+        if (node.nodeType === 3) {
+            parts.push(node.textContent ?? "");
+            return;
+        }
+        const block = BLOCKS.has(node.nodeName);
+        if (block) parts.push(" ");
+        for (const child of Array.from(node.childNodes)) {
+            walk(child);
+            if (found) return;
+        }
+        if (block) parts.push(" ");
+    };
+    walk(root);
+    return parts.join("");
 }
 
 /**
@@ -382,11 +413,20 @@ const CARD_LABEL_CHARS = 40;
  * some of these (their classes often contain "article") but drops their
  * headings, leaving the label behind; only such leftovers are removed.
  */
-function markLinkCards(document: Document, pageUrl: string) {
+function markLinkCards(
+    document: Document,
+    pageUrl: string,
+    pageTitle: string | undefined,
+) {
     const page = new URL(pageUrl);
+    const title = normalized(pageTitle ?? "");
     for (const heading of Array.from(
         document.querySelectorAll("h1, h2, h3, h4, h5, h6"),
     )) {
+        // Readability drops a heading that repeats the page title; what is
+        // left beside it is content, not a card's label.
+        const text = normalized(heading.textContent ?? "");
+        if (text && title.includes(text)) continue;
         if (
             !linksElsewhere(heading.querySelector("a[href]"), page) &&
             !linksElsewhere(heading.closest("a[href]"), page)
@@ -512,7 +552,7 @@ export function extractArticle(
     for (const el of Array.from(document.querySelectorAll(PRECLEAN))) {
         el.remove();
     }
-    markLinkCards(document, pageUrl);
+    markLinkCards(document, pageUrl, pageTitle);
 
     let parsed: ReturnType<Readability<Element>["parse"]> = null;
     try {

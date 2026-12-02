@@ -49,6 +49,8 @@ export interface ClassifySignals {
     headings?: number;
     /** Headings that link to another page or sit in a list item. */
     teaserHeadings?: number;
+    /** Words before the first teaser heading. */
+    leadWords?: number;
 }
 
 function hasJsonLdArticle(signals: ClassifySignals): boolean {
@@ -69,7 +71,10 @@ export function hasListingMarker(signals: ClassifySignals): boolean {
             signals.jsonLdTypes.some((type) => LISTING_TYPES.has(type))) ||
         (teasers >= MIN_TEASER_HEADINGS &&
             teasers * 2 >= (signals.headings ?? 0) &&
-            signals.wordCount <= teasers * MAX_WORDS_PER_TEASER)
+            signals.wordCount <= teasers * MAX_WORDS_PER_TEASER &&
+            // On a listing the teasers start near the top; related links
+            // come after an article's own text.
+            (signals.leadWords ?? 0) * 2 < signals.wordCount)
     );
 }
 
