@@ -336,8 +336,8 @@ to look after.
     inside its delivery window when a server gets to it. A server with a different secret does not hold
     them: it releases each claim, as described under several servers below.
     When every server has the wrong secret, none of those schedules is sent.
-    An app's next sync with future messages writes a new, separate schedule
-    under the new secret.
+    An app's first successful sync with future messages under the new secret
+    writes a separate schedule.
   * Losing or changing the key pair invalidates every subscription. Each app
     must subscribe again.
 * **What is stored.** One encrypted record per subscription under

@@ -400,8 +400,7 @@ deleted. Jobs still waiting on the dead worker are answered with
 [interrupted job](client-guide.md#interrupted-jobs). The send may already
 have gone out. The request that tried to start the worker gets the cap,
 start-rate or process start error. A refusal by the first checks, before the
-handoff begins, does not answer those jobs this way and leaves any previous
-worker as it was.
+handoff begins, does not answer those jobs this way.
 
 `maxConnectionsPerIp` counts open sockets from one address. At that cap the
 server emits a socket `error` event with `type: "Error"` and the `summary`
