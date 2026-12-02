@@ -62,6 +62,14 @@ describe("toMarkdown", () => {
         expect(thirty.split("\n")[2]).toBe(`| n |${" |".repeat(29)}`);
     });
 
+    it("gives a nested table's caption once, to the nested table", () => {
+        const md = toMarkdown(
+            "<table><tr><td>outer</td><td><table><caption>Inner caption</caption><tr><td>a</td><td>b</td></tr></table></td></tr></table>",
+        );
+        expect(md.split("Inner caption")).toHaveLength(2);
+        expect(md).toContain("Inner caption\n\n| a | b |");
+    });
+
     it("keeps blank lines inside fenced code", () => {
         expect(
             toMarkdown('<pre><code class="language-python">s = """a\n\n\n\nb"""</code></pre>'),

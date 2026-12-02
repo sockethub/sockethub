@@ -114,8 +114,9 @@ function addTableRules(service: TurndownService) {
     service.addRule("table", {
         filter: "table",
         replacement(content, node) {
-            const caption = (node as unknown as Element)
-                .querySelector("caption")
+            // Only this table's own caption, not a nested table's.
+            const caption = Array.from((node as unknown as Element).children)
+                .find((child) => child.nodeName === "CAPTION")
                 ?.textContent?.trim();
             const captionLine = caption ? `${service.escape(caption)}\n\n` : "";
             if (skipTable(node)) return `\n\n${captionLine}${content}\n\n`;
