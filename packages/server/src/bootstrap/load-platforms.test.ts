@@ -45,8 +45,8 @@ describe("loadPlatforms apiVersion", () => {
         expect(await loadedApiVersion({ version: "2.3.0" })).toBe(2);
     });
 
-    it("rejects an apiVersion that is not a non-negative integer", async () => {
-        for (const apiVersion of [-1, 1.5]) {
+    it("rejects an apiVersion that is not a non-negative safe integer", async () => {
+        for (const apiVersion of [-1, 1.5, 2 ** 53]) {
             await expect(
                 loadedApiVersion({ version: "1.0.0", apiVersion }),
             ).rejects.toThrow();

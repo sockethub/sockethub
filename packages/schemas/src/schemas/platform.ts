@@ -77,6 +77,8 @@ export const PlatformSchema = {
             title: "apiVersion",
             type: "integer",
             minimum: 0,
+            // The client only accepts safe integers
+            maximum: Number.MAX_SAFE_INTEGER,
         },
     },
 };
