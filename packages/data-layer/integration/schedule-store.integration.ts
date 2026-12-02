@@ -4,6 +4,7 @@ import {
     KNOWN_SERVERS_KEY,
     purgeCredentialsStoreKeys,
     SCHEDULE_DUE_KEY,
+    SCHEDULE_LEASE_KEY,
     type ScheduledMessage,
     ScheduleStore,
     scheduleRecordKey,
@@ -184,6 +185,60 @@ describe("ScheduleStore", () => {
             message(HOUR),
             retrying,
         ]);
+    });
+
+    it("keeps a claim when a client updates a list that is still due", async () => {
+        const now = Date.now();
+        const due = message(now - NOW - 1000);
+        const later = message(now - NOW + HOUR);
+        const leaseMs = 60_000;
+        await put(ENDPOINT, [due]);
+        expect(await store.claimDue(now, leaseMs, 10)).toEqual([id]);
+
+        // The app adds a reminder while the due one is being sent. The due
+        // message is still in the list the app knows about, so the wake-up
+        // would otherwise fall back into the past and a second server would
+        // send it too.
+        await put(ENDPOINT, [due, later]);
+        expect(Number(await redis.zscore(SCHEDULE_DUE_KEY, id))).toBe(
+            now + leaseMs,
+        );
+        expect(await redis.hget(SCHEDULE_LEASE_KEY, id)).toBe(
+            String(now + leaseMs),
+        );
+        expect(await store.claimDue(Date.now(), leaseMs, 10)).toEqual([]);
+
+        // A sooner message must not unlock the claim either.
+        await put(ENDPOINT, [message(Date.now() - NOW + 5000)]);
+        expect(Number(await redis.zscore(SCHEDULE_DUE_KEY, id))).toBe(
+            now + leaseMs,
+        );
+        expect(await store.claimDue(Date.now(), leaseMs, 10)).toEqual([]);
+
+        // The holder finishes and leaves one message due now. The lease is
+        // gone, so the next server can take it.
+        const loaded = await store.load(id);
+        if (!loaded) throw new Error("record missing");
+        const stillDue = message(Date.now() - NOW - 500);
+        expect(await store.save(id, loaded, [stillDue])).toBe(true);
+        expect(await redis.hget(SCHEDULE_LEASE_KEY, id)).toBeNull();
+        expect(await store.claimDue(Date.now(), leaseMs, 10)).toEqual([id]);
+    });
+
+    it("does not hold a claim this server has already given back", async () => {
+        const now = Date.now();
+        const due = message(now - NOW - 1000);
+        const leaseMs = 60_000;
+        await put(ENDPOINT, [due]);
+        expect(await store.claimDue(now, leaseMs, 10)).toEqual([id]);
+        await store.releaseClaim(id, now + leaseMs, now);
+        expect(await redis.hget(SCHEDULE_LEASE_KEY, id)).toBeNull();
+
+        await put(ENDPOINT, [due]);
+        expect(
+            Number(await redis.zscore(SCHEDULE_DUE_KEY, id)),
+        ).toBeLessThanOrEqual(Date.now());
+        expect(await store.claimDue(Date.now(), leaseMs, 10)).toEqual([id]);
     });
 
     it("does not overwrite a schedule replaced while a send was in flight", async () => {
