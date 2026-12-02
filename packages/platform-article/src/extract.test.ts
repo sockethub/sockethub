@@ -217,6 +217,28 @@ describe("extractArticle", () => {
             body: `<article><div class="venue-head"><h1><a href="https://cafelouvre.example/">Café Louvre</a></h1><img src="/l.jpg"><p>Národní 22, Prague</p></div>${paragraphs(5, 50)}</article>`,
         });
         expect(extract(venue).content).toContain("Národní 22, Prague");
+
+        // The same, titled only by og:title, which Readability prefers.
+        const ogTitled = page({
+            title: "Prague Guide",
+            head: `${ogType("article")}<meta property="og:title" content="Café Louvre">`,
+            body: `<article><div class="venue-head"><h1><a href="https://cafelouvre.example/">Café Louvre</a></h1><img src="/l.jpg"><p>Národní 22, Prague</p></div>${paragraphs(5, 50)}</article>`,
+        });
+        expect(extract(ogTitled).content).toContain("Národní 22, Prague");
+    });
+
+    it("counts links to the same script with another query as teasers", () => {
+        const body = `<section>${Array.from(
+            { length: 10 },
+            (_, i) =>
+                `<h2><a href="/index.php?p=${i}">Post number ${i}</a></h2><p>${words(30, `t${i}w`)}</p>`,
+        ).join("")}</section>`;
+        const listing = extract(
+            page({ head: ogType("article"), body }),
+            "https://example.com/index.php?p=99",
+        );
+        expect(listing.signals.teaserHeadings).toBe(10);
+        expect(listing.confidence).toBe("low");
     });
 
     it("rates a short article followed by related-story links high", () => {

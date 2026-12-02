@@ -10,6 +10,11 @@ export const PlatformArticleSchema = {
         required: ["type"],
         properties: {
             type: { type: "string", enum: ["fetch"] },
+            // The reply echoes the actor, and replies require `website`.
+            actor: {
+                type: "object",
+                properties: { type: { const: "website" } },
+            },
             // `actor.id` is the page URL. `object` is optional; `archive`
             // allows the Wayback Machine fallback.
             object: {

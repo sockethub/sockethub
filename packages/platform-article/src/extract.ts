@@ -319,7 +319,9 @@ function linksElsewhere(link: Element | null, page: URL): boolean {
     try {
         const target = new URL(link.getAttribute("href") ?? "", page);
         return !(
-            target.origin === page.origin && target.pathname === page.pathname
+            target.origin === page.origin &&
+            target.pathname === page.pathname &&
+            target.search === page.search
         );
     } catch {
         return false;
@@ -416,17 +418,20 @@ const CARD_LABEL_CHARS = 40;
 function markLinkCards(
     document: Document,
     pageUrl: string,
-    pageTitle: string | undefined,
+    titles: Array<string | undefined>,
 ) {
     const page = new URL(pageUrl);
-    const title = normalized(pageTitle ?? "");
+    const known = titles
+        .filter(Boolean)
+        .map((title) => normalized(title ?? ""));
     for (const heading of Array.from(
         document.querySelectorAll("h1, h2, h3, h4, h5, h6"),
     )) {
-        // Readability drops a heading that repeats the page title; what is
-        // left beside it is content, not a card's label.
+        // Readability drops a heading that repeats the page title (from
+        // <title> or the og/twitter title); what is left beside it is
+        // content, not a card's label.
         const text = normalized(heading.textContent ?? "");
-        if (text && title.includes(text)) continue;
+        if (text && known.some((title) => title.includes(text))) continue;
         if (
             !linksElsewhere(heading.querySelector("a[href]"), page) &&
             !linksElsewhere(heading.closest("a[href]"), page)
@@ -552,7 +557,11 @@ export function extractArticle(
     for (const el of Array.from(document.querySelectorAll(PRECLEAN))) {
         el.remove();
     }
-    markLinkCards(document, pageUrl, pageTitle);
+    markLinkCards(document, pageUrl, [
+        pageTitle,
+        meta(document, "og:title"),
+        meta(document, "twitter:title"),
+    ]);
 
     let parsed: ReturnType<Readability<Element>["parse"]> = null;
     try {

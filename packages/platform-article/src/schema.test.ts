@@ -46,6 +46,16 @@ describe("article platform schema", () => {
         }
     });
 
+    it("rejects an actor that is not a website", () => {
+        expect(
+            validateActivityStream({
+                "@context": CONTEXT,
+                type: "fetch",
+                actor: { id: "https://example.com/blog/a-post", type: "person" },
+            }),
+        ).not.toEqual("");
+    });
+
     it("rejects any other object", () => {
         for (const object of [
             { type: "page" },
