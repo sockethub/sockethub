@@ -104,8 +104,9 @@ Operators can narrow downloads under `packageConfig`:
 * `timeoutMs` (default 12000): time allowed for one download, response and
   body together. At the deadline the body read is cancelled, so a slow or
   endless response does not keep filling memory after the job has failed.
-  The guarded dispatcher also aborts a socket that stays silent for
-  `timeoutMs + 1` seconds, either with no headers or between body chunks.
+  The guarded dispatcher also aborts a socket that stays silent for one
+  second longer than `timeoutMs`, either with no headers or between body
+  chunks.
   Undici's timers tick about once a second and can fire early, so this sits
   a second past the job's own deadline and the job reports `timeout` first.
   If the dispatcher does fire, a headers or body timeout is still `timeout`.
