@@ -379,6 +379,25 @@ describe("extractArticle", () => {
                     .author,
             ).toBe("Studio 54");
         }
+        // A lazy image's data attribute, which Readability promotes to src.
+        expect(() =>
+            extractArticle(
+                page({
+                    head: `<base href="https://example.com/${"d".repeat(2000)}/">`,
+                    body: `<article>${paragraphs(5, 60)}${'<img data-lazy="i.png">'.repeat(2000)}</article>`,
+                }),
+                URL_,
+            ),
+        ).toThrow(new PageLimitError("page links are too long"));
+        // An author tag in <noscript> is not the page's.
+        expect(
+            extract(
+                page({
+                    head: '<noscript><meta name="author" content="Fallback"></noscript><meta name="dc.creator" content="Alice Doe">',
+                    body: `<article>${paragraphs(6, 60)}</article>`,
+                }),
+            ).author,
+        ).toBe("Alice Doe");
         // An author tag inside the article, as microdata pages have it.
         expect(
             extract(
@@ -512,7 +531,7 @@ describe("extractArticle", () => {
                 extractArticle(
                     page({
                         head: `<base href="${longBase}">`,
-                        body: `<article>${paragraphs(5, 60)}<p>${`<a ${url}>x</a> `.repeat(6000)}</p></article>`,
+                        body: `<article>${paragraphs(5, 60)}<p>${`<a ${url}>x</a> `.repeat(2000)}</p></article>`,
                     }),
                     URL_,
                 ),

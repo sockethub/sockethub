@@ -313,33 +313,37 @@ const MAX_LINK_CHARS = 10 * 1024 * 1024;
 
 /**
  * More characters than `token` can take once made absolute: as if it were
- * relative (gaining the base URL and a scheme), with every ASCII character
- * escaped (three each) and every other one percent-encoded UTF-8 (nine).
+ * relative, gaining the base URL and a scheme, with every character escaped
+ * (three for ASCII, nine for percent-encoded UTF-8), the base's included.
  * A deliberate overestimate, so no URL form slips past it.
  */
 function expandedLength(token: string, base: string): number {
-    let length = base.length + 8;
+    let length = base.length * 3 + 8;
     for (let i = 0; i < token.length; i++) {
         length += token.charCodeAt(i) > 0x7f ? 9 : 3;
     }
     return length;
 }
 
+/** Attributes Readability makes absolute on any element. */
+const URL_ATTRIBUTES = new Set(["href", "src", "srcset", "poster"]);
+/** Elements whose every attribute Readability may promote to an image URL. */
+const LAZY_IMAGE_ELEMENTS = new Set(["IMG", "PICTURE", "FIGURE"]);
+
 /**
  * Refuse a page whose URLs could expand past {@link MAX_LINK_CHARS}, checked
- * before Readability makes them absolute.
+ * before Readability makes them absolute. Every whitespace- or
+ * comma-separated token counts, as Readability resolves `srcset`
+ * descriptors too. The largest real page measured, a 2.3 MB Wikipedia
+ * article, came to 1.5 MiB.
  */
 function checkLinkLength(document: Document, base: string) {
     let total = 0;
-    for (const el of Array.from(
-        document.querySelectorAll("[href], [src], [srcset]"),
-    )) {
-        for (const name of ["href", "src", "srcset"]) {
-            const value = el.getAttribute(name);
-            if (value === null) continue;
-            // Readability resolves each token of a `srcset`, descriptors too.
-            const tokens = name === "srcset" ? value.split(/[\s,]+/) : [value];
-            for (const token of tokens) {
+    for (const el of Array.from(document.querySelectorAll("*"))) {
+        const lazy = LAZY_IMAGE_ELEMENTS.has(el.nodeName);
+        for (const { name, value } of Array.from(el.attributes)) {
+            if (!lazy && !URL_ATTRIBUTES.has(name.toLowerCase())) continue;
+            for (const token of value.split(/[\s,]+/)) {
                 total += expandedLength(token, base);
             }
         }
@@ -680,6 +684,8 @@ const AUTHOR_META = [
 function metaAuthor(document: Document): string | undefined {
     const found = new Map<string, string>();
     for (const el of Array.from(document.querySelectorAll("meta"))) {
+        // Content the pre-clean discards is not the page's metadata.
+        if (el.closest("noscript, template")) continue;
         const key = (
             el.getAttribute("name") ??
             el.getAttribute("property") ??
