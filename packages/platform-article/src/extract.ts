@@ -311,20 +311,18 @@ function replaceWithChildren(el: Element) {
  */
 const MAX_LINK_CHARS = 10 * 1024 * 1024;
 
-/** An absolute URL or a scheme-relative one (`//host/…`); not expanded by the base. */
-const ABSOLUTE_URL = /^\s*(?:[a-z][a-z\d+.-]*:|\/\/)/i;
-
 /**
- * The most characters `value` can take once made absolute: a non-ASCII
- * character percent-encodes to at most nine, and a relative URL gains the
- * base URL.
+ * More characters than `token` can take once made absolute: as if it were
+ * relative (gaining the base URL and a scheme), with every ASCII character
+ * escaped (three each) and every other one percent-encoded UTF-8 (nine).
+ * A deliberate overestimate, so no URL form slips past it.
  */
-function expandedLength(value: string, base: string): number {
-    let length = value.length;
-    for (let i = 0; i < value.length; i++) {
-        if (value.charCodeAt(i) > 0x7f) length += 8;
+function expandedLength(token: string, base: string): number {
+    let length = base.length + 8;
+    for (let i = 0; i < token.length; i++) {
+        length += token.charCodeAt(i) > 0x7f ? 9 : 3;
     }
-    return ABSOLUTE_URL.test(value) ? length : length + base.length;
+    return length;
 }
 
 /**
@@ -339,8 +337,11 @@ function checkLinkLength(document: Document, base: string) {
         for (const name of ["href", "src", "srcset"]) {
             const value = el.getAttribute(name);
             if (value === null) continue;
-            const urls = name === "srcset" ? value.split(",") : [value];
-            for (const url of urls) total += expandedLength(url, base);
+            // Readability resolves each token of a `srcset`, descriptors too.
+            const tokens = name === "srcset" ? value.split(/[\s,]+/) : [value];
+            for (const token of tokens) {
+                total += expandedLength(token, base);
+            }
         }
         if (total > MAX_LINK_CHARS) {
             throw new PageLimitError("page links are too long");
@@ -613,7 +614,8 @@ function refreshTarget(document: Document, base: string): string | undefined {
         const raw = match?.[1]
             .replace(/^url\s*=\s*/i, "")
             .trim()
-            .replace(/^(['"])(.*)\1$/, "$2");
+            .replace(/^(['"])(.*)\1$/, "$2")
+            .trim();
         if (!raw || raw.startsWith(";") || raw.startsWith(",")) continue;
         try {
             const target = new URL(raw, base);

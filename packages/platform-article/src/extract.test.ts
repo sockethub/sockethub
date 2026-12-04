@@ -463,7 +463,7 @@ describe("extractArticle", () => {
         expect(
             extractPage(page({ head: '<meta http-equiv="refresh" content="0 url=/new">', body: "" }), URL_),
         ).toEqual({ refresh: "https://example.com/new" });
-        for (const content of ["300", " 300", "5;", "0; url=", "0; URL=''", "0;;"]) {
+        for (const content of ["300", " 300", "5;", "0; url=", "0; URL=''", "0;;", "0; url=' ;'"]) {
             expect(
                 extractPage(page({ head: `<meta http-equiv="refresh" content="${content}">`, body: "" }), URL_),
             ).toEqual({ refresh: undefined });
@@ -502,16 +502,22 @@ describe("extractArticle", () => {
         // Refused before Readability expands the links.
         expect(parse).not.toHaveBeenCalled();
         parse.mockRestore();
-        // Absolute URLs do not gain the base; non-ASCII counts as encoded.
-        expect(
-            extractArticle(
-                page({
-                    head: `<base href="${longBase}">`,
-                    body: `<article>${paragraphs(5, 60)}${'<img src="https://cdn.example/i.png">'.repeat(6000)}</article>`,
-                }),
-                URL_,
-            ),
-        ).toBeDefined();
+        // Every URL form is overestimated: a scheme-only relative URL, a
+        // srcset descriptor, and non-ASCII text.
+        for (const url of [
+            'href="https:chapter"',
+            'srcset="https://cdn.example/i.png 1e0x"',
+        ]) {
+            expect(() =>
+                extractArticle(
+                    page({
+                        head: `<base href="${longBase}">`,
+                        body: `<article>${paragraphs(5, 60)}<p>${`<a ${url}>x</a> `.repeat(6000)}</p></article>`,
+                    }),
+                    URL_,
+                ),
+            ).toThrow(new PageLimitError("page links are too long"));
+        }
         expect(() =>
             extractArticle(
                 page({
