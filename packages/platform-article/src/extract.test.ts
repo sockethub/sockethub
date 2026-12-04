@@ -379,6 +379,14 @@ describe("extractArticle", () => {
                     .author,
             ).toBe("Studio 54");
         }
+        // An author tag inside the article, as microdata pages have it.
+        expect(
+            extract(
+                page({
+                    body: `<article><meta name="author" content="Studio 54">${paragraphs(6, 60)}</article>`,
+                }),
+            ).author,
+        ).toBe("Studio 54");
         // `author` wins over Dublin Core, wherever it is; a URL is no author.
         expect(
             extract(

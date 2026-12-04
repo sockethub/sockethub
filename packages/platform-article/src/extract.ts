@@ -816,6 +816,9 @@ function extractFrom(
     );
     const htmlLang = clean(document.documentElement?.getAttribute("lang"));
     const pageTitle = clean(document.querySelector("title")?.textContent);
+    // Before Readability, which may move a `<meta>` inside the article out
+    // of the document.
+    const metaAuthorName = metaAuthor(document);
     const homePage = isHomePage(
         [pageUrl, requestedUrl],
         pageTitle,
@@ -896,7 +899,7 @@ function extractFrom(
         title,
         author:
             nameOf(ld.author) ??
-            metaAuthor(document) ??
+            metaAuthorName ??
             plausibleByline(clean(parsed?.byline)),
         published: clean(ld.datePublished) ?? clean(parsed?.publishedTime),
         siteName: clean(parsed?.siteName) ?? nameOf(ld.publisher),
