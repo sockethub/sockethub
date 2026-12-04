@@ -27,6 +27,8 @@ interface Reply {
     body?: string | Uint8Array;
     /** Never answer. */
     hang?: boolean;
+    /** Answer after this long. */
+    delayMs?: number;
 }
 
 type Handler = (path: string, query: URLSearchParams) => Reply;
@@ -41,8 +43,17 @@ const html = (body: string, headers: Record<string, string> = {}): Reply => ({
     body,
 });
 
-// biome-ignore lint/suspicious/noExplicitAny: minimal fake session
-const newPlatform = () => new Article({ log: { debug() {} } } as any);
+let errorsLogged: string[] = [];
+const newPlatform = () =>
+    new Article({
+        log: {
+            debug() {},
+            error(message: string) {
+                errorsLogged.push(message);
+            },
+        },
+        // biome-ignore lint/suspicious/noExplicitAny: minimal fake session
+    } as any);
 
 function run(
     url: string,
@@ -83,8 +94,10 @@ beforeAll(async () => {
         requests.push(url.pathname + url.search);
         const reply = handler(url.pathname, url.searchParams);
         if (reply.hang) return;
-        res.writeHead(reply.status ?? 200, reply.headers ?? {});
-        res.end(reply.body ?? "");
+        setTimeout(() => {
+            res.writeHead(reply.status ?? 200, reply.headers ?? {});
+            res.end(reply.body ?? "");
+        }, reply.delayMs ?? 0);
     });
     await new Promise<void>((r) => origin.listen(0, "127.0.0.1", r));
     base = `http://127.0.0.1:${(origin.address() as AddressInfo).port}`;
@@ -97,6 +110,7 @@ afterAll(() => {
 
 beforeEach(() => {
     requests = [];
+    errorsLogged = [];
 });
 
 describe("fetch", () => {
@@ -160,6 +174,70 @@ describe("fetch", () => {
         const { result } = await run(`${base}/paid`);
         expect(objectOf(result).partial).toBe(true);
         expect(validateActivityStreamResponse(result as never)).toEqual("");
+    });
+
+    it("follows a meta refresh once, to the page's new address", async () => {
+        const refresh = (to: string) =>
+            html(
+                `<html><head><noscript><meta http-equiv="refresh" content="0; url=${to}"></noscript></head><body></body></html>`,
+            );
+        handler = (path) =>
+            path === "/2015/rust-1.0.html"
+                ? refresh("/2015/rust-1.0/")
+                : path === "/loop"
+                  ? refresh("/loop2")
+                  : path === "/loop2"
+                    ? refresh("/loop")
+                    : html(markedArticle);
+        const { err, result } = await run(`${base}/2015/rust-1.0.html`);
+        expect(err).toBeNull();
+        expect(objectOf(result).url).toBe(`${base}/2015/rust-1.0/`);
+        expect(objectOf(result).title).toBe("A post");
+
+        const looped = await run(`${base}/loop`);
+        expect(looped.err?.message).toContain("(no-article)");
+        expect(requests.filter((r) => r.startsWith("/loop"))).toEqual([
+            "/loop",
+            "/loop2",
+        ]);
+    });
+
+    it("keeps serving other jobs while one page is being extracted", async () => {
+        // Nested lists with many items: seconds of Readability and turndown.
+        const lists = `${"<ul><li>".repeat(45)}${"<li>item words here</li>".repeat(20000)}${"</li></ul>".repeat(45)}`;
+        handler = (path) =>
+            path === "/lists"
+                ? html(page({ body: `${paragraphs(5, 60)}${lists}` }))
+                : html(markedArticle);
+        const started = Date.now();
+        const slow = run(`${base}/lists`, undefined, { timeoutMs: 1500 });
+        await new Promise((r) => setTimeout(r, 300));
+        const quick = await run(`${base}/post`);
+        expect(quick.err).toBeNull();
+        // Done while the other page is still being extracted.
+        expect(Date.now() - started).toBeLessThan(1200);
+        const { err } = await slow;
+        expect(err?.message).toContain("(timeout)");
+    });
+
+    it("returns a live article that is extracted after the live budget but before the deadline", async () => {
+        handler = (path) =>
+            path.startsWith("/wayback")
+                ? { headers: { "content-type": "application/json" }, body: "{}" }
+                : {
+                      ...html(page({ body: `<article>${paragraphs(2000, 60)}</article>` })),
+                      delayMs: 940,
+                  };
+        // A 2 s deadline with the archive requested gives the live fetch 1 s.
+        const { err, result, ms } = await run(
+            `${base}/late`,
+            { type: "article", archive: true },
+            { timeoutMs: 2000, maxBytes: 10 * 1024 * 1024 },
+        );
+        expect(err).toBeNull();
+        expect(objectOf(result).source).toBe("live");
+        expect(ms).toBeGreaterThan(1000);
+        expect(requests.some((r) => r.startsWith("/wayback"))).toBe(false);
     });
 
     it("decodes a page that is not UTF-8", async () => {
@@ -276,14 +354,17 @@ describe("fetch", () => {
             }
         });
 
-        it("timeout when extraction finishes after the deadline", async () => {
+        it("timeout when extraction runs past the deadline, which stops it", async () => {
             handler = () =>
                 html(page({ body: `<article>${paragraphs(8000, 60)}</article>` }));
+            const started = Date.now();
             const { message } = await failure(`${base}/huge`, undefined, {
-                timeoutMs: 200,
+                timeoutMs: 300,
+                maxBytes: 10 * 1024 * 1024,
             });
             expect(message).toContain("(timeout)");
             expect(message).toContain("page not extracted in time");
+            expect(Date.now() - started).toBeLessThan(1500);
         });
 
         it("not-html for a large PDF, before its size is checked", async () => {
@@ -309,6 +390,46 @@ describe("fetch", () => {
             expect(message).toBe(
                 `article fetch failed (fetch-failed) for http://127.0.0.1:${port}/a: network error (ECONNREFUSED)`,
             );
+        });
+
+        it("too-large for a page nested too deeply, before any time is spent on it", async () => {
+            handler = () =>
+                html(
+                    page({
+                        body: `${paragraphs(5, 60)}${"<div>".repeat(2000)}x${"</div>".repeat(2000)}${paragraphs(5, 60)}`,
+                    }),
+                );
+            const { message, ms } = await failure(`${base}/deep`);
+            expect(message).toContain("(too-large)");
+            expect(message).toContain("nested more than");
+            expect(ms).toBeLessThan(2000);
+        });
+
+        it("too-large when the markdown is larger than maxBytes", async () => {
+            // Nested quotes repeat their markers on every line.
+            const quoted = `${"<blockquote>".repeat(60)}${paragraphs(400, 10)}${"</blockquote>".repeat(60)}`;
+            handler = () => html(page({ body: `<article>${quoted}</article>` }));
+            const { message } = await failure(`${base}/quoted`, undefined, {
+                maxBytes: 64 * 1024,
+            });
+            expect(message).toContain("(too-large)");
+            expect(message).toContain("article text is larger than 65536 bytes");
+        });
+
+        it("no-article, logged, when extraction throws", async () => {
+            handler = () => html(markedArticle);
+            const { err } = await run(`${base}/post`, undefined, {}, (platform) => {
+                platform.extractor = async () => {
+                    throw new Error("Maximum call stack size exceeded");
+                };
+            });
+            expect(err?.message).toBe(
+                `article fetch failed (no-article) for ${base}/post: the page could not be extracted`,
+            );
+            expect(isExpectedError(err)).toBe(true);
+            expect(errorsLogged).toEqual([
+                `article extraction failed for ${base}/post: Maximum call stack size exceeded`,
+            ]);
         });
 
         it("no-article for a short page or a JavaScript shell", async () => {

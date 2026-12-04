@@ -52,6 +52,12 @@ const CORPUS: Array<[string, ClassifySignals, "high" | "low"]> = [
     ["Al Jazeera News index (og:type article)", { ogType: "article", jsonLdTypes: ["BreadcrumbList", "CollectionPage"], wordCount: 321, linkDensity: 0.37, paragraphs: 13, headings: 12, teaserHeadings: 11, leadWords: 4 }, "low"],
     ["Smashing articles index (og:type article)", { ogType: "article", jsonLdTypes: [], wordCount: 597, linkDensity: 0.24, paragraphs: 10, headings: 10, teaserHeadings: 10, leadWords: 0 }, "low"],
     ["NHK News homepage", { ogType: "website", jsonLdTypes: ["WebSite"], wordCount: 1513, linkDensity: 0.85, paragraphs: 235, headings: 27, teaserHeadings: 11, leadWords: 464 }, "low"],
+    // Measured 2026-12-04, from the review of sockethub#1434.
+    ["simonwillison.net front page (full posts)", { jsonLdTypes: [], wordCount: 3643, linkDensity: 0.12, paragraphs: 113, headings: 17, teaserHeadings: 5, leadWords: 0, homePage: true }, "low"],
+    ["Wikipedia front page, requested as en.wikipedia.org/", { ogType: "website", jsonLdTypes: ["Article"], wordCount: 1009, linkDensity: 0.33, paragraphs: 31, headings: 10, teaserHeadings: 0, leadWords: 0, homePage: true }, "low"],
+    ["Wikipedia article (same markup as its front page)", { ogType: "website", jsonLdTypes: ["Article"], wordCount: 3021, linkDensity: 0.27, paragraphs: 46, headings: 2, teaserHeadings: 0, leadWords: 0 }, "high"],
+    ["go.dev blog post", { jsonLdTypes: [], wordCount: 1760, linkDensity: 0.01, paragraphs: 50, headings: 7, teaserHeadings: 0, leadWords: 0 }, "high"],
+    ["RFC 9110", { jsonLdTypes: [], wordCount: 65588, linkDensity: 0.11, paragraphs: 2055, headings: 292, teaserHeadings: 0, leadWords: 0 }, "high"],
 ];
 
 describe("classify", () => {
@@ -77,6 +83,15 @@ describe("classify", () => {
         expect(
             classify({ ...article, wordCount: 1500, headings: 10, teaserHeadings: 10 }),
         ).toBe("high");
+    });
+
+    it("lets teasers or a front page outweigh a JSON-LD article type", () => {
+        const marked = { jsonLdTypes: ["NewsArticle"], linkDensity: 0.2, paragraphs: 30 };
+        expect(
+            classify({ ...marked, wordCount: 400, headings: 10, teaserHeadings: 10, leadWords: 0 }),
+        ).toBe("low");
+        expect(classify({ ...marked, wordCount: 2000, homePage: true })).toBe("low");
+        expect(classify({ ...marked, wordCount: 2000 })).toBe("high");
     });
 
     it("does not let a secondary ItemList outweigh og:type article", () => {

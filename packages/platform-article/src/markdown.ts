@@ -24,8 +24,9 @@ function parentTable(node: Node): Node | null {
     return parent;
 }
 
-function containsTable(node: Node): boolean {
-    return (node as unknown as Element).querySelector("table") != null;
+/** A nested table, or a code block, whose lines a table row would flatten. */
+function containsBlock(node: Node): boolean {
+    return (node as unknown as Element).querySelector("table, pre") != null;
 }
 
 const skipped = new WeakMap<Node, boolean>();
@@ -36,8 +37,8 @@ const skipped = new WeakMap<Node, boolean>();
 const MAX_TABLE_COLUMNS = 30;
 
 /**
- * A table is laid out as plain paragraphs when it holds another table, a
- * single cell, or more than MAX_TABLE_COLUMNS columns. Every cell asks, so
+ * A table is laid out as plain paragraphs when it holds another table or a
+ * code block, a single cell, or more than MAX_TABLE_COLUMNS columns. Every cell asks, so
  * the answer is kept per table.
  */
 function skipTable(table: Node | null): boolean {
@@ -45,7 +46,7 @@ function skipTable(table: Node | null): boolean {
     let skip = skipped.get(table);
     if (skip === undefined) {
         skip =
-            containsTable(table) ||
+            containsBlock(table) ||
             (table as unknown as Element).querySelectorAll("td, th").length <=
                 1 ||
             rowsOf(table).some((row) => rowWidth(row) > MAX_TABLE_COLUMNS);

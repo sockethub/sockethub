@@ -36,7 +36,7 @@ import {
     liveBudgetMs,
     resolveArticleConfig,
 } from "./config";
-import { type ExtractedArticle, extractArticle } from "./extract";
+import type { ExtractedArticle, ExtractedPage } from "./extract";
 import {
     ArticleFailure,
     type Dispatcher,
@@ -45,6 +45,7 @@ import {
     fetchBody,
 } from "./fetch";
 import { PlatformArticleSchema } from "./schema";
+import { ExtractionError, extractInWorker } from "./worker";
 
 /** Override per deployment via `packageConfig.userAgent`. */
 const DEFAULT_USER_AGENT = `Mozilla/5.0 (compatible; SockethubBot/${packageJson.version}; +https://sockethub.org)`;
@@ -70,10 +71,13 @@ export default class Article implements PlatformInterface {
     /** Wayback Machine endpoints; replaced in tests with a local stand-in. */
     archiveAvailabilityUrl = WAYBACK_AVAILABILITY_URL;
     archiveSnapshotBase = WAYBACK_SNAPSHOT_BASE;
+    /** Runs extraction off the main thread; replaced in tests. */
+    extractor = extractInWorker;
     config: PlatformConfig = {
         persist: false,
-        // Parsing is synchronous and holds the page in memory several times
-        // over, so run fewer at once than the stateless default.
+        // Each job extracts in its own worker thread, holding the page in
+        // memory several times over, so run fewer at once than the
+        // stateless default.
         concurrency: DEFAULT_ARTICLE_CONCURRENCY,
     };
 
@@ -117,11 +121,19 @@ export default class Article implements PlatformInterface {
             : DEFAULT_USER_AGENT;
     }
 
-    /** Fetch a page and extract its article. `extractFrom` is what links resolve against. */
+    /**
+     * Fetch a page and extract its article. The response must arrive by
+     * `fetchDeadline` and the extraction finish by `jobDeadline`.
+     * `archivedFrom`, for a snapshot, is the original page URL that links
+     * resolve against; a live page that only redirects with
+     * `<meta http-equiv="refresh">` is followed once.
+     */
     private async readPage(
         url: string,
-        deadline: number,
-        extractFrom?: string,
+        fetchDeadline: number,
+        jobDeadline: number,
+        archivedFrom?: string,
+        followRefresh = !archivedFrom,
     ): Promise<Found> {
         const config = resolveArticleConfig(this.config);
         const page = await fetchBody(url, {
@@ -129,29 +141,69 @@ export default class Article implements PlatformInterface {
             userAgent: this.userAgent(),
             accept: HTML_ACCEPT,
             maxBytes: config.maxBytes,
-            deadline,
+            deadline: fetchDeadline,
             requireHtml: true,
         });
         const html = decodeHtml(page.bytes, page.contentType);
-        const base = extractFrom ?? page.url;
-        const article = extractArticle(html, base);
-        // Extraction is synchronous and cannot be cut short; a result that
-        // arrives after the deadline is still a timeout.
-        if (Date.now() > deadline) {
-            throw new ArticleFailure(
-                "timeout",
-                page.url,
-                "page not extracted in time",
+        const base = archivedFrom ?? page.url;
+        const { article, refresh } = await this.extract(
+            { html, pageUrl: base, requestedUrl: archivedFrom ?? url },
+            page.url,
+            jobDeadline,
+        );
+        if (article) {
+            if (Buffer.byteLength(article.content) > config.maxBytes) {
+                throw new ArticleFailure(
+                    "too-large",
+                    page.url,
+                    `article text is larger than ${config.maxBytes} bytes`,
+                );
+            }
+            return { url: base, article };
+        }
+        if (followRefresh && refresh && refresh !== page.url) {
+            this.log.debug(
+                `following the refresh on ${redactUrl(page.url)} to ${redactUrl(refresh)}`,
+            );
+            return this.readPage(
+                refresh,
+                fetchDeadline,
+                jobDeadline,
+                undefined,
+                false,
             );
         }
-        if (!article) {
+        throw new ArticleFailure(
+            "no-article",
+            page.url,
+            "no readable article text on the page",
+        );
+    }
+
+    /** Extract in a worker; its failures as article failures. */
+    private async extract(
+        input: { html: string; pageUrl: string; requestedUrl?: string },
+        pageUrl: string,
+        deadline: number,
+    ): Promise<ExtractedPage> {
+        try {
+            return await this.extractor(input, deadline);
+        } catch (caught) {
+            if (caught instanceof ExtractionError && caught.kind !== "failed") {
+                throw new ArticleFailure(caught.kind, pageUrl, caught.message);
+            }
+            // A bug or a page the libraries cannot handle: logged, and
+            // reported as a page without an article so the archive can
+            // still be tried.
+            this.log.error(
+                `article extraction failed for ${redactUrl(pageUrl)}: ${toError(caught).message}`,
+            );
             throw new ArticleFailure(
                 "no-article",
-                page.url,
-                "no readable article text on the page",
+                pageUrl,
+                "the page could not be extracted",
             );
         }
-        return { url: base, article };
     }
 
     /** The closest Wayback Machine snapshot, if it holds a readable article. */
@@ -176,7 +228,12 @@ export default class Article implements PlatformInterface {
             this.archiveSnapshotBase,
         );
         if (!snapshot) return undefined;
-        const found = await this.readPage(snapshot.rawUrl, deadline, pageUrl);
+        const found = await this.readPage(
+            snapshot.rawUrl,
+            deadline,
+            deadline,
+            pageUrl,
+        );
         return { ...found, snapshot };
     }
 
@@ -227,6 +284,7 @@ export default class Article implements PlatformInterface {
             found = await this.readPage(
                 url.href,
                 start + liveBudgetMs(config.timeoutMs, withArchive),
+                deadline,
             );
         } catch (caught) {
             const err =

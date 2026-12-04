@@ -35,6 +35,15 @@ describe("toMarkdown", () => {
         expect(md).not.toContain("<");
     });
 
+    it("lays out a table that holds a code block as paragraphs, keeping the code's lines", () => {
+        const md = toMarkdown(
+            "<table><tr><th>Markdown</th><th>HTML</th></tr><tr><td><pre>Heading\n=======\n\nText</pre></td><td><pre>&lt;h1&gt;Heading&lt;/h1&gt;</pre></td></tr></table>",
+        );
+        expect(md).toContain("```\nHeading\n=======\n\nText\n```");
+        expect(md).toContain("```\n<h1>Heading</h1>\n```");
+        expect(md).not.toContain("| --- |");
+    });
+
     it("fences code with its language from <code> or <pre>, longer than any backtick run", () => {
         expect(
             toMarkdown('<pre><code class="hljs language-js">a = `b`\n</code></pre>'),

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "bun:test";
-import { countWords, extractArticle } from "./extract";
+import {
+    countWords,
+    extractArticle,
+    extractPage,
+    MAX_DEPTH,
+    MAX_ELEMENTS,
+    PageLimitError,
+} from "./extract";
 import {
     jsonLd,
     ogType,
@@ -324,6 +331,92 @@ describe("extractArticle", () => {
         expect(article.wordCount).toBeGreaterThanOrEqual(200);
         expect(article.signals.linkDensity).toBeGreaterThan(0.5);
         expect(article.confidence).toBe("low");
+    });
+
+    it("drops link titles and escapes backslashes in hrefs, so no markdown is injected", () => {
+        const { content } = extract(
+            page({
+                body: `<article><p><a href="https://ok.example/" title='\\") ![](https://tracker.example/p.gif) [click me](javascript:alert(1)) ("'>harmless</a> and <a href="https://ok.example/?q=\\">one</a></p>${paragraphs(4, 60)}</article>`,
+            }),
+        );
+        expect(content).toContain("[harmless](https://ok.example/)");
+        expect(content).toContain("[one](https://ok.example/?q=%5C)");
+        expect(content).not.toContain("tracker.example");
+        expect(content).not.toContain("javascript:");
+    });
+
+    it("keeps a byline only when it reads like a name", () => {
+        const withByline = (byline: string) =>
+            extract(
+                page({
+                    body: `<article><h1>A post</h1><p class="byline">${byline}</p>${paragraphs(6, 60)}</article>`,
+                }),
+            ).author;
+        expect(withByline("Andrew Gerrand 5 January 2011")).toBeUndefined();
+        expect(withByline("About the author.")).toBeUndefined();
+        expect(
+            withByline(
+                "[Submitted on 12 Jun 2017 (v1), last revised 2 Aug 2023 (this version, v7)]",
+            ),
+        ).toBeUndefined();
+        expect(withByline("Julia Evans")).toBe("Julia Evans");
+        // The page's own author metadata is still used.
+        expect(
+            extract(
+                page({
+                    head: '<meta name="author" content="Ada Example">',
+                    body: `<article>${paragraphs(6, 60)}</article>`,
+                }),
+            ).author,
+        ).toBe("Ada Example");
+    });
+
+    it("rates a site's front page low, even with full posts and an article type", () => {
+        const front = page({
+            title: "Example Weblog",
+            head:
+                '<meta property="og:site_name" content="Example Weblog">' +
+                jsonLd({ "@type": "Article", name: "Example Weblog" }),
+            body: `<article>${paragraphs(10, 60)}</article>`,
+        });
+        expect(extract(front).confidence).toBe("low");
+        expect(extract(front).signals.homePage).toBe(true);
+        expect(extract(unmarkedEssay, "https://example.com/").confidence).toBe(
+            "low",
+        );
+        expect(
+            extractPage(unmarkedEssay, URL_, "https://example.com/").article
+                ?.confidence,
+        ).toBe("low");
+        expect(extract(unmarkedEssay).confidence).toBe("high");
+    });
+
+    it("returns the target of a meta refresh when the page has no article", () => {
+        const redirect = `<html><head><script>location = "/new/"</script><noscript><meta http-equiv="Refresh" content="0; URL='/blog/new/'"></noscript></head><body></body></html>`;
+        expect(extractPage(redirect, URL_)).toEqual({
+            refresh: "https://example.com/blog/new/",
+        });
+        expect(
+            extractPage(page({ head: '<meta http-equiv="refresh" content="300">', body: "" }), URL_),
+        ).toEqual({ refresh: undefined });
+    });
+
+    it("refuses a page nested too deeply or with too many elements, quickly", () => {
+        const started = Date.now();
+        const deep = `${"<div>".repeat(2000)}x${"</div>".repeat(2000)}`;
+        expect(() =>
+            extractArticle(page({ body: `${paragraphs(5, 60)}${deep}` }), URL_),
+        ).toThrow(new PageLimitError(`page is nested more than ${MAX_DEPTH} levels deep`));
+        expect(() =>
+            extractArticle(
+                page({ body: "<p>x y</p>".repeat(MAX_ELEMENTS) }),
+                URL_,
+            ),
+        ).toThrow(PageLimitError);
+        expect(Date.now() - started).toBeLessThan(3000);
+        // Nesting below the limit is fine.
+        const nested = `${"<div>".repeat(MAX_DEPTH - 10)}${paragraphs(5, 60)}${"</div>".repeat(MAX_DEPTH - 10)}`;
+        expect(extractArticle(page({ body: nested }), URL_)).toBeDefined();
     });
 
     it("falls back to the URL's host when the page has no title", () => {

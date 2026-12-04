@@ -18,6 +18,16 @@ import { escapeMarkdown, toMarkdown } from "./markdown";
 export const ARTICLE_BODY_PREFERENCE = 1.3;
 /** Metadata strings come from an untrusted page; keep them short. */
 const MAX_FIELD_LENGTH = 1000;
+/**
+ * Pages above these are refused before Readability runs: its time grows
+ * steeply with nesting, and the recursive steps after it would overflow the
+ * stack. The largest real pages measured had about 17,000 elements and were
+ * 25 levels deep.
+ */
+export const MAX_ELEMENTS = 100_000;
+export const MAX_DEPTH = 100;
+/** A byline from the page text longer than this is not a name. */
+const MAX_BYLINE_LENGTH = 60;
 
 /** Never part of the article. Removed before Readability runs. */
 const PRECLEAN = "template, style, script, noscript, svg, iframe";
@@ -25,6 +35,9 @@ const PRECLEAN = "template, style, script, noscript, svg, iframe";
 const MEDIA =
     "img, picture, video, audio, source, track, object, embed, canvas, svg, iframe, map, button, input, select, textarea";
 const LINK_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
+
+/** The page is too large or too deeply nested to extract. */
+export class PageLimitError extends Error {}
 
 export interface ExtractedArticle {
     title: string;
@@ -40,6 +53,12 @@ export interface ExtractedArticle {
     paywalled: boolean;
     /** What `confidence` was decided from; not sent to clients. */
     signals: ClassifySignals;
+}
+
+export interface ExtractedPage {
+    article?: ExtractedArticle;
+    /** With no article: where a `<meta http-equiv="refresh">` sends the reader. */
+    refresh?: string;
 }
 
 type JsonLdNode = Record<string, unknown>;
@@ -299,7 +318,11 @@ function tidyContent(content: Element, base: string) {
             link.getAttribute("href") &&
             LINK_PROTOCOLS.has(href.protocol)
         ) {
-            link.setAttribute("href", href.href);
+            // A backslash would escape the markdown link's closing paren.
+            link.setAttribute("href", href.href.replaceAll("\\", "%5C"));
+            // Turndown leaves `\` unescaped in a title, so a crafted title
+            // could end the link and inject markdown, such as an image.
+            link.removeAttribute("title");
         } else {
             replaceWithChildren(link);
         }
@@ -473,6 +496,93 @@ function markLinkCards(document: Document, pageUrl: string) {
     }
 }
 
+/**
+ * Refuse a page over {@link MAX_ELEMENTS} elements or {@link MAX_DEPTH}
+ * levels deep. Iterative, so the check itself cannot overflow the stack.
+ */
+function checkLimits(document: Document) {
+    let count = 0;
+    let depth = 1;
+    let el: Element | null = document.documentElement;
+    while (el) {
+        if (++count > MAX_ELEMENTS) {
+            throw new PageLimitError(
+                `page has more than ${MAX_ELEMENTS} elements`,
+            );
+        }
+        if (depth > MAX_DEPTH) {
+            throw new PageLimitError(
+                `page is nested more than ${MAX_DEPTH} levels deep`,
+            );
+        }
+        if (el.firstElementChild) {
+            el = el.firstElementChild;
+            depth++;
+            continue;
+        }
+        while (el && !el.nextElementSibling) {
+            el = el.parentElement;
+            depth--;
+        }
+        el = el?.nextElementSibling ?? null;
+    }
+}
+
+/**
+ * The target of a `<meta http-equiv="refresh" content="0; url=…">`, as
+ * static sites publish moved pages, often inside `<noscript>`.
+ */
+function refreshTarget(document: Document, base: string): string | undefined {
+    for (const el of Array.from(document.querySelectorAll("meta"))) {
+        if (el.getAttribute("http-equiv")?.toLowerCase() !== "refresh") {
+            continue;
+        }
+        const content = el.getAttribute("content") ?? "";
+        const match = /^\s*[\d.]*\s*[;,]\s*(?:url\s*=\s*)?(.*)$/i.exec(content);
+        const raw = match?.[1].trim().replace(/^(['"])(.*)\1$/, "$2");
+        if (!raw) continue;
+        try {
+            const target = new URL(raw, base);
+            if (target.protocol === "http:" || target.protocol === "https:") {
+                return target.href;
+            }
+        } catch {
+            // An unparsable target is ignored.
+        }
+    }
+    return undefined;
+}
+
+/**
+ * A site's front page: the root path, or a `<title>` that is just the
+ * site's name. Such a page lists articles even when it shows them in full.
+ */
+function isHomePage(
+    urls: Array<string | undefined>,
+    pageTitle: string | undefined,
+    siteName: string | undefined,
+): boolean {
+    for (const href of urls) {
+        if (!href) continue;
+        const url = new URL(href);
+        if (url.pathname === "/" && !url.search) return true;
+    }
+    return (
+        !!pageTitle &&
+        !!siteName &&
+        normalized(pageTitle) === normalized(siteName)
+    );
+}
+
+/**
+ * A byline taken from the page text, when it reads like a name: short, with
+ * no digits (a date) and no "author" (an "About the author" heading).
+ */
+function plausibleByline(value: string | undefined): string | undefined {
+    if (!value || value.length > MAX_BYLINE_LENGTH) return undefined;
+    return /\d|\bauthor\b/i.test(value) ? undefined : value;
+}
+
 /** `articleBody` as paragraphs: lines grouped on blank lines. */
 function paragraphsFrom(document: Document, text: string): Element {
     const container = document.createElement("div");
@@ -543,6 +653,20 @@ export function extractArticle(
     html: string,
     pageUrl: string,
 ): ExtractedArticle | undefined {
+    return extractPage(html, pageUrl).article;
+}
+
+/**
+ * {@link extractArticle}, plus the page's refresh target when it has no
+ * article. Throws {@link PageLimitError} for a page over the size limits.
+ * `requestedUrl`, the URL the client asked for, also marks a front page
+ * when it is a site's root.
+ */
+export function extractPage(
+    html: string,
+    pageUrl: string,
+    requestedUrl?: string,
+): ExtractedPage {
     let { document } = parseHTML(html) as unknown as { document: Document };
     // Without an <html> tag linkedom takes the first element as the root.
     if (document.documentElement?.nodeName !== "HTML") {
@@ -550,10 +674,22 @@ export function extractArticle(
             document: Document;
         });
     }
-    if (!document.documentElement) return undefined;
+    if (!document.documentElement) return {};
+    checkLimits(document);
     placeImpliedContent(document);
     const base = baseUrl(document, pageUrl);
+    // Read before extraction, whose pre-clean removes `<noscript>`.
+    const refresh = refreshTarget(document, base);
+    const article = extractFrom(document, pageUrl, base, requestedUrl);
+    return article ? { article } : { refresh };
+}
 
+function extractFrom(
+    document: Document,
+    pageUrl: string,
+    base: string,
+    requestedUrl?: string,
+): ExtractedArticle | undefined {
     // Signals that live in elements the pre-clean removes.
     const jsonLd = readJsonLd(document);
     const jsonLdTypes = jsonLd.flatMap(typesOf);
@@ -564,6 +700,11 @@ export function extractArticle(
     );
     const htmlLang = clean(document.documentElement?.getAttribute("lang"));
     const pageTitle = clean(document.querySelector("title")?.textContent);
+    const homePage = isHomePage(
+        [pageUrl, requestedUrl],
+        pageTitle,
+        meta(document, "og:site_name"),
+    );
 
     // `<style>` inside `<template>` (declarative shadow DOM) would otherwise
     // be read as article text.
@@ -623,6 +764,7 @@ export function extractArticle(
         linkDensity: textLength ? linkLength / textLength : 0,
         paragraphs: content.querySelectorAll("p").length,
         ...headings,
+        homePage,
     };
     const confidence = classify(signals);
 
@@ -632,7 +774,7 @@ export function extractArticle(
         new URL(pageUrl).host;
     return {
         title,
-        author: nameOf(ld.author) ?? clean(parsed?.byline),
+        author: nameOf(ld.author) ?? plausibleByline(clean(parsed?.byline)),
         published: clean(ld.datePublished) ?? clean(parsed?.publishedTime),
         siteName: clean(parsed?.siteName) ?? nameOf(ld.publisher),
         language: clean(parsed?.lang) ?? htmlLang,

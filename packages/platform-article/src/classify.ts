@@ -51,6 +51,8 @@ export interface ClassifySignals {
     teaserHeadings?: number;
     /** Words before the first teaser heading. */
     leadWords?: number;
+    /** The site's front page: the root path, or titled with the site's name. */
+    homePage?: boolean;
 }
 
 function hasJsonLdArticle(signals: ClassifySignals): boolean {
@@ -58,16 +60,18 @@ function hasJsonLdArticle(signals: ClassifySignals): boolean {
 }
 
 /**
- * A listing page: marked as one (`og:type` `website` with a JSON-LD
- * `WebPage`, `CollectionPage` or `ItemList`), or built from teasers. A
- * JSON-LD article type outranks both; a listing outranks `og:type`
- * `article`, which some sites set on every page.
+ * A listing page: a site's front page, one built from teasers, or one marked
+ * as a listing (`og:type` `website` with a JSON-LD `WebPage`,
+ * `CollectionPage` or `ItemList`). A JSON-LD article type outranks only that
+ * marker, which sites add to every page; a listing outranks `og:type`
+ * `article`, which some sites also set on every page.
  */
 export function hasListingMarker(signals: ClassifySignals): boolean {
-    if (hasJsonLdArticle(signals)) return false;
     const teasers = signals.teaserHeadings ?? 0;
     return (
-        (signals.ogType === "website" &&
+        signals.homePage === true ||
+        (!hasJsonLdArticle(signals) &&
+            signals.ogType === "website" &&
             signals.jsonLdTypes.some((type) => LISTING_TYPES.has(type))) ||
         (teasers >= MIN_TEASER_HEADINGS &&
             teasers * 2 >= (signals.headings ?? 0) &&
@@ -82,8 +86,8 @@ export function classify(signals: ClassifySignals): "high" | "low" {
     if (signals.wordCount < HIGH_CONFIDENCE_MIN_WORDS) return "low";
     // Mostly links is never an article, whatever the page says it is.
     if (signals.linkDensity > MAX_LINK_DENSITY) return "low";
-    if (hasJsonLdArticle(signals)) return "high";
     if (hasListingMarker(signals)) return "low";
+    if (hasJsonLdArticle(signals)) return "high";
     if (signals.ogType === "article") return "high";
     const wordsPerParagraph =
         signals.paragraphs > 0 ? signals.wordCount / signals.paragraphs : 0;

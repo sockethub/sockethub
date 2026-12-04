@@ -75,6 +75,10 @@ The response replaces `object` with the article:
 | `archived` | With `source: "archive"`: `{ "url", "time" }` of the snapshot |
 | `partial` | `true` when the page declares itself paywalled, so the text may be a preview |
 
+A byline found in the page text, rather than in its metadata, is used as
+`author` only when it reads like a name: at most 60 characters, without
+digits or the word "author".
+
 The markdown has ATX headings, fenced code blocks with their language,
 `-` bullets and GFM tables. Links are absolute and only `http:`, `https:` and
 `mailto:` links are kept; others become plain text. There are no images and
@@ -86,20 +90,29 @@ render it.
 A listing page, such as a news section front or a link aggregator, still has
 text. Rather than fail, the platform rates the result:
 
-* `high`: at least 200 words, at most half of the text is links, and either
+* `high`: at least 200 words, at most half of the text is links, the page
+  does not look like a listing, and either
   * the page has a JSON-LD article type such as `NewsArticle` or
-    `BlogPosting`, or
-  * it does not look like a listing, and either says `og:type` `article` or
-    has paragraphs averaging at least 12 words.
+    `BlogPosting`,
+  * it says `og:type` `article`, or
+  * it has paragraphs averaging at least 12 words.
 * `low`: anything else with at least 50 words.
 
-A page looks like a listing when it says `og:type` `website` with a JSON-LD
-`WebPage`, `CollectionPage` or `ItemList`, or when it is built from teasers:
-at least five headings, and at least half of them, link to other pages or sit
-in list items, with no more than 100 words per such heading and less than
-half of the text before the first one (an article's own text comes before its
-related links). Some sites set
-`og:type` `article` on every page, so a listing outranks it.
+A page looks like a listing when:
+
+* it is a site's front page: the requested or final URL is the site's root,
+  or the `<title>` is just the site's name (`og:site_name`);
+* it is built from teasers: at least five headings, and at least half of
+  them, link to other pages or sit in list items, with no more than 100 words
+  per such heading and less than half of the text before the first one (an
+  article's own text comes before its related links); or
+* it says `og:type` `website` with a JSON-LD `WebPage`, `CollectionPage` or
+  `ItemList`, and has no JSON-LD article type.
+
+Some sites set `og:type` `article` or a JSON-LD article type on every page,
+so the first two outrank them. Wikipedia's front page, linked directly as
+`/wiki/Main_Page`, is marked up exactly like its articles and still rates
+`high`.
 
 On an article, the labels that "related article" cards leave behind (such as
 "Recommended article") are removed from the text.
@@ -118,13 +131,20 @@ On failure, the error reads `article fetch failed (<code>) for <url>:
 | `not-found` | The origin answered 404 or 410 |
 | `origin-refused` | The origin answered 401, 403, 429 or 451, usually a bot block |
 | `origin-error` | Any other non-2xx answer |
-| `timeout` | No complete response within `timeoutMs` |
-| `too-large` | The page is over `maxBytes` |
+| `timeout` | No complete response, or no extracted article, within `timeoutMs` |
+| `too-large` | The page or its markdown is over `maxBytes`, or the page is too complex (below) |
 | `not-html` | The response is not HTML (a PDF, an image, JSON) |
-| `no-article` | The page loaded but has no readable text, or fewer than 50 words |
+| `no-article` | The page loaded but has no readable text (or under 50 words), or extraction failed |
 | `fetch-failed` | A network failure, including a refused private address |
 
-The body of a non-2xx answer is never read: block pages contain text.
+The body of a non-2xx answer is never read: block pages contain text. A page
+is too complex when it has more than 100,000 elements, is nested more than
+100 deep, or needs more than 512 MB to extract. A failed extraction is logged
+as an error.
+
+A page with no article and a `<meta http-equiv="refresh">` naming an
+`http(s)` URL, as static sites publish moved pages, is followed once, within
+the same deadline. The result's `url` is then the new address.
 
 ### Archive fallback
 
@@ -148,7 +168,7 @@ social `Referer`, or use paywall-removal services.
 {
   "packageConfig": {
     "@sockethub/platform-article": {
-      "maxBytes": 5242880,
+      "maxBytes": 2097152,
       "timeoutMs": 12000,
       "concurrency": 3,
       "archiveFallback": true
@@ -157,14 +177,16 @@ social `Referer`, or use paywall-removal services.
 }
 ```
 
-* `maxBytes` (default 5 MiB, at most 10 MiB): larger pages fail with
-  `too-large`. The body is read only up to the limit.
+* `maxBytes` (default 2 MiB, at most 10 MiB): larger pages, and articles
+  whose markdown is larger, fail with `too-large`. The body is read only up
+  to the limit.
 * `timeoutMs` (default 12000): time allowed for the whole job, including any
-  archive fallback and extraction. With the fallback requested, the live fetch
-  gets all but 5 seconds of it (or half, for a deadline under 10 seconds).
-* `concurrency` (default 3): jobs running at once across all clients. Parsing
-  cannot be interrupted, so this and `maxBytes` bound the CPU the platform
-  uses.
+  archive fallback and extraction. With the fallback requested, the live
+  response must arrive within all but 5 seconds of it (or half, for a
+  deadline under 10 seconds). Each page is extracted in its own worker
+  thread, which is stopped at the deadline.
+* `concurrency` (default 3): jobs running at once across all clients. This
+  and `maxBytes` bound the CPU and memory the platform uses.
 * `archiveFallback` (default `true`): set to `false` to ignore `archive:
   true` and never contact archive.org.
 * `userAgent`: sent with every request. Defaults to `SockethubBot`.

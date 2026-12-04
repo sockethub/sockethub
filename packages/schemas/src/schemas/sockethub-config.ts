@@ -150,9 +150,9 @@ export const SockethubConfigSchema = {
                             type: "integer",
                             minimum: 1,
                             maximum: 10485760,
-                            default: 5242880,
+                            default: 2097152,
                             description:
-                                "Largest HTML page read, in bytes (at most 10 MiB)",
+                                "Largest HTML page read, and largest markdown returned, in bytes (at most 10 MiB)",
                         },
                         timeoutMs: {
                             type: "integer",

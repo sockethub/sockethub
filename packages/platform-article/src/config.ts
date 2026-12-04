@@ -2,7 +2,8 @@
 
 /** Upper bound for `maxBytes`; the config schema enforces the same maximum. */
 export const MAX_ARTICLE_BYTES = 10 * 1024 * 1024;
-const DEFAULT_MAX_BYTES = 5 * 1024 * 1024;
+/** The largest page in the sockethub#1432 sample was 1.4 MB. */
+const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
 /**
  * The deadline for a whole job: live fetch, any archive lookup and
  * extraction. Under HTTP actions' default idleTimeoutMs (15 s), because a
@@ -10,8 +11,9 @@ const DEFAULT_MAX_BYTES = 5 * 1024 * 1024;
  */
 const DEFAULT_TIMEOUT_MS = 12_000;
 /**
- * Jobs this platform runs at once across all clients. Parsing is synchronous,
- * so this and `maxBytes` bound the CPU and memory a burst of requests uses.
+ * Jobs this platform runs at once across all clients. Each extracts in its
+ * own worker thread, so this and `maxBytes` bound the CPU and memory a burst
+ * of requests uses.
  */
 export const DEFAULT_ARTICLE_CONCURRENCY = 3;
 /** Time kept back from the live fetch for the archive lookup and snapshot. */
