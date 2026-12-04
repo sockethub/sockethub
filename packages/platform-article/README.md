@@ -186,7 +186,8 @@ social `Referer`, or use paywall-removal services.
   deadline under 10 seconds). Each page is extracted in its own worker
   thread, which is stopped at the deadline.
 * `concurrency` (default 3): jobs running at once across all clients. Each
-  extraction may use up to 256 MB, so the default needs about 768 MB at peak.
+  extraction's heap is capped at 256 MB, so the default allows about 768 MB
+  of extraction heap, plus the platform's own memory.
 * `archiveFallback` (default `true`): set to `false` to ignore `archive:
   true` and never contact archive.org.
 * `userAgent`: sent with every request. Defaults to `SockethubBot`.

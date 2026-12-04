@@ -444,6 +444,21 @@ describe("fetch", () => {
             ]);
         });
 
+        it("logs a Readability exception even when an article is still found", async () => {
+            handler = () => html(markedArticle);
+            const { err } = await run(`${base}/post`, undefined, {}, (platform) => {
+                const real = platform.extractor;
+                platform.extractor = async (input, deadline) => ({
+                    ...(await real(input, deadline)),
+                    error: "boom",
+                });
+            });
+            expect(err).toBeNull();
+            expect(errorsLogged).toEqual([
+                `article extraction failed for ${base}/post: boom`,
+            ]);
+        });
+
         it("no-article for a short page or a JavaScript shell", async () => {
             handler = () => html(shortPage);
             expect((await failure(`${base}/short`)).message).toContain(

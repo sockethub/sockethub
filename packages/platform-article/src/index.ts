@@ -156,6 +156,7 @@ export default class Article implements PlatformInterface {
             page.url,
             jobDeadline,
         );
+        if (error) this.logExtractionError(page.url, error);
         if (article) return { url: base, article };
         if (followRefresh && refresh && refresh !== page.url) {
             this.log.debug(
@@ -169,7 +170,13 @@ export default class Article implements PlatformInterface {
                 false,
             );
         }
-        if (error) throw this.extractionFailed(page.url, error);
+        if (error) {
+            throw new ArticleFailure(
+                "no-article",
+                page.url,
+                "the page could not be extracted",
+            );
+        }
         throw new ArticleFailure(
             "no-article",
             page.url,
@@ -177,14 +184,19 @@ export default class Article implements PlatformInterface {
         );
     }
 
-    /**
-     * A bug or a page the libraries cannot handle: logged, and reported as
-     * a page without an article so the archive can still be tried.
-     */
-    private extractionFailed(pageUrl: string, reason: string) {
+    /** A bug or a page the libraries cannot handle. */
+    private logExtractionError(pageUrl: string, reason: string) {
         this.log.error(
             `article extraction failed for ${redactUrl(pageUrl)}: ${reason}`,
         );
+    }
+
+    /**
+     * Logged, and reported as a page without an article so the archive can
+     * still be tried.
+     */
+    private extractionFailed(pageUrl: string, reason: string) {
+        this.logExtractionError(pageUrl, reason);
         return new ArticleFailure(
             "no-article",
             pageUrl,

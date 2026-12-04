@@ -370,6 +370,15 @@ describe("extractArticle", () => {
                 }),
             ).author,
         ).toBe("Studio 54");
+        for (const tag of [
+            '<meta name="Author" content="Studio 54">',
+            '<meta name="DC.creator" content="Studio 54">',
+        ]) {
+            expect(
+                extract(page({ head: tag, body: `<article>${paragraphs(6, 60)}</article>` }))
+                    .author,
+            ).toBe("Studio 54");
+        }
     });
 
     it("rates a site's front page low, even with full posts and an article type", () => {
@@ -408,6 +417,14 @@ describe("extractArticle", () => {
                 refresh: undefined,
                 error: "boom",
             });
+            // Also reported when JSON-LD still gives the article.
+            const withBody = page({
+                head: jsonLd({ "@type": "Article", articleBody: words(300) }),
+                body: "<p>x</p>",
+            });
+            const { article, error } = extractPage(withBody, URL_);
+            expect(article?.wordCount).toBe(300);
+            expect(error).toBe("boom");
         } finally {
             parse.mockRestore();
         }
@@ -421,9 +438,11 @@ describe("extractArticle", () => {
         expect(
             extractPage(page({ head: '<meta http-equiv="refresh" content="0 url=/new">', body: "" }), URL_),
         ).toEqual({ refresh: "https://example.com/new" });
-        expect(
-            extractPage(page({ head: '<meta http-equiv="refresh" content="300">', body: "" }), URL_),
-        ).toEqual({ refresh: undefined });
+        for (const content of ["300", " 300", "5;"]) {
+            expect(
+                extractPage(page({ head: `<meta http-equiv="refresh" content="${content}">`, body: "" }), URL_),
+            ).toEqual({ refresh: undefined });
+        }
     });
 
     it("refuses a page nested too deeply or with too many elements, quickly", () => {
@@ -438,7 +457,22 @@ describe("extractArticle", () => {
                 URL_,
             ),
         ).toThrow(PageLimitError);
+        // Stray end tags become elements too.
+        expect(() =>
+            extractArticle(page({ body: "</br>".repeat(MAX_ELEMENTS * 2) }), URL_),
+        ).toThrow(PageLimitError);
         expect(Date.now() - started).toBeLessThan(3000);
+        // A long <base href> expands every relative link.
+        const longBase = `https://example.com/${"d".repeat(2000)}/`;
+        expect(() =>
+            extractArticle(
+                page({
+                    head: `<base href="${longBase}">`,
+                    body: `<article>${paragraphs(5, 60)}<p>${'<a href="x">link</a> '.repeat(6000)}</p></article>`,
+                }),
+                URL_,
+            ),
+        ).toThrow(new PageLimitError("article links are too long"));
         // Nesting below the limit is fine.
         const nested = `${"<div>".repeat(MAX_DEPTH - 10)}${paragraphs(5, 60)}${"</div>".repeat(MAX_DEPTH - 10)}`;
         expect(extractArticle(page({ body: nested }), URL_)).toBeDefined();

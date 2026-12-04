@@ -59,7 +59,7 @@ export interface ExtractedPage {
     article?: ExtractedArticle;
     /** With no article: where a `<meta http-equiv="refresh">` sends the reader. */
     refresh?: string;
-    /** With no article: why Readability failed, when it threw. */
+    /** Why Readability failed, when it threw (the article may still come from JSON-LD). */
     error?: string;
 }
 
@@ -303,9 +303,17 @@ function replaceWithChildren(el: Element) {
     el.replaceWith(...Array.from(el.childNodes));
 }
 
+/**
+ * Characters of absolute link URLs an article may hold. A long `<base href>`
+ * expands every relative link, so a small page could otherwise fill the
+ * heap; no article over the 10 MiB output limit would be returned anyway.
+ */
+const MAX_LINK_CHARS = 10 * 1024 * 1024;
+
 /** Remove media, make links absolute and drop unsafe or empty ones, demote `<h1>`. */
 function tidyContent(content: Element, base: string) {
     for (const el of Array.from(content.querySelectorAll(MEDIA))) el.remove();
+    let linkChars = 0;
     for (const link of Array.from(content.querySelectorAll("a"))) {
         let href: URL | undefined;
         try {
@@ -320,6 +328,10 @@ function tidyContent(content: Element, base: string) {
             link.getAttribute("href") &&
             LINK_PROTOCOLS.has(href.protocol)
         ) {
+            linkChars += href.href.length;
+            if (linkChars > MAX_LINK_CHARS) {
+                throw new PageLimitError("article links are too long");
+            }
             // A backslash would escape the markdown link's closing paren.
             link.setAttribute("href", href.href.replaceAll("\\", "%5C"));
             // Turndown leaves `\` unescaped in a title, so a crafted title
@@ -499,15 +511,20 @@ function markLinkCards(document: Document, pageUrl: string) {
 }
 
 /**
- * Refuse a page with more start tags than {@link MAX_ELEMENTS} before it is
- * parsed: a DOM of millions of nodes can exhaust the worker's heap, and
- * V8 may then abort the whole process rather than just the worker.
+ * Refuse a page with more tags than twice {@link MAX_ELEMENTS} (a start and
+ * an end tag each) before it is parsed. End tags count because the parser
+ * makes elements from stray ones such as `</br>` and `</p>`. A DOM of
+ * millions of nodes can exhaust the worker's heap, and V8 may then abort
+ * the whole process rather than just the worker.
  */
 function checkTagCount(html: string) {
+    const limit = MAX_ELEMENTS * 2;
     let tags = 0;
     for (let i = html.indexOf("<"); i !== -1; i = html.indexOf("<", i + 1)) {
-        const next = html.charCodeAt(i + 1) | 0x20;
-        if (next >= 0x61 && next <= 0x7a && ++tags > MAX_ELEMENTS) {
+        let next = html.charCodeAt(i + 1);
+        if (next === 0x2f) next = html.charCodeAt(i + 2);
+        next |= 0x20;
+        if (next >= 0x61 && next <= 0x7a && ++tags > limit) {
             throw new PageLimitError(
                 `page has more than ${MAX_ELEMENTS} elements`,
             );
@@ -557,9 +574,10 @@ function refreshTarget(document: Document, base: string): string | undefined {
             continue;
         }
         const content = el.getAttribute("content") ?? "";
-        const match = /^\s*[\d.]*\s*[;,\s]\s*(?:url\s*=\s*)?(.*)$/i.exec(
-            content,
-        );
+        const match =
+            /^\s*[\d.]+(?![\d.])(?:\s*[;,]\s*|\s+)(?:url\s*=\s*)?([^\s;,].*)$/i.exec(
+                content,
+            );
         const raw = match?.[1].trim().replace(/^(['"])(.*)\1$/, "$2");
         if (!raw) continue;
         try {
@@ -608,6 +626,33 @@ function isHomePage(
 function plausibleByline(value: string | undefined): string | undefined {
     if (!value || value.length > MAX_BYLINE_LENGTH) return undefined;
     return /\d|\bauthor\b/i.test(value) ? undefined : value;
+}
+
+/** Meta tags that name the author, as Readability reads them. */
+const AUTHOR_META = new Set([
+    "author",
+    "dc.creator",
+    "dc:creator",
+    "dcterm:creator",
+    "dcterms.creator",
+    "parsely-author",
+    "article:author",
+]);
+
+/** The author from the page's meta tags, as written; not a URL. */
+function metaAuthor(document: Document): string | undefined {
+    for (const el of Array.from(document.querySelectorAll("meta"))) {
+        const key = (
+            el.getAttribute("name") ??
+            el.getAttribute("property") ??
+            ""
+        ).toLowerCase();
+        const value = AUTHOR_META.has(key)
+            ? clean(el.getAttribute("content"))
+            : undefined;
+        if (value && !/^https?:\/\//i.test(value)) return value;
+    }
+    return undefined;
 }
 
 /** `articleBody` as paragraphs: lines grouped on blank lines. */
@@ -710,8 +755,8 @@ export function extractPage(
     const refresh = refreshTarget(document, base);
     const errors: string[] = [];
     const article = extractFrom(document, pageUrl, base, requestedUrl, errors);
-    if (article) return { article };
-    return errors.length ? { refresh, error: errors[0] } : { refresh };
+    const error = errors.length ? { error: errors[0] } : {};
+    return article ? { article, ...error } : { refresh, ...error };
 }
 
 function extractFrom(
@@ -810,7 +855,7 @@ function extractFrom(
         title,
         author:
             nameOf(ld.author) ??
-            meta(document, "author") ??
+            metaAuthor(document) ??
             plausibleByline(clean(parsed?.byline)),
         published: clean(ld.datePublished) ?? clean(parsed?.publishedTime),
         siteName: clean(parsed?.siteName) ?? nameOf(ld.publisher),
