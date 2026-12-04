@@ -455,7 +455,7 @@ describe("extractArticle", () => {
         expect(
             extractPage(page({ head: '<meta http-equiv="refresh" content="0 url=/new">', body: "" }), URL_),
         ).toEqual({ refresh: "https://example.com/new" });
-        for (const content of ["300", " 300", "5;", "0; url=", "0; URL=''"]) {
+        for (const content of ["300", " 300", "5;", "0; url=", "0; URL=''", "0;;"]) {
             expect(
                 extractPage(page({ head: `<meta http-equiv="refresh" content="${content}">`, body: "" }), URL_),
             ).toEqual({ refresh: undefined });
@@ -494,6 +494,24 @@ describe("extractArticle", () => {
         // Refused before Readability expands the links.
         expect(parse).not.toHaveBeenCalled();
         parse.mockRestore();
+        // Absolute URLs do not gain the base; non-ASCII counts as encoded.
+        expect(
+            extractArticle(
+                page({
+                    head: `<base href="${longBase}">`,
+                    body: `<article>${paragraphs(5, 60)}${'<img src="https://cdn.example/i.png">'.repeat(6000)}</article>`,
+                }),
+                URL_,
+            ),
+        ).toBeDefined();
+        expect(() =>
+            extractArticle(
+                page({
+                    body: `<article>${paragraphs(5, 60)}<p>${`<a href="https://example.com/${"é".repeat(2000)}">x</a> `.repeat(600)}</p></article>`,
+                }),
+                URL_,
+            ),
+        ).toThrow(new PageLimitError("page links are too long"));
         // Nesting below the limit is fine.
         const nested = `${"<div>".repeat(MAX_DEPTH - 10)}${paragraphs(5, 60)}${"</div>".repeat(MAX_DEPTH - 10)}`;
         expect(extractArticle(page({ body: nested }), URL_)).toBeDefined();

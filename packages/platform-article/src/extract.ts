@@ -311,10 +311,25 @@ function replaceWithChildren(el: Element) {
  */
 const MAX_LINK_CHARS = 10 * 1024 * 1024;
 
+/** An absolute URL or a scheme-relative one (`//host/…`); not expanded by the base. */
+const ABSOLUTE_URL = /^\s*(?:[a-z][a-z\d+.-]*:|\/\/)/i;
+
+/**
+ * The most characters `value` can take once made absolute: a non-ASCII
+ * character percent-encodes to at most nine, and a relative URL gains the
+ * base URL.
+ */
+function expandedLength(value: string, base: string): number {
+    let length = value.length;
+    for (let i = 0; i < value.length; i++) {
+        if (value.charCodeAt(i) > 0x7f) length += 8;
+    }
+    return ABSOLUTE_URL.test(value) ? length : length + base.length;
+}
+
 /**
  * Refuse a page whose URLs could expand past {@link MAX_LINK_CHARS}, checked
- * before Readability expands them: each counts as the base URL plus itself
- * (per candidate in a `srcset`).
+ * before Readability makes them absolute.
  */
 function checkLinkLength(document: Document, base: string) {
     let total = 0;
@@ -324,8 +339,8 @@ function checkLinkLength(document: Document, base: string) {
         for (const name of ["href", "src", "srcset"]) {
             const value = el.getAttribute(name);
             if (value === null) continue;
-            const urls = name === "srcset" ? value.split(",").length : 1;
-            total += value.length + base.length * urls;
+            const urls = name === "srcset" ? value.split(",") : [value];
+            for (const url of urls) total += expandedLength(url, base);
         }
         if (total > MAX_LINK_CHARS) {
             throw new PageLimitError("page links are too long");
@@ -599,7 +614,7 @@ function refreshTarget(document: Document, base: string): string | undefined {
             .replace(/^url\s*=\s*/i, "")
             .trim()
             .replace(/^(['"])(.*)\1$/, "$2");
-        if (!raw) continue;
+        if (!raw || raw.startsWith(";") || raw.startsWith(",")) continue;
         try {
             const target = new URL(raw, base);
             if (target.protocol === "http:" || target.protocol === "https:") {
@@ -648,7 +663,7 @@ function plausibleByline(value: string | undefined): string | undefined {
     return /\d|\bauthor\b|:\/\//i.test(value) ? undefined : value;
 }
 
-/** Meta tags that name the author, in Readability's order of preference. */
+/** Meta tags that name the author, `author` first. */
 const AUTHOR_META = [
     "author",
     "dc.creator",
