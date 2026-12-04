@@ -432,6 +432,18 @@ describe("fetch", () => {
             ]);
         });
 
+        it("no-article, logged, when Readability throws", async () => {
+            handler = () => html(markedArticle);
+            const { err } = await run(`${base}/post`, undefined, {}, (platform) => {
+                platform.extractor = async () => ({ error: "boom" });
+            });
+            expect(err?.message).toContain("(no-article)");
+            expect(err?.message).toContain("the page could not be extracted");
+            expect(errorsLogged).toEqual([
+                `article extraction failed for ${base}/post: boom`,
+            ]);
+        });
+
         it("no-article for a short page or a JavaScript shell", async () => {
             handler = () => html(shortPage);
             expect((await failure(`${base}/short`)).message).toContain(

@@ -139,7 +139,7 @@ On failure, the error reads `article fetch failed (<code>) for <url>:
 
 The body of a non-2xx answer is never read: block pages contain text. A page
 is too complex when it has more than 100,000 elements, is nested more than
-100 deep, or needs more than 512 MB to extract. A failed extraction is logged
+100 deep, or needs more than 256 MB to extract. A failed extraction is logged
 as an error.
 
 A page with no article and a `<meta http-equiv="refresh">` naming an
@@ -185,8 +185,8 @@ social `Referer`, or use paywall-removal services.
   response must arrive within all but 5 seconds of it (or half, for a
   deadline under 10 seconds). Each page is extracted in its own worker
   thread, which is stopped at the deadline.
-* `concurrency` (default 3): jobs running at once across all clients. This
-  and `maxBytes` bound the CPU and memory the platform uses.
+* `concurrency` (default 3): jobs running at once across all clients. Each
+  extraction may use up to 256 MB, so the default needs about 768 MB at peak.
 * `archiveFallback` (default `true`): set to `false` to ignore `archive:
   true` and never contact archive.org.
 * `userAgent`: sent with every request. Defaults to `SockethubBot`.

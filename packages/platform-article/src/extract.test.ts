@@ -1,4 +1,5 @@
-import { describe, expect, it } from "bun:test";
+import { Readability } from "@mozilla/readability";
+import { describe, expect, it, spyOn } from "bun:test";
 import {
     countWords,
     extractArticle,
@@ -360,15 +361,15 @@ describe("extractArticle", () => {
             ),
         ).toBeUndefined();
         expect(withByline("Julia Evans")).toBe("Julia Evans");
-        // The page's own author metadata is still used.
+        // The page's own author metadata is used as written.
         expect(
             extract(
                 page({
-                    head: '<meta name="author" content="Ada Example">',
+                    head: '<meta name="author" content="Studio 54">',
                     body: `<article>${paragraphs(6, 60)}</article>`,
                 }),
             ).author,
-        ).toBe("Ada Example");
+        ).toBe("Studio 54");
     });
 
     it("rates a site's front page low, even with full posts and an article type", () => {
@@ -389,6 +390,27 @@ describe("extractArticle", () => {
                 ?.confidence,
         ).toBe("low");
         expect(extract(unmarkedEssay).confidence).toBe("high");
+        // A short-link domain's root redirecting to an article elsewhere.
+        expect(
+            extractPage(unmarkedEssay, URL_, "https://sho.rt/").article
+                ?.confidence,
+        ).toBe("high");
+    });
+
+    it("reports a Readability exception when the page has no other article", () => {
+        const parse = spyOn(Readability.prototype, "parse").mockImplementation(
+            () => {
+                throw new Error("boom");
+            },
+        );
+        try {
+            expect(extractPage(unmarkedEssay, URL_)).toEqual({
+                refresh: undefined,
+                error: "boom",
+            });
+        } finally {
+            parse.mockRestore();
+        }
     });
 
     it("returns the target of a meta refresh when the page has no article", () => {
@@ -396,6 +418,9 @@ describe("extractArticle", () => {
         expect(extractPage(redirect, URL_)).toEqual({
             refresh: "https://example.com/blog/new/",
         });
+        expect(
+            extractPage(page({ head: '<meta http-equiv="refresh" content="0 url=/new">', body: "" }), URL_),
+        ).toEqual({ refresh: "https://example.com/new" });
         expect(
             extractPage(page({ head: '<meta http-equiv="refresh" content="300">', body: "" }), URL_),
         ).toEqual({ refresh: undefined });

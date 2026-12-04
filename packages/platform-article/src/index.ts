@@ -45,7 +45,7 @@ import {
     fetchBody,
 } from "./fetch";
 import { PlatformArticleSchema } from "./schema";
-import { ExtractionError, extractInWorker } from "./worker";
+import { ExtractionError, extractInWorker, type WorkerInput } from "./worker";
 
 /** Override per deployment via `packageConfig.userAgent`. */
 const DEFAULT_USER_AGENT = `Mozilla/5.0 (compatible; SockethubBot/${packageJson.version}; +https://sockethub.org)`;
@@ -146,21 +146,17 @@ export default class Article implements PlatformInterface {
         });
         const html = decodeHtml(page.bytes, page.contentType);
         const base = archivedFrom ?? page.url;
-        const { article, refresh } = await this.extract(
-            { html, pageUrl: base, requestedUrl: archivedFrom ?? url },
+        const { article, refresh, error } = await this.extract(
+            {
+                html,
+                pageUrl: base,
+                requestedUrl: archivedFrom ?? url,
+                maxBytes: config.maxBytes,
+            },
             page.url,
             jobDeadline,
         );
-        if (article) {
-            if (Buffer.byteLength(article.content) > config.maxBytes) {
-                throw new ArticleFailure(
-                    "too-large",
-                    page.url,
-                    `article text is larger than ${config.maxBytes} bytes`,
-                );
-            }
-            return { url: base, article };
-        }
+        if (article) return { url: base, article };
         if (followRefresh && refresh && refresh !== page.url) {
             this.log.debug(
                 `following the refresh on ${redactUrl(page.url)} to ${redactUrl(refresh)}`,
@@ -173,6 +169,7 @@ export default class Article implements PlatformInterface {
                 false,
             );
         }
+        if (error) throw this.extractionFailed(page.url, error);
         throw new ArticleFailure(
             "no-article",
             page.url,
@@ -180,9 +177,24 @@ export default class Article implements PlatformInterface {
         );
     }
 
+    /**
+     * A bug or a page the libraries cannot handle: logged, and reported as
+     * a page without an article so the archive can still be tried.
+     */
+    private extractionFailed(pageUrl: string, reason: string) {
+        this.log.error(
+            `article extraction failed for ${redactUrl(pageUrl)}: ${reason}`,
+        );
+        return new ArticleFailure(
+            "no-article",
+            pageUrl,
+            "the page could not be extracted",
+        );
+    }
+
     /** Extract in a worker; its failures as article failures. */
     private async extract(
-        input: { html: string; pageUrl: string; requestedUrl?: string },
+        input: WorkerInput,
         pageUrl: string,
         deadline: number,
     ): Promise<ExtractedPage> {
@@ -192,17 +204,7 @@ export default class Article implements PlatformInterface {
             if (caught instanceof ExtractionError && caught.kind !== "failed") {
                 throw new ArticleFailure(caught.kind, pageUrl, caught.message);
             }
-            // A bug or a page the libraries cannot handle: logged, and
-            // reported as a page without an article so the archive can
-            // still be tried.
-            this.log.error(
-                `article extraction failed for ${redactUrl(pageUrl)}: ${toError(caught).message}`,
-            );
-            throw new ArticleFailure(
-                "no-article",
-                pageUrl,
-                "the page could not be extracted",
-            );
+            throw this.extractionFailed(pageUrl, toError(caught).message);
         }
     }
 

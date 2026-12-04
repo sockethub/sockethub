@@ -59,6 +59,8 @@ export interface ExtractedPage {
     article?: ExtractedArticle;
     /** With no article: where a `<meta http-equiv="refresh">` sends the reader. */
     refresh?: string;
+    /** With no article: why Readability failed, when it threw. */
+    error?: string;
 }
 
 type JsonLdNode = Record<string, unknown>;
@@ -497,6 +499,23 @@ function markLinkCards(document: Document, pageUrl: string) {
 }
 
 /**
+ * Refuse a page with more start tags than {@link MAX_ELEMENTS} before it is
+ * parsed: a DOM of millions of nodes can exhaust the worker's heap, and
+ * V8 may then abort the whole process rather than just the worker.
+ */
+function checkTagCount(html: string) {
+    let tags = 0;
+    for (let i = html.indexOf("<"); i !== -1; i = html.indexOf("<", i + 1)) {
+        const next = html.charCodeAt(i + 1) | 0x20;
+        if (next >= 0x61 && next <= 0x7a && ++tags > MAX_ELEMENTS) {
+            throw new PageLimitError(
+                `page has more than ${MAX_ELEMENTS} elements`,
+            );
+        }
+    }
+}
+
+/**
  * Refuse a page over {@link MAX_ELEMENTS} elements or {@link MAX_DEPTH}
  * levels deep. Iterative, so the check itself cannot overflow the stack.
  */
@@ -538,7 +557,9 @@ function refreshTarget(document: Document, base: string): string | undefined {
             continue;
         }
         const content = el.getAttribute("content") ?? "";
-        const match = /^\s*[\d.]*\s*[;,]\s*(?:url\s*=\s*)?(.*)$/i.exec(content);
+        const match = /^\s*[\d.]*\s*[;,\s]\s*(?:url\s*=\s*)?(.*)$/i.exec(
+            content,
+        );
         const raw = match?.[1].trim().replace(/^(['"])(.*)\1$/, "$2");
         if (!raw) continue;
         try {
@@ -562,10 +583,16 @@ function isHomePage(
     pageTitle: string | undefined,
     siteName: string | undefined,
 ): boolean {
-    for (const href of urls) {
-        if (!href) continue;
-        const url = new URL(href);
-        if (url.pathname === "/" && !url.search) return true;
+    const [pageUrl, requestedUrl] = urls.map((href) =>
+        href ? new URL(href) : undefined,
+    );
+    const isRoot = (url: URL | undefined) =>
+        url !== undefined && url.pathname === "/" && !url.search;
+    if (isRoot(pageUrl)) return true;
+    // A root that redirects within its own site (`/` to `/wiki/Main_Page`),
+    // not a short-link domain's root redirecting to an article elsewhere.
+    if (isRoot(requestedUrl) && requestedUrl?.host === pageUrl?.host) {
+        return true;
     }
     return (
         !!pageTitle &&
@@ -660,13 +687,14 @@ export function extractArticle(
  * {@link extractArticle}, plus the page's refresh target when it has no
  * article. Throws {@link PageLimitError} for a page over the size limits.
  * `requestedUrl`, the URL the client asked for, also marks a front page
- * when it is a site's root.
+ * when it is the root of the same site the page is on.
  */
 export function extractPage(
     html: string,
     pageUrl: string,
     requestedUrl?: string,
 ): ExtractedPage {
+    checkTagCount(html);
     let { document } = parseHTML(html) as unknown as { document: Document };
     // Without an <html> tag linkedom takes the first element as the root.
     if (document.documentElement?.nodeName !== "HTML") {
@@ -680,15 +708,18 @@ export function extractPage(
     const base = baseUrl(document, pageUrl);
     // Read before extraction, whose pre-clean removes `<noscript>`.
     const refresh = refreshTarget(document, base);
-    const article = extractFrom(document, pageUrl, base, requestedUrl);
-    return article ? { article } : { refresh };
+    const errors: string[] = [];
+    const article = extractFrom(document, pageUrl, base, requestedUrl, errors);
+    if (article) return { article };
+    return errors.length ? { refresh, error: errors[0] } : { refresh };
 }
 
 function extractFrom(
     document: Document,
     pageUrl: string,
     base: string,
-    requestedUrl?: string,
+    requestedUrl: string | undefined,
+    errors: string[],
 ): ExtractedArticle | undefined {
     // Signals that live in elements the pre-clean removes.
     const jsonLd = readJsonLd(document);
@@ -720,7 +751,10 @@ function extractFrom(
             disableJSONLD: true,
             serializer: (node) => node as Element,
         }).parse();
-    } catch {
+    } catch (err) {
+        // JSON-LD `articleBody` may still give an article; if not, the
+        // caller reports the error.
+        errors.push(err instanceof Error ? err.message : String(err));
         parsed = null;
     }
 
@@ -774,7 +808,10 @@ function extractFrom(
         new URL(pageUrl).host;
     return {
         title,
-        author: nameOf(ld.author) ?? plausibleByline(clean(parsed?.byline)),
+        author:
+            nameOf(ld.author) ??
+            meta(document, "author") ??
+            plausibleByline(clean(parsed?.byline)),
         published: clean(ld.datePublished) ?? clean(parsed?.publishedTime),
         siteName: clean(parsed?.siteName) ?? nameOf(ld.publisher),
         language: clean(parsed?.lang) ?? htmlLang,

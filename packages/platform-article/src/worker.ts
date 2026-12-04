@@ -7,6 +7,8 @@ export interface WorkerInput {
     html: string;
     pageUrl: string;
     requestedUrl?: string;
+    /** Largest markdown returned, in bytes. */
+    maxBytes: number;
 }
 
 export type WorkerReply =
@@ -24,10 +26,10 @@ const WORKER_URL = new URL(
 
 /**
  * Heap for one extraction. A page that needs more fails as too large
- * instead of exhausting the process; the largest real pages measured
- * needed well under a tenth of this.
+ * instead of exhausting the process. A 2.3 MB Wikipedia article, the
+ * largest real page measured, needed between 64 and 128 MB.
  */
-export const WORKER_HEAP_MB = 512;
+export const WORKER_HEAP_MB = 256;
 
 export class ExtractionError extends Error {
     constructor(
@@ -51,6 +53,11 @@ export function extractInWorker(
     return new Promise((resolve, reject) => {
         const worker = new Worker(WORKER_URL, {
             workerData: input,
+            // `--input-type` applies to stdin or `--eval` code only; the
+            // worker is a file and would fail to load with it.
+            execArgv: process.execArgv.filter(
+                (arg) => !arg.startsWith("--input-type"),
+            ),
             resourceLimits: { maxOldGenerationSizeMb: WORKER_HEAP_MB },
         });
         let done = false;

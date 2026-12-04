@@ -7,10 +7,15 @@ import { parentPort, workerData } from "node:worker_threads";
 import { extractPage, PageLimitError } from "./extract";
 import type { WorkerInput, WorkerReply } from "./worker";
 
-const { html, pageUrl, requestedUrl } = workerData as WorkerInput;
+const { html, pageUrl, requestedUrl, maxBytes } = workerData as WorkerInput;
 let reply: WorkerReply;
 try {
-    reply = { page: extractPage(html, pageUrl, requestedUrl) };
+    const page = extractPage(html, pageUrl, requestedUrl);
+    // Checked here, so an oversized result is never copied to the platform.
+    reply =
+        page.article && Buffer.byteLength(page.article.content) > maxBytes
+            ? { limit: `article text is larger than ${maxBytes} bytes` }
+            : { page };
 } catch (err) {
     reply =
         err instanceof PageLimitError
