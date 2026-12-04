@@ -304,16 +304,38 @@ function replaceWithChildren(el: Element) {
 }
 
 /**
- * Characters of absolute link URLs an article may hold. A long `<base href>`
- * expands every relative link, so a small page could otherwise fill the
- * heap; no article over the 10 MiB output limit would be returned anyway.
+ * Characters of absolute URLs a page may expand to. Readability makes every
+ * `href`, `src` and `srcset` absolute against the base URL, so a long
+ * `<base href>` and many relative links could otherwise fill the heap; no
+ * article over the 10 MiB output limit would be returned anyway.
  */
 const MAX_LINK_CHARS = 10 * 1024 * 1024;
+
+/**
+ * Refuse a page whose URLs could expand past {@link MAX_LINK_CHARS}, checked
+ * before Readability expands them: each counts as the base URL plus itself
+ * (per candidate in a `srcset`).
+ */
+function checkLinkLength(document: Document, base: string) {
+    let total = 0;
+    for (const el of Array.from(
+        document.querySelectorAll("[href], [src], [srcset]"),
+    )) {
+        for (const name of ["href", "src", "srcset"]) {
+            const value = el.getAttribute(name);
+            if (value === null) continue;
+            const urls = name === "srcset" ? value.split(",").length : 1;
+            total += value.length + base.length * urls;
+        }
+        if (total > MAX_LINK_CHARS) {
+            throw new PageLimitError("page links are too long");
+        }
+    }
+}
 
 /** Remove media, make links absolute and drop unsafe or empty ones, demote `<h1>`. */
 function tidyContent(content: Element, base: string) {
     for (const el of Array.from(content.querySelectorAll(MEDIA))) el.remove();
-    let linkChars = 0;
     for (const link of Array.from(content.querySelectorAll("a"))) {
         let href: URL | undefined;
         try {
@@ -328,10 +350,6 @@ function tidyContent(content: Element, base: string) {
             link.getAttribute("href") &&
             LINK_PROTOCOLS.has(href.protocol)
         ) {
-            linkChars += href.href.length;
-            if (linkChars > MAX_LINK_CHARS) {
-                throw new PageLimitError("article links are too long");
-            }
             // A backslash would escape the markdown link's closing paren.
             link.setAttribute("href", href.href.replaceAll("\\", "%5C"));
             // Turndown leaves `\` unescaped in a title, so a crafted title
@@ -574,11 +592,13 @@ function refreshTarget(document: Document, base: string): string | undefined {
             continue;
         }
         const content = el.getAttribute("content") ?? "";
-        const match =
-            /^\s*[\d.]+(?![\d.])(?:\s*[;,]\s*|\s+)(?:url\s*=\s*)?([^\s;,].*)$/i.exec(
-                content,
-            );
-        const raw = match?.[1].trim().replace(/^(['"])(.*)\1$/, "$2");
+        const match = /^\s*[\d.]+(?![\d.])(?:\s*[;,]\s*|\s+)(.*)$/.exec(
+            content,
+        );
+        const raw = match?.[1]
+            .replace(/^url\s*=\s*/i, "")
+            .trim()
+            .replace(/^(['"])(.*)\1$/, "$2");
         if (!raw) continue;
         try {
             const target = new URL(raw, base);
@@ -625,11 +645,11 @@ function isHomePage(
  */
 function plausibleByline(value: string | undefined): string | undefined {
     if (!value || value.length > MAX_BYLINE_LENGTH) return undefined;
-    return /\d|\bauthor\b/i.test(value) ? undefined : value;
+    return /\d|\bauthor\b|:\/\//i.test(value) ? undefined : value;
 }
 
-/** Meta tags that name the author, as Readability reads them. */
-const AUTHOR_META = new Set([
+/** Meta tags that name the author, in Readability's order of preference. */
+const AUTHOR_META = [
     "author",
     "dc.creator",
     "dc:creator",
@@ -637,20 +657,25 @@ const AUTHOR_META = new Set([
     "dcterms.creator",
     "parsely-author",
     "article:author",
-]);
+];
 
 /** The author from the page's meta tags, as written; not a URL. */
 function metaAuthor(document: Document): string | undefined {
+    const found = new Map<string, string>();
     for (const el of Array.from(document.querySelectorAll("meta"))) {
         const key = (
             el.getAttribute("name") ??
             el.getAttribute("property") ??
             ""
         ).toLowerCase();
-        const value = AUTHOR_META.has(key)
-            ? clean(el.getAttribute("content"))
-            : undefined;
-        if (value && !/^https?:\/\//i.test(value)) return value;
+        const value = clean(el.getAttribute("content"));
+        if (value && !found.has(key) && !/^https?:\/\//i.test(value)) {
+            found.set(key, value);
+        }
+    }
+    for (const key of AUTHOR_META) {
+        const value = found.get(key);
+        if (value) return value;
     }
     return undefined;
 }
@@ -788,6 +813,7 @@ function extractFrom(
         el.remove();
     }
     markLinkCards(document, pageUrl);
+    checkLinkLength(document, base);
 
     let parsed: ReturnType<Readability<Element>["parse"]> = null;
     try {

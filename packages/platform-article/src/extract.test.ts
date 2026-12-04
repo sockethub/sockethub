@@ -379,6 +379,23 @@ describe("extractArticle", () => {
                     .author,
             ).toBe("Studio 54");
         }
+        // `author` wins over Dublin Core, wherever it is; a URL is no author.
+        expect(
+            extract(
+                page({
+                    head: '<meta name="DC.creator" content="Site Editorial Team"><meta name="author" content="Alice Doe">',
+                    body: `<article>${paragraphs(6, 60)}</article>`,
+                }),
+            ).author,
+        ).toBe("Alice Doe");
+        expect(
+            extract(
+                page({
+                    head: '<meta name="author" content="https://example.com/alice">',
+                    body: `<article>${paragraphs(6, 60)}</article>`,
+                }),
+            ).author,
+        ).toBeUndefined();
     });
 
     it("rates a site's front page low, even with full posts and an article type", () => {
@@ -438,7 +455,7 @@ describe("extractArticle", () => {
         expect(
             extractPage(page({ head: '<meta http-equiv="refresh" content="0 url=/new">', body: "" }), URL_),
         ).toEqual({ refresh: "https://example.com/new" });
-        for (const content of ["300", " 300", "5;"]) {
+        for (const content of ["300", " 300", "5;", "0; url=", "0; URL=''"]) {
             expect(
                 extractPage(page({ head: `<meta http-equiv="refresh" content="${content}">`, body: "" }), URL_),
             ).toEqual({ refresh: undefined });
@@ -464,6 +481,7 @@ describe("extractArticle", () => {
         expect(Date.now() - started).toBeLessThan(3000);
         // A long <base href> expands every relative link.
         const longBase = `https://example.com/${"d".repeat(2000)}/`;
+        const parse = spyOn(Readability.prototype, "parse");
         expect(() =>
             extractArticle(
                 page({
@@ -472,7 +490,10 @@ describe("extractArticle", () => {
                 }),
                 URL_,
             ),
-        ).toThrow(new PageLimitError("article links are too long"));
+        ).toThrow(new PageLimitError("page links are too long"));
+        // Refused before Readability expands the links.
+        expect(parse).not.toHaveBeenCalled();
+        parse.mockRestore();
         // Nesting below the limit is fine.
         const nested = `${"<div>".repeat(MAX_DEPTH - 10)}${paragraphs(5, 60)}${"</div>".repeat(MAX_DEPTH - 10)}`;
         expect(extractArticle(page({ body: nested }), URL_)).toBeDefined();
