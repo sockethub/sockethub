@@ -5,7 +5,8 @@
  */
 
 import { extractPage, PageLimitError } from "./extract";
-import type { WorkerInput, WorkerReply } from "./worker";
+import { stopAt } from "./stop-at";
+import type { ChildInput, WorkerInput, WorkerReply } from "./worker";
 
 function extract({
     html,
@@ -27,6 +28,9 @@ function extract({
     }
 }
 
-process.once("message", (input) => {
-    process.send?.(extract(input as WorkerInput), () => process.exit(0));
+process.once("message", (message) => {
+    const { deadline, ...input } = message as ChildInput;
+    // Also stops a child whose platform was stopped before it could.
+    stopAt(deadline);
+    process.send?.(extract(input), () => process.exit(0));
 });

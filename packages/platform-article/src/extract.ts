@@ -422,8 +422,13 @@ function checkLinkLength(document: Document, pageBase: string) {
     }
 }
 
-/** Remove media, make links absolute and drop unsafe or empty ones, demote `<h1>`. */
-function tidyContent(content: Element, base: string) {
+/**
+ * Remove media, make links absolute and drop unsafe or empty ones, demote
+ * `<h1>`. A link to the page itself (a footnote marker, say) becomes its
+ * text: saved markdown has no anchors, so it could only reopen the page.
+ */
+function tidyContent(content: Element, base: string, pageUrl: string) {
+    const page = withoutFragment(new URL(pageUrl).href);
     for (const el of Array.from(content.querySelectorAll(MEDIA))) el.remove();
     for (const link of Array.from(content.querySelectorAll("a"))) {
         let href: URL | undefined;
@@ -434,6 +439,8 @@ function tidyContent(content: Element, base: string) {
         }
         if (!link.textContent?.trim()) {
             link.remove();
+        } else if (href && withoutFragment(href.href) === page) {
+            replaceWithChildren(link);
         } else if (
             href &&
             link.getAttribute("href") &&
@@ -463,6 +470,29 @@ function tidyContent(content: Element, base: string) {
         const h2 = document.createElement("h2");
         h2.append(...Array.from(h1.childNodes));
         h1.replaceWith(h2);
+    }
+}
+
+function withoutFragment(url: string): string {
+    const hash = url.indexOf("#");
+    return hash === -1 ? url : url.slice(0, hash);
+}
+
+/**
+ * Readability drops an element whose class names `header` as page chrome.
+ * On a table such a class (`sticky-header`, `plainrowheaders`) describes
+ * its own header row, so it is removed there: Wikipedia's lists would
+ * otherwise lose their main table. The rest of the class stays, so a
+ * `table.sidebar` still goes.
+ */
+function keepHeaderTables(document: Document) {
+    for (const table of Array.from(document.querySelectorAll("table"))) {
+        const classes = (table.getAttribute("class") ?? "").split(/\s+/);
+        if (!classes.some((name) => /header/i.test(name))) continue;
+        table.setAttribute(
+            "class",
+            classes.filter((name) => !/header/i.test(name)).join(" "),
+        );
     }
 }
 
@@ -916,6 +946,7 @@ function extractFrom(
     for (const el of Array.from(document.querySelectorAll(PRECLEAN))) {
         el.remove();
     }
+    keepHeaderTables(document);
     markLinkCards(document, pageUrl);
     checkLinkLength(document, base);
 
@@ -935,7 +966,7 @@ function extractFrom(
 
     let content = parsed?.content ?? undefined;
     if (content) {
-        tidyContent(content, base);
+        tidyContent(content, base, pageUrl);
         // A card whose heading Readability dropped and whose remaining text
         // is a label ("RECOMMENDED ARTICLE") is removed, before the text is
         // compared with `articleBody`. Readability also drops a heading that

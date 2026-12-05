@@ -29,43 +29,11 @@ function containsBlock(node: Node): boolean {
     return (node as unknown as Element).querySelector("table, pre") != null;
 }
 
-/** A cell spanning rows, whose later rows a markdown table would misalign. */
-function spansRows(node: Node): boolean {
-    return Array.from(
-        (node as unknown as Element).querySelectorAll("[rowspan]"),
-    ).some((cell) => {
-        // `0` spans the rest of the row group.
-        const rows = Number.parseInt(cell.getAttribute("rowspan") ?? "", 10);
-        return rows === 0 || rows > 1;
-    });
-}
-
-const skipped = new WeakMap<Node, boolean>();
 /**
  * Every row is padded to the widest, so a very wide row would multiply the
  * output by the number of rows; such tables are laid out as paragraphs.
  */
 const MAX_TABLE_COLUMNS = 30;
-
-/**
- * A table is laid out as plain paragraphs when it holds another table or a
- * code block, a cell spanning rows, a single cell, or more than MAX_TABLE_COLUMNS columns. Every cell asks, so
- * the answer is kept per table.
- */
-function skipTable(table: Node | null): boolean {
-    if (!table) return true;
-    let skip = skipped.get(table);
-    if (skip === undefined) {
-        skip =
-            containsBlock(table) ||
-            spansRows(table) ||
-            (table as unknown as Element).querySelectorAll("td, th").length <=
-                1 ||
-            rowsOf(table).some((row) => rowWidth(row) > MAX_TABLE_COLUMNS);
-        skipped.set(table, skip);
-    }
-    return skip;
-}
 
 function rowsOf(table: Node): Element[] {
     return Array.from(
@@ -73,26 +41,98 @@ function rowsOf(table: Node): Element[] {
     ).filter((row) => row.querySelector("td, th") != null);
 }
 
+function cellsOf(row: Element): Element[] {
+    return Array.from(row.children).filter(
+        (cell) => cell.nodeName === "TD" || cell.nodeName === "TH",
+    );
+}
+
 function cellSpan(cell: Element): number {
     const span = Number(cell.getAttribute("colspan"));
     return Number.isInteger(span) && span > 1 ? Math.min(span, 100) : 1;
 }
 
-function rowWidth(row: Element): number {
-    let width = 0;
-    for (const cell of Array.from(row.children)) {
-        if (cell.nodeName === "TD" || cell.nodeName === "TH") {
-            width += cellSpan(cell);
-        }
+/** Rows a cell fills; `rowspan="0"` reaches the end of its row group. */
+function rowSpan(cell: Element, rows: Element[], index: number): number {
+    const span = Number.parseInt(cell.getAttribute("rowspan") ?? "", 10);
+    if (span > 0) return span;
+    if (span !== 0) return 1;
+    const group = rows[index].parentNode;
+    let end = index;
+    while (end + 1 < rows.length && rows[end + 1].parentNode === group) end++;
+    return end - index + 1;
+}
+
+/**
+ * A table's grid: the rows, each row's width, and the empty cells a row
+ * needs before a cell, or after its last, for slots that a cell from a row
+ * above still fills.
+ */
+interface Layout {
+    rows: Element[];
+    widths: number[];
+    before: Map<Element, number>;
+    after: Map<Element, number>;
+}
+
+/**
+ * The table's layout, or null when it is laid out as plain paragraphs: it
+ * holds another table or a code block, has a single cell, or is wider than
+ * MAX_TABLE_COLUMNS. Every cell asks, so the answer is kept per table.
+ */
+const layouts = new WeakMap<Node, Layout | null>();
+
+function layoutOf(table: Node | null): Layout | null {
+    if (!table) return null;
+    let layout = layouts.get(table);
+    if (layout === undefined) {
+        layout =
+            containsBlock(table) ||
+            (table as unknown as Element).querySelectorAll("td, th").length <= 1
+                ? null
+                : gridOf(table);
+        layouts.set(table, layout);
     }
-    return width;
+    return layout;
+}
+
+function gridOf(table: Node): Layout | null {
+    const rows = rowsOf(table);
+    const layout: Layout = {
+        rows,
+        widths: [],
+        before: new Map(),
+        after: new Map(),
+    };
+    // Rows each column is still filled for, counting the current one.
+    let filled: number[] = [];
+    for (const [index, row] of rows.entries()) {
+        let column = 0;
+        const cells = cellsOf(row);
+        for (const cell of cells) {
+            const start = column;
+            while ((filled[column] ?? 0) > 0) column++;
+            layout.before.set(cell, column - start);
+            const rowspan = rowSpan(cell, rows, index);
+            const span = cellSpan(cell);
+            if (column + span > MAX_TABLE_COLUMNS) return null;
+            for (let i = 0; i < span; i++) filled[column++] = rowspan;
+        }
+        let end = filled.length;
+        while (end > column && !((filled[end - 1] ?? 0) > 0)) end--;
+        layout.after.set(cells[cells.length - 1], end - column);
+        layout.widths.push(Math.max(column, end));
+        filled = filled.map((left) => left - 1);
+    }
+    return layout;
 }
 
 function addTableRules(service: TurndownService) {
     service.addRule("tableCell", {
         filter: ["th", "td"],
         replacement(content, node) {
-            if (skipTable(parentTable(node))) return `\n\n${content}\n\n`;
+            const layout = layoutOf(parentTable(node));
+            if (!layout) return `\n\n${content}\n\n`;
             // `content` is already markdown, with text backslashes escaped;
             // only the pipes that would end the cell are left to escape.
             const text = content
@@ -102,14 +142,17 @@ function addTableRules(service: TurndownService) {
                 .join(" ")
                 .split("|")
                 .join("\\|");
-            const extra = " |".repeat(cellSpan(node as unknown as Element) - 1);
-            return ` ${text} |${extra}`;
+            const cell = node as unknown as Element;
+            const before = " |".repeat(layout.before.get(cell) ?? 0);
+            const extra = " |".repeat(cellSpan(cell) - 1);
+            const after = " |".repeat(layout.after.get(cell) ?? 0);
+            return `${before} ${text} |${extra}${after}`;
         },
     });
     service.addRule("tableRow", {
         filter: "tr",
         replacement(content, node) {
-            if (skipTable(parentTable(node))) return content;
+            if (!layoutOf(parentTable(node))) return content;
             if (!(node as unknown as Element).querySelector("td, th")) {
                 return "";
             }
@@ -132,14 +175,15 @@ function addTableRules(service: TurndownService) {
                 .find((child) => child.nodeName === "CAPTION")
                 ?.textContent?.trim();
             const captionLine = caption ? `${service.escape(caption)}\n\n` : "";
-            if (skipTable(node)) return `\n\n${captionLine}${content}\n\n`;
-            const rows = rowsOf(node);
+            const layout = layoutOf(node);
+            if (!layout) return `\n\n${captionLine}${content}\n\n`;
+            const { widths } = layout;
             const lines = content.split("\n").filter((line) => line !== "");
-            const width = Math.max(...rows.map(rowWidth));
+            const width = Math.max(...widths);
             // GFM needs a header row: the first row is used, whatever its cells.
             const padded = lines.map(
                 (line, i) =>
-                    line + " |".repeat(width - rowWidth(rows[i] ?? rows[0])),
+                    line + " |".repeat(width - (widths[i] ?? widths[0])),
             );
             const divider = `|${" --- |".repeat(width)}`;
             const table = [padded[0], divider, ...padded.slice(1)].join("\n");

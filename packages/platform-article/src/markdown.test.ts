@@ -44,18 +44,28 @@ describe("toMarkdown", () => {
         expect(md).not.toContain("| --- |");
     });
 
-    it("lays out a table with a cell spanning rows as paragraphs, so values keep their column", () => {
-        const md = toMarkdown(
-            "<table><tr><th>Region</th><th>Revenue</th></tr><tr><td rowspan=2>North</td><td>10</td></tr><tr><td>20</td></tr></table>",
-        );
-        expect(md).not.toContain("|");
-        expect(md).toContain("North");
-        expect(md).toContain("20");
+    it("keeps a table with cells spanning rows, leaving the spanned slots empty", () => {
         expect(
             toMarkdown(
-                "<table><tr><th>Region</th><th>Revenue</th></tr><tr><td rowspan=0>North</td><td>10</td></tr><tr><td>20</td></tr></table>",
+                "<table><tr><th>Region</th><th>Revenue</th></tr><tr><td rowspan=2>North</td><td>10</td></tr><tr><td>20</td></tr></table>",
             ),
-        ).not.toContain("|");
+        ).toBe("| Region | Revenue |\n| --- | --- |\n| North | 10 |\n| | 20 |");
+        // A spanned slot in the last column, and one in the middle.
+        expect(
+            toMarkdown(
+                "<table><tr><th>a</th><th>b</th><th>c</th></tr><tr><td>1</td><td rowspan=3>x</td><td rowspan=2>y</td></tr><tr><td>2</td></tr><tr><td>3</td><td>z</td></tr></table>",
+            ),
+        ).toBe(
+            "| a | b | c |\n| --- | --- | --- |\n| 1 | x | y |\n| 2 | | |\n| 3 | | z |",
+        );
+        // `0` reaches the end of its row group, here the body.
+        expect(
+            toMarkdown(
+                "<table><thead><tr><th>Region</th><th>Revenue</th></tr></thead><tbody><tr><td rowspan=0>North</td><td>10</td></tr><tr><td>20</td></tr></tbody><tbody><tr><td>South</td><td>5</td></tr></tbody></table>",
+            ),
+        ).toBe(
+            "| Region | Revenue |\n| --- | --- |\n| North | 10 |\n| | 20 |\n| South | 5 |",
+        );
         expect(toMarkdown("<table><tr><td rowspan=1>a</td><td>b</td></tr></table>")).toBe(
             "| a | b |\n| --- | --- |",
         );

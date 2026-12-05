@@ -61,14 +61,14 @@ describe("extractArticle", () => {
     });
 
     it("makes relative links absolute against the page URL or its <base href>", () => {
-        const body = `<article><p>${words(60)} <a href="next/page">a relative link</a>, <a href="/root">a root link</a>, <a href="#notes">a fragment</a>.</p>${paragraphs(3, 40)}</article>`;
+        const body = `<article><p>${words(60)} <a href="next/page">a relative link</a>, <a href="/root">a root link</a>, <a href="other#notes">another page's fragment</a>.</p>${paragraphs(3, 40)}</article>`;
         const plain = extract(page({ body }));
         expect(plain.content).toContain(
             "[a relative link](https://example.com/blog/next/page)",
         );
         expect(plain.content).toContain("[a root link](https://example.com/root)");
         expect(plain.content).toContain(
-            "[a fragment](https://example.com/blog/a-post#notes)",
+            "[another page's fragment](https://example.com/blog/other#notes)",
         );
         const based = extract(
             page({ head: '<base href="https://cdn.example.net/docs/">', body }),
@@ -76,6 +76,25 @@ describe("extractArticle", () => {
         expect(based.content).toContain(
             "[a relative link](https://cdn.example.net/docs/next/page)",
         );
+    });
+
+    it("turns links to the page itself into text, as the markdown has no anchors", () => {
+        const body = `<article><p>${words(60)} A claim.<sup><a href="#fn1">[1]</a></sup> <a href="https://example.com/blog/a-post">this page</a> <a href="?page=2#top">page two</a>.</p>${paragraphs(3, 40)}<ol><li id="fn1">The source.</li></ol></article>`;
+        const { content } = extract(page({ body }), `${URL_}#intro`);
+        expect(content).toContain("A claim.\\[1\\] this page");
+        expect(content).not.toContain("a-post#fn1");
+        expect(content).not.toContain("(https://example.com/blog/a-post)");
+        expect(content).toContain(
+            "[page two](https://example.com/blog/a-post?page=2#top)",
+        );
+    });
+
+    it("keeps a table whose class names its header, as Wikipedia's lists do", () => {
+        const body = `<article>${paragraphs(3, 40)}<h2>List of laureates</h2><table class="wikitable sticky-header plainrowheaders"><tr><th>Year</th><th>Laureate</th></tr><tr><td>1901</td><td>Röntgen</td></tr></table>${paragraphs(2, 40)}</article>`;
+        const { content } = extract(page({ body }));
+        expect(content).toContain("| 1901 | Röntgen |");
+        const sidebar = body.replace("wikitable sticky-header", "sidebar sticky-header");
+        expect(extract(page({ body: sidebar })).content).not.toContain("Röntgen");
     });
 
     it("keeps http(s) and mailto links and turns others into text", () => {

@@ -4,7 +4,7 @@
  * process (seen on Linux), taking the platform with it.
  */
 
-import { fork } from "node:child_process";
+import { type ChildProcess, fork, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { ExtractedPage } from "./extract";
 
@@ -14,6 +14,11 @@ export interface WorkerInput {
     requestedUrl?: string;
     /** Largest markdown returned, in bytes. */
     maxBytes: number;
+}
+
+/** What the child is sent: the input and when to stop. */
+export interface ChildInput extends WorkerInput {
+    deadline: number;
 }
 
 export type WorkerReply =
@@ -47,8 +52,44 @@ export class ExtractionError extends Error {
     }
 }
 
-/** Characters of the child's stderr kept between reads. */
+/** Characters of the child's stderr kept for the log. */
+const STDERR_HEAD = 1024;
+
+/** Characters kept between reads, to find the out-of-memory message. */
 const STDERR_TAIL = 256;
+
+/**
+ * The child, under Node with its heap limited. On a Unix system it is
+ * started through `sh` with core dumps off: an exhausted heap aborts it,
+ * and in a container that can write a core file the size of its memory.
+ */
+function startChild(path: string): ChildProcess {
+    const stdio = ["ignore", "ignore", "pipe", "ipc"] as const;
+    // `--input-type` applies to stdin or `--eval` code only; the child runs
+    // a file and would fail to load with it. An inspector port is the
+    // platform's own.
+    const execArgv = process.execArgv.filter(
+        (arg) => !/^--(input-type|max-old-space-size|inspect)/.test(arg),
+    );
+    // Bun has no heap flag, and runs the unit tests only.
+    if (process.versions.bun)
+        return fork(path, [], { execArgv, stdio: [...stdio] });
+    execArgv.push(`--max-old-space-size=${WORKER_HEAP_MB}`);
+    if (process.platform === "win32") {
+        return fork(path, [], { execArgv, stdio: [...stdio] });
+    }
+    return spawn(
+        "/bin/sh",
+        [
+            "-c",
+            'ulimit -c 0 2>/dev/null; exec "$0" "$@"',
+            process.execPath,
+            ...execArgv,
+            path,
+        ],
+        { stdio: [...stdio] },
+    );
+}
 
 /**
  * Extract `input.html` in a new child process. Rejects with an
@@ -59,32 +100,22 @@ const STDERR_TAIL = 256;
 export function extractInWorker(
     input: WorkerInput,
     deadline: number,
+    workerPath = WORKER_PATH,
 ): Promise<ExtractedPage> {
     return new Promise((resolve, reject) => {
-        const child = fork(WORKER_PATH, [], {
-            execArgv: [
-                // `--input-type` applies to stdin or `--eval` code only; the
-                // child runs a file and would fail to load with it. An
-                // inspector port is the platform's own.
-                ...process.execArgv.filter(
-                    (arg) =>
-                        !/^--(input-type|max-old-space-size|inspect)/.test(arg),
-                ),
-                // Bun has no such flag, and runs the unit tests only.
-                ...(process.versions.bun
-                    ? []
-                    : [`--max-old-space-size=${WORKER_HEAP_MB}`]),
-            ],
-            stdio: ["ignore", "ignore", "pipe", "ipc"],
-        });
+        const child = startChild(workerPath);
         // V8 reports an exhausted heap on stderr, before a long stack trace.
-        let stderr = "";
+        // Anything else the child writes there, such as why it could not
+        // start, is kept for the log.
+        let head = "";
+        let tail = "";
         let outOfMemory = false;
         child.stderr?.setEncoding("utf8");
         child.stderr?.on("data", (data: string) => {
-            stderr += data;
-            outOfMemory ||= /out of memory/i.test(stderr);
-            stderr = stderr.slice(-STDERR_TAIL);
+            if (head.length < STDERR_HEAD) head += data.slice(0, STDERR_HEAD);
+            tail += data;
+            outOfMemory ||= /out of memory/i.test(tail);
+            tail = tail.slice(-STDERR_TAIL);
         });
         let done = false;
         const finish = (settle: () => void) => {
@@ -128,11 +159,18 @@ export function extractInWorker(
                           )
                         : new ExtractionError(
                               "failed",
-                              `extraction stopped (${signal ?? `exit code ${code}`})`,
+                              `extraction stopped (${signal ?? `exit code ${code}`})${stderrNote(head)}`,
                           ),
                 ),
             ),
         );
-        child.send(input);
+        // The child stops itself at the deadline too, should the platform
+        // be stopped before it can.
+        child.send({ ...input, deadline } satisfies ChildInput);
     });
+}
+
+function stderrNote(stderr: string): string {
+    const text = stderr.slice(0, STDERR_HEAD).replace(/\s+/g, " ").trim();
+    return text ? `: ${text}` : "";
 }

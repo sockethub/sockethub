@@ -81,7 +81,8 @@ digits or the word "author".
 
 The markdown has ATX headings, fenced code blocks with their language,
 `-` bullets and GFM tables. Links are absolute and only `http:`, `https:` and
-`mailto:` links are kept; others become plain text. There are no images and
+`mailto:` links are kept; others, and links to the page itself such as
+footnote markers, become plain text. There are no images and
 no raw HTML. It is still text from an untrusted page, so sanitize it when you
 render it.
 
