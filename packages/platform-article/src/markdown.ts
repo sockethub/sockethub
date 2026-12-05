@@ -107,6 +107,10 @@ function gridOf(table: Node): Layout | null {
     // Rows each column is still filled for, counting the current one.
     let filled: number[] = [];
     for (const [index, row] of rows.entries()) {
+        // A span ends with its row group (`<thead>`, `<tbody>`, `<tfoot>`).
+        if (index > 0 && row.parentNode !== rows[index - 1].parentNode) {
+            filled = [];
+        }
         let column = 0;
         const cells = cellsOf(row);
         for (const cell of cells) {

@@ -205,6 +205,60 @@ describe("extractArticle", () => {
         );
         expect(merged.author).toBe("Alice Doe");
         expect(merged.content).toContain("full0");
+        // Embedded in this page's mainEntity, with a related article listed
+        // separately.
+        const embedded = extract(
+            page({
+                head: jsonLd({
+                    "@graph": [
+                        related,
+                        {
+                            "@type": "WebPage",
+                            url: URL_,
+                            mainEntity: { "@type": "NewsArticle", author: { name: "Alice Doe" } },
+                        },
+                    ],
+                }),
+                body: visible,
+            }),
+        );
+        expect(embedded.author).toBe("Alice Doe");
+        expect(embedded.content).not.toContain("other0");
+        // This page's mainEntity, not another page's listed first.
+        const twoPages = extract(
+            page({
+                head: jsonLd({
+                    "@graph": [
+                        {
+                            "@type": "WebPage",
+                            url: "https://example.com/other",
+                            mainEntity: { "@id": "https://example.com/other#article" },
+                        },
+                        related,
+                        main,
+                        { "@type": "WebPage", url: URL_, mainEntity: { "@id": "#article" } },
+                    ],
+                }),
+                body: visible,
+            }),
+        );
+        expect(twoPages.author).toBe("Alice Doe");
+        expect(twoPages.content).not.toContain("other0");
+        // A relative @id is the same record as its absolute form.
+        const relative = extract(
+            page({
+                head: jsonLd({
+                    "@graph": [
+                        related,
+                        { ...main, "@id": "#article", url: URL_ },
+                        { "@id": `${URL_}#article`, articleBody: words(300, "full") },
+                    ],
+                }),
+                body: visible,
+            }),
+        );
+        expect(relative.author).toBe("Alice Doe");
+        expect(relative.content).toContain("full0");
     });
 
     it("compares articleBody with the text left after card labels are removed", () => {

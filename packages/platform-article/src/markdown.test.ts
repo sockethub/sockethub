@@ -66,6 +66,12 @@ describe("toMarkdown", () => {
         ).toBe(
             "| Region | Revenue |\n| --- | --- |\n| North | 10 |\n| | 20 |\n| South | 5 |",
         );
+        // A span ends with its row group.
+        expect(
+            toMarkdown(
+                "<table><thead><tr><th>Region</th><th>Revenue</th></tr></thead><tbody><tr><td rowspan=2>North</td><td>10</td></tr></tbody><tbody><tr><td>South</td><td>20</td></tr></tbody></table>",
+            ),
+        ).toBe("| Region | Revenue |\n| --- | --- |\n| North | 10 |\n| South | 20 |");
         expect(toMarkdown("<table><tr><td rowspan=1>a</td><td>b</td></tr></table>")).toBe(
             "| a | b |\n| --- | --- |",
         );

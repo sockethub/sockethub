@@ -31,6 +31,23 @@ describe("decodeHtml", () => {
         }
     });
 
+    it("reads past a quoted > and an unsupported label", () => {
+        expect(
+            decodeHtml(page('<meta data-label="A > B" charset="windows-1252">'), "text/html"),
+        ).toContain("café");
+        expect(
+            decodeHtml(page('<meta charset="unknown"><meta charset="windows-1252">'), "text/html"),
+        ).toContain("café");
+        expect(
+            decodeHtml(
+                page(
+                    '<meta http-equiv="Content-Type" content="text/html; charset=bogus"><meta http-equiv="Content-Type" content="text/html; charset=windows-1252">',
+                ),
+                "text/html",
+            ),
+        ).toContain("café");
+    });
+
     it("skips a commented-out declaration", () => {
         const utf8 = new TextEncoder().encode(
             '<html><head><!-- <meta charset="windows-1252"> --><meta charset="utf-8"></head><body>café</body></html>',

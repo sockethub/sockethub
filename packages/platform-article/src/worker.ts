@@ -166,7 +166,11 @@ export function extractInWorker(
         );
         // The child stops itself at the deadline too, should the platform
         // be stopped before it can.
-        child.send({ ...input, deadline } satisfies ChildInput);
+        // Once started: a child that fails to start has no IPC channel, and
+        // its `error` event settles the job.
+        child.once("spawn", () =>
+            child.send({ ...input, deadline } satisfies ChildInput),
+        );
     });
 }
 

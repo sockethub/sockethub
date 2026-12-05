@@ -36,6 +36,15 @@ describe("extractInWorker", () => {
         expect(failure.message).toStartWith("extraction stopped (exit code 1)");
         expect(failure.message).toContain("missing module xyz");
     });
+    it("fails the job, without throwing, when the child cannot start", async () => {
+        const failure = await extractInWorker(
+            { html: "", pageUrl: "https://example.com/a", maxBytes: 1 },
+            Date.now() + 10_000,
+            "/nonexistent/extract-worker.js",
+        ).catch((err) => err);
+        expect(failure).toBeInstanceOf(ExtractionError);
+        expect(failure.kind).toBe("failed");
+    });
 });
 
 describe("stopAt", () => {

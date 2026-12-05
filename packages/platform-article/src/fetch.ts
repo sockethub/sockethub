@@ -306,36 +306,6 @@ function charsetParam(contentType: string): string | undefined {
     return undefined;
 }
 
-/**
- * A `<meta charset>` or `http-equiv` charset in the first 1,024 bytes, as a
- * browser's prescan finds it.
- */
-function metaCharset(bytes: Uint8Array): string | undefined {
-    const head = new TextDecoder("latin1")
-        .decode(bytes.subarray(0, 1024))
-        // The prescan skips comments, and so a commented-out declaration.
-        .replace(/<!--[\s\S]*?(-->|$)/g, "");
-    for (const [tag] of head.matchAll(/<meta\s[^>]{0,512}>/gi)) {
-        const attrs = new Map<string, string>();
-        for (const [, name, a, b, c] of tag.matchAll(
-            /([^\s"'=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g,
-        )) {
-            const key = name.toLowerCase();
-            if (!attrs.has(key)) attrs.set(key, (a ?? b ?? c ?? "").trim());
-        }
-        const charset = attrs.get("charset");
-        if (charset) return charset;
-        // Only a Content-Type pragma's `content` names a charset.
-        if (attrs.get("http-equiv")?.toLowerCase() === "content-type") {
-            const match = /charset\s*=\s*["']?\s*([\w.:-]{1,40})/i.exec(
-                attrs.get("content") ?? "",
-            );
-            if (match) return match[1];
-        }
-    }
-    return undefined;
-}
-
 function decoderFor(label: string | undefined): TextDecoder | undefined {
     if (!label) return undefined;
     try {
@@ -343,6 +313,48 @@ function decoderFor(label: string | undefined): TextDecoder | undefined {
     } catch {
         return undefined;
     }
+}
+
+/**
+ * The decoder for the first supported `<meta charset>` or `http-equiv`
+ * charset in the first 1,024 bytes, as a browser's prescan finds it.
+ */
+function metaDecoder(bytes: Uint8Array): TextDecoder | undefined {
+    const head = new TextDecoder("latin1")
+        .decode(bytes.subarray(0, 1024))
+        // The prescan skips comments, and so a commented-out declaration.
+        .replace(/<!--[\s\S]*?(-->|$)/g, "");
+    // A `>` inside a quoted value does not end the tag.
+    for (const [tag] of head.matchAll(
+        /<meta\s(?:[^>"']|"[^"]{0,512}"|'[^']{0,512}'){0,512}>/gi,
+    )) {
+        const attrs = new Map<string, string>();
+        for (const [, name, a, b, c] of tag.matchAll(
+            /([^\s"'=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g,
+        )) {
+            const key = name.toLowerCase();
+            if (!attrs.has(key)) attrs.set(key, (a ?? b ?? c ?? "").trim());
+        }
+        let label = attrs.get("charset");
+        // Only a Content-Type pragma's `content` names a charset.
+        if (
+            !label &&
+            attrs.get("http-equiv")?.toLowerCase() === "content-type"
+        ) {
+            label = /charset\s*=\s*["']?\s*([\w.:-]{1,40})/i.exec(
+                attrs.get("content") ?? "",
+            )?.[1];
+        }
+        const decoder = decoderFor(label);
+        if (!decoder) continue;
+        // The declaration was found by reading the bytes as ASCII, so the
+        // page cannot be UTF-16 under any of its names; browsers read it
+        // as UTF-8.
+        return decoder.encoding.startsWith("utf-16")
+            ? new TextDecoder("utf-8")
+            : decoder;
+    }
+    return undefined;
 }
 
 /** The encoding a byte order mark names, which outranks any declaration. */
@@ -363,13 +375,9 @@ function bomEncoding(bytes: Uint8Array): string | undefined {
 export function decodeHtml(bytes: Uint8Array, contentType: string): string {
     const bom = bomEncoding(bytes);
     if (bom) return new TextDecoder(bom).decode(bytes);
-    let meta = decoderFor(metaCharset(bytes));
-    // The declaration was found by reading the bytes as ASCII, so the page
-    // cannot be UTF-16 under any of its names; browsers read it as UTF-8.
-    if (meta?.encoding.startsWith("utf-16")) meta = undefined;
     const decoder =
         decoderFor(charsetParam(contentType)) ??
-        meta ??
+        metaDecoder(bytes) ??
         new TextDecoder("utf-8");
     return decoder.decode(bytes);
 }

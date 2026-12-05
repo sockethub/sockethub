@@ -224,18 +224,41 @@ function sameUrl(a: string, b: string): boolean {
 }
 
 /**
- * The JSON-LD article this page is about: the one a page's `mainEntity`
- * names, else one whose URL is the page's, else the first. A graph can list
- * related articles before it. Records sharing its `@id` are merged, the
- * first one's fields winning.
+ * The JSON-LD article this page is about: the one this page's `mainEntity`
+ * names or embeds, else one whose URL is the page's, else the first. A
+ * graph can list related articles, or describe other pages, before it.
+ * Records sharing its `@id` are merged, the first one's fields winning.
+ * Relative references are resolved against the page URL.
  */
 function primaryArticle(nodes: JsonLdNode[], pageUrl: string): JsonLdNode {
-    const articles = nodes.filter((node) => typesOf(node).some(isArticleType));
-    const main = new Set(nodes.flatMap((node) => refsOf(node.mainEntity)));
+    const resolve = (ref: string) => {
+        try {
+            return new URL(ref, pageUrl).href;
+        } catch {
+            return ref;
+        }
+    };
+    const refs = (value: unknown) => refsOf(value).map(resolve);
+    const isArticle = (node: unknown): node is JsonLdNode =>
+        !!node &&
+        typeof node === "object" &&
+        typesOf(node as JsonLdNode).some(isArticleType);
+    // This page's record when the graph has one, else every page's.
+    const pages = nodes.filter((node) => node.mainEntity != null);
+    const ownPages = pages.filter((node) =>
+        refs(node).some((ref) => sameUrl(ref, pageUrl)),
+    );
+    const mainEntities = (ownPages.length ? ownPages : pages).flatMap((node) =>
+        Array.isArray(node.mainEntity) ? node.mainEntity : [node.mainEntity],
+    );
+    const main = new Set(mainEntities.flatMap(refs));
+    const embedded = mainEntities.filter(isArticle);
+    const articles = nodes.filter(isArticle);
     const chosen =
-        articles.find((node) => refsOf(node).some((ref) => main.has(ref))) ??
+        articles.find((node) => refs(node).some((ref) => main.has(ref))) ??
+        embedded[0] ??
         articles.find((node) =>
-            [...refsOf(node), ...refsOf(node.mainEntityOfPage)].some((ref) =>
+            [...refs(node), ...refs(node.mainEntityOfPage)].some((ref) =>
                 sameUrl(ref, pageUrl),
             ),
         ) ??
@@ -244,8 +267,9 @@ function primaryArticle(nodes: JsonLdNode[], pageUrl: string): JsonLdNode {
     const id = chosen["@id"];
     if (typeof id !== "string") return chosen;
     const merged: JsonLdNode = {};
-    for (const node of nodes) {
-        if (node["@id"] !== id) continue;
+    for (const node of [chosen, ...nodes, ...embedded]) {
+        if (typeof node["@id"] !== "string") continue;
+        if (resolve(node["@id"]) !== resolve(id)) continue;
         for (const [key, value] of Object.entries(node)) {
             if (!(key in merged)) merged[key] = value;
         }
