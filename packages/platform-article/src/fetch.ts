@@ -324,9 +324,10 @@ function metaDecoder(bytes: Uint8Array): TextDecoder | undefined {
         .decode(bytes.subarray(0, 1024))
         // The prescan skips comments, and so a commented-out declaration.
         .replace(/<!--[\s\S]*?(-->|$)/g, "");
-    // A `>` inside a quoted value does not end the tag.
+    // A `>` inside a quoted value does not end the tag. The window bounds
+    // the scan.
     for (const [tag] of head.matchAll(
-        /<meta\s(?:[^>"']|"[^"]{0,512}"|'[^']{0,512}'){0,512}>/gi,
+        /<meta\s(?:[^>"']|"[^"]*"|'[^']*')*>/gi,
     )) {
         const attrs = new Map<string, string>();
         for (const [, name, a, b, c] of tag.matchAll(

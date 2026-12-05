@@ -63,7 +63,7 @@ const STDERR_TAIL = 256;
  * started through `sh` with core dumps off: an exhausted heap aborts it,
  * and in a container that can write a core file the size of its memory.
  */
-function startChild(path: string): ChildProcess {
+export function startChild(path: string): ChildProcess {
     const stdio = ["ignore", "ignore", "pipe", "ipc"] as const;
     // `--input-type` applies to stdin or `--eval` code only; the child runs
     // a file and would fail to load with it. An inspector port is the
@@ -100,10 +100,10 @@ function startChild(path: string): ChildProcess {
 export function extractInWorker(
     input: WorkerInput,
     deadline: number,
-    workerPath = WORKER_PATH,
+    start: () => ChildProcess = () => startChild(WORKER_PATH),
 ): Promise<ExtractedPage> {
     return new Promise((resolve, reject) => {
-        const child = startChild(workerPath);
+        const child = start();
         // V8 reports an exhausted heap on stderr, before a long stack trace.
         // Anything else the child writes there, such as why it could not
         // start, is kept for the log.

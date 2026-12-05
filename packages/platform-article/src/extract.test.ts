@@ -244,6 +244,27 @@ describe("extractArticle", () => {
         );
         expect(twoPages.author).toBe("Alice Doe");
         expect(twoPages.content).not.toContain("other0");
+        // This page's record without a mainEntity: the article with its URL,
+        // not the one another page's record names.
+        const ownWithout = extract(
+            page({
+                head: jsonLd({
+                    "@graph": [
+                        {
+                            "@type": "WebPage",
+                            url: "https://example.com/other",
+                            mainEntity: { "@id": "https://example.com/other#article" },
+                        },
+                        related,
+                        { ...main, url: URL_ },
+                        { "@type": "WebPage", url: URL_ },
+                    ],
+                }),
+                body: visible,
+            }),
+        );
+        expect(ownWithout.author).toBe("Alice Doe");
+        expect(ownWithout.content).not.toContain("other0");
         // A relative @id is the same record as its absolute form.
         const relative = extract(
             page({

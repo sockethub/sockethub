@@ -36,6 +36,12 @@ describe("decodeHtml", () => {
             decodeHtml(page('<meta data-label="A > B" charset="windows-1252">'), "text/html"),
         ).toContain("café");
         expect(
+            decodeHtml(
+                page(`<meta data-label="${"x".repeat(600)}" charset="windows-1252">`),
+                "text/html",
+            ),
+        ).toContain("café");
+        expect(
             decodeHtml(page('<meta charset="unknown"><meta charset="windows-1252">'), "text/html"),
         ).toContain("café");
         expect(

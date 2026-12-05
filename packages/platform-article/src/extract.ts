@@ -243,13 +243,21 @@ function primaryArticle(nodes: JsonLdNode[], pageUrl: string): JsonLdNode {
         !!node &&
         typeof node === "object" &&
         typesOf(node as JsonLdNode).some(isArticleType);
-    // This page's record when the graph has one, else every page's.
-    const pages = nodes.filter((node) => node.mainEntity != null);
-    const ownPages = pages.filter((node) =>
-        refs(node).some((ref) => sameUrl(ref, pageUrl)),
+    // This page's record when the graph has one, even without a
+    // mainEntity; else every record that names one.
+    const ownPages = nodes.filter(
+        (node) =>
+            !isArticle(node) && refs(node).some((ref) => sameUrl(ref, pageUrl)),
     );
-    const mainEntities = (ownPages.length ? ownPages : pages).flatMap((node) =>
-        Array.isArray(node.mainEntity) ? node.mainEntity : [node.mainEntity],
+    const pages = ownPages.length
+        ? ownPages
+        : nodes.filter((node) => node.mainEntity != null);
+    const mainEntities = pages.flatMap((node) =>
+        node.mainEntity == null
+            ? []
+            : Array.isArray(node.mainEntity)
+              ? node.mainEntity
+              : [node.mainEntity],
     );
     const main = new Set(mainEntities.flatMap(refs));
     const embedded = mainEntities.filter(isArticle);

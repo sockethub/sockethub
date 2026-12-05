@@ -1,11 +1,12 @@
 import { describe, expect, it } from "bun:test";
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { page, paragraphs } from "./test-fixtures/pages";
-import { ExtractionError, extractInWorker } from "./worker";
+import { ExtractionError, extractInWorker, startChild } from "./worker";
 
 const STOP_AT = fileURLToPath(new URL("./stop-at.ts", import.meta.url));
 
@@ -29,7 +30,7 @@ describe("extractInWorker", () => {
         const failure = await extractInWorker(
             { html: "", pageUrl: "https://example.com/a", maxBytes: 1 },
             Date.now() + 10_000,
-            broken,
+            () => startChild(broken),
         ).catch((err) => err);
         expect(failure).toBeInstanceOf(ExtractionError);
         expect(failure.kind).toBe("failed");
@@ -37,13 +38,21 @@ describe("extractInWorker", () => {
         expect(failure.message).toContain("missing module xyz");
     });
     it("fails the job, without throwing, when the child cannot start", async () => {
-        const failure = await extractInWorker(
+        // As Node reports EMFILE: an `error` event, no `spawn`, no `send`.
+        const child = Object.assign(new EventEmitter(), {
+            stderr: null,
+            kill: () => true,
+        }) as unknown as ChildProcess;
+        const job = extractInWorker(
             { html: "", pageUrl: "https://example.com/a", maxBytes: 1 },
             Date.now() + 10_000,
-            "/nonexistent/extract-worker.js",
-        ).catch((err) => err);
+            () => child,
+        );
+        child.emit("error", new Error("spawn EMFILE"));
+        const failure = await job.catch((err) => err);
         expect(failure).toBeInstanceOf(ExtractionError);
         expect(failure.kind).toBe("failed");
+        expect(failure.message).toBe("spawn EMFILE");
     });
 });
 
