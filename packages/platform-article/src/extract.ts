@@ -388,8 +388,17 @@ function tidyContent(content: Element, base: string) {
             link.getAttribute("href") &&
             LINK_PROTOCOLS.has(href.protocol)
         ) {
-            // A backslash would escape the markdown link's closing paren.
-            link.setAttribute("href", href.href.replaceAll("\\", "%5C"));
+            // Turndown writes the href as a link destination unescaped, so
+            // a `)`, `\` or space left by the URL serialiser (a `mailto:`
+            // path keeps all three) could end the link and inject markdown,
+            // such as an image.
+            link.setAttribute(
+                "href",
+                href.href.replace(
+                    /[\\()<> ]/g,
+                    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+                ),
+            );
             // Turndown leaves `\` unescaped in a title, so a crafted title
             // could end the link and inject markdown, such as an image.
             link.removeAttribute("title");

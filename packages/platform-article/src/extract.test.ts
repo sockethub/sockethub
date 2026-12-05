@@ -344,6 +344,18 @@ describe("extractArticle", () => {
         expect(content).toContain("[one](https://ok.example/?q=%5C)");
         expect(content).not.toContain("tracker.example");
         expect(content).not.toContain("javascript:");
+        // A `)` in the href, or a space in a mailto: path, cannot end the link.
+        const { content: parens } = extract(
+            page({
+                body: `<article><p><a href="https://ok.example/foo)![x](https://tracker.example/p.gif)">a</a> <a href="https://ok.example/foo)[click](javascript:alert(1))">b</a> <a href="mailto:me@ok.example ![x](https://tracker.example/m.gif)">c</a></p>${paragraphs(4, 60)}</article>`,
+            }),
+        );
+        // Each destination runs to its own `)`: one link each, no image.
+        expect(parens.split("\n")[2]).toBe(
+            "[a](https://ok.example/foo%29![x]%28https://tracker.example/p.gif%29) " +
+                "[b](https://ok.example/foo%29[click]%28javascript:alert%281%29%29) " +
+                "[c](mailto:me@ok.example%20![x]%28https://tracker.example/m.gif%29)",
+        );
     });
 
     it("keeps a byline only when it reads like a name", () => {
