@@ -185,12 +185,13 @@ social `Referer`, or use paywall-removal services.
 * `timeoutMs` (default 12000): time allowed for the whole job, including any
   archive fallback and extraction. With the fallback requested, the live
   response must arrive within all but 5 seconds of it (or half, for a
-  deadline under 10 seconds). Each page is extracted in its own worker
-  thread, which is stopped at the deadline.
+  deadline under 10 seconds). Each page is extracted in its own child
+  process, which is stopped at the deadline.
 * `concurrency` (default 3): jobs running at once across all clients. Each
-  extraction's heap is capped at 256 MB, but the cap leaves out the worker's
+  extraction process's heap is capped at 256 MB, but the cap leaves out its
   young generation, code and copy of the page. Under hostile load the
-  default can reach about 1.1 GB; lower `concurrency` on a smaller host.
+  default can reach about 1.2 GB across the platform and its extraction
+  processes; lower `concurrency` on a smaller host.
 * `archiveFallback` (default `true`): set to `false` to ignore `archive:
   true` and never contact archive.org.
 * `userAgent`: sent with every request. Defaults to `SockethubBot`.

@@ -71,11 +71,11 @@ export default class Article implements PlatformInterface {
     /** Wayback Machine endpoints; replaced in tests with a local stand-in. */
     archiveAvailabilityUrl = WAYBACK_AVAILABILITY_URL;
     archiveSnapshotBase = WAYBACK_SNAPSHOT_BASE;
-    /** Runs extraction off the main thread; replaced in tests. */
+    /** Runs extraction in a child process; replaced in tests. */
     extractor = extractInWorker;
     config: PlatformConfig = {
         persist: false,
-        // Each job extracts in its own worker thread, holding the page in
+        // Each job extracts in its own child process, holding the page in
         // memory several times over, so run fewer at once than the
         // stateless default.
         concurrency: DEFAULT_ARTICLE_CONCURRENCY,
@@ -204,7 +204,7 @@ export default class Article implements PlatformInterface {
         );
     }
 
-    /** Extract in a worker; its failures as article failures. */
+    /** Extract in a child process; its failures as article failures. */
     private async extract(
         input: WorkerInput,
         pageUrl: string,

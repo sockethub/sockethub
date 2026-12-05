@@ -1,25 +1,32 @@
 /**
- * Runs one extraction off the platform's main thread, so a slow page cannot
- * hold up other jobs or the heartbeat, and can be stopped at the deadline.
+ * Runs one extraction in a child process, so a slow page cannot hold up
+ * other jobs or the heartbeat, can be stopped at the deadline, and cannot
+ * take the platform down when it exhausts the heap.
  */
 
-import { parentPort, workerData } from "node:worker_threads";
 import { extractPage, PageLimitError } from "./extract";
 import type { WorkerInput, WorkerReply } from "./worker";
 
-const { html, pageUrl, requestedUrl, maxBytes } = workerData as WorkerInput;
-let reply: WorkerReply;
-try {
-    const page = extractPage(html, pageUrl, requestedUrl);
-    // Checked here, so an oversized result is never copied to the platform.
-    reply =
-        page.article && Buffer.byteLength(page.article.content) > maxBytes
+function extract({
+    html,
+    pageUrl,
+    requestedUrl,
+    maxBytes,
+}: WorkerInput): WorkerReply {
+    try {
+        const page = extractPage(html, pageUrl, requestedUrl);
+        // Checked here, so an oversized result is never copied to the platform.
+        return page.article &&
+            Buffer.byteLength(page.article.content) > maxBytes
             ? { limit: `article text is larger than ${maxBytes} bytes` }
             : { page };
-} catch (err) {
-    reply =
-        err instanceof PageLimitError
+    } catch (err) {
+        return err instanceof PageLimitError
             ? { limit: err.message }
             : { error: err instanceof Error ? err.message : String(err) };
+    }
 }
-parentPort?.postMessage(reply);
+
+process.once("message", (input) => {
+    process.send?.(extract(input as WorkerInput), () => process.exit(0));
+});

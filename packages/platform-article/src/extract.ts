@@ -570,8 +570,8 @@ function markLinkCards(document: Document, pageUrl: string) {
  * Refuse a page with more tags than twice {@link MAX_ELEMENTS} (a start and
  * an end tag each) before it is parsed. End tags count because the parser
  * makes elements from stray ones such as `</br>` and `</p>`. A DOM of
- * millions of nodes can exhaust the worker's heap, and V8 may then abort
- * the whole process rather than just the worker.
+ * millions of nodes would exhaust the extraction process's heap; refusing
+ * it here is quicker.
  */
 function checkTagCount(html: string) {
     const limit = MAX_ELEMENTS * 2;

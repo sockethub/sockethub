@@ -12,7 +12,7 @@ const DEFAULT_MAX_BYTES = 5 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 12_000;
 /**
  * Jobs this platform runs at once across all clients. Each extracts in its
- * own worker thread, so this and `maxBytes` bound the CPU and memory a burst
+ * own child process, so this and `maxBytes` bound the CPU and memory a burst
  * of requests uses.
  */
 export const DEFAULT_ARTICLE_CONCURRENCY = 3;
