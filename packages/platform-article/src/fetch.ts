@@ -311,7 +311,10 @@ function charsetParam(contentType: string): string | undefined {
  * browser's prescan finds it.
  */
 function metaCharset(bytes: Uint8Array): string | undefined {
-    const head = new TextDecoder("latin1").decode(bytes.subarray(0, 1024));
+    const head = new TextDecoder("latin1")
+        .decode(bytes.subarray(0, 1024))
+        // The prescan skips comments, and so a commented-out declaration.
+        .replace(/<!--[\s\S]*?(-->|$)/g, "");
     const match =
         /<meta[^>]{0,512}?charset\s*=\s*["']?\s*([\w.:-]{1,40})/i.exec(head);
     return match?.[1];
@@ -326,11 +329,24 @@ function decoderFor(label: string | undefined): TextDecoder | undefined {
     }
 }
 
+/** The encoding a byte order mark names, which outranks any declaration. */
+function bomEncoding(bytes: Uint8Array): string | undefined {
+    if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+        return "utf-8";
+    }
+    if (bytes[0] === 0xff && bytes[1] === 0xfe) return "utf-16le";
+    if (bytes[0] === 0xfe && bytes[1] === 0xff) return "utf-16be";
+    return undefined;
+}
+
 /**
- * Decode an HTML body with the charset from `Content-Type`, then one declared
- * in the page's first 1,024 bytes, then UTF-8.
+ * Decode an HTML body by its byte order mark, else the charset from
+ * `Content-Type`, then one declared in the page's first 1,024 bytes, then
+ * UTF-8.
  */
 export function decodeHtml(bytes: Uint8Array, contentType: string): string {
+    const bom = bomEncoding(bytes);
+    if (bom) return new TextDecoder(bom).decode(bytes);
     let meta = decoderFor(metaCharset(bytes));
     // The declaration was found by reading the bytes as ASCII, so the page
     // cannot be UTF-16 under any of its names; browsers read it as UTF-8.

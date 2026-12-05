@@ -202,6 +202,57 @@ function readJsonLd(document: Document): JsonLdNode[] {
     return nodes;
 }
 
+/** A JSON-LD reference: a string, or an object's `@id` or `url`. */
+function refsOf(value: unknown): string[] {
+    const list = Array.isArray(value) ? value : [value];
+    return list.flatMap((item) => {
+        if (typeof item === "string") return [item];
+        if (item && typeof item === "object") {
+            const node = item as JsonLdNode;
+            return [node["@id"], node.url].filter(
+                (ref): ref is string => typeof ref === "string",
+            );
+        }
+        return [];
+    });
+}
+
+/** `url` without its fragment or a trailing slash, for comparing. */
+function sameUrl(a: string, b: string): boolean {
+    const norm = (url: string) => url.replace(/#.*$/, "").replace(/\/$/, "");
+    return norm(a) === norm(b);
+}
+
+/**
+ * The JSON-LD article this page is about: the one a page's `mainEntity`
+ * names, else one whose URL is the page's, else the first. A graph can list
+ * related articles before it. Records sharing its `@id` are merged, the
+ * first one's fields winning.
+ */
+function primaryArticle(nodes: JsonLdNode[], pageUrl: string): JsonLdNode {
+    const articles = nodes.filter((node) => typesOf(node).some(isArticleType));
+    const main = new Set(nodes.flatMap((node) => refsOf(node.mainEntity)));
+    const chosen =
+        articles.find((node) => refsOf(node).some((ref) => main.has(ref))) ??
+        articles.find((node) =>
+            [...refsOf(node), ...refsOf(node.mainEntityOfPage)].some((ref) =>
+                sameUrl(ref, pageUrl),
+            ),
+        ) ??
+        articles[0];
+    if (!chosen) return {};
+    const id = chosen["@id"];
+    if (typeof id !== "string") return chosen;
+    const merged: JsonLdNode = {};
+    for (const node of nodes) {
+        if (node["@id"] !== id) continue;
+        for (const [key, value] of Object.entries(node)) {
+            if (!(key in merged)) merged[key] = value;
+        }
+    }
+    return merged;
+}
+
 /** `@type` values without a vocabulary prefix (`schema:Article`, `https://schema.org/Article`). */
 function typesOf(node: JsonLdNode): string[] {
     const raw = node["@type"];
@@ -844,7 +895,7 @@ function extractFrom(
     // Signals that live in elements the pre-clean removes.
     const jsonLd = readJsonLd(document);
     const jsonLdTypes = jsonLd.flatMap(typesOf);
-    const ld = jsonLd.find((node) => typesOf(node).some(isArticleType)) ?? {};
+    const ld = primaryArticle(jsonLd, pageUrl);
     const ogType = meta(document, "og:type")?.toLowerCase();
     const paywalled = jsonLd.some((node) =>
         isNotFree(node.isAccessibleForFree),
@@ -883,7 +934,22 @@ function extractFrom(
     }
 
     let content = parsed?.content ?? undefined;
-    if (content) tidyContent(content, base);
+    if (content) {
+        tidyContent(content, base);
+        // A card whose heading Readability dropped and whose remaining text
+        // is a label ("RECOMMENDED ARTICLE") is removed, before the text is
+        // compared with `articleBody`. Readability also drops a heading that
+        // repeats the page title, so anything else left beside it, such as
+        // an address, stays.
+        for (const card of Array.from(content.querySelectorAll(`[${CARD}]`))) {
+            if (
+                !card.querySelector("h1, h2, h3, h4, h5, h6") &&
+                isLabel(card)
+            ) {
+                card.remove();
+            }
+        }
+    }
     const readabilityWords = content ? countWords(plainText(content)) : 0;
     const articleBody =
         typeof ld.articleBody === "string" ? ld.articleBody : "";
@@ -895,15 +961,6 @@ function extractFrom(
     }
     if (!content) return undefined;
 
-    // A card whose heading Readability dropped and whose remaining text is
-    // a label ("RECOMMENDED ARTICLE") is removed. Readability also drops a
-    // heading that repeats the page title, so anything else left beside it,
-    // such as an address, stays.
-    for (const card of Array.from(content.querySelectorAll(`[${CARD}]`))) {
-        if (!card.querySelector("h1, h2, h3, h4, h5, h6") && isLabel(card)) {
-            card.remove();
-        }
-    }
     const headings = headingSignals(content, pageUrl);
 
     const text = plainText(content);

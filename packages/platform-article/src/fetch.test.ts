@@ -31,6 +31,30 @@ describe("decodeHtml", () => {
         }
     });
 
+    it("skips a commented-out declaration", () => {
+        const utf8 = new TextEncoder().encode(
+            '<html><head><!-- <meta charset="windows-1252"> --><meta charset="utf-8"></head><body>café</body></html>',
+        );
+        expect(decodeHtml(utf8, "text/html")).toContain("café");
+    });
+
+    it("decodes by a byte order mark before any declaration", () => {
+        const text = '<html><head><meta charset="windows-1252"></head><body>café</body></html>';
+        const utf16 = (littleEndian: boolean) => {
+            const bytes = new Uint8Array(2 + text.length * 2);
+            const view = new DataView(bytes.buffer);
+            view.setUint16(0, 0xfeff, littleEndian);
+            for (let i = 0; i < text.length; i++) {
+                view.setUint16(2 + i * 2, text.charCodeAt(i), littleEndian);
+            }
+            return bytes;
+        };
+        expect(decodeHtml(utf16(true), "text/html")).toBe(text);
+        expect(decodeHtml(utf16(false), "text/html; charset=utf-8")).toBe(text);
+        const utf8 = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode(text)]);
+        expect(decodeHtml(utf8, "text/html; charset=iso-8859-1")).toBe(text);
+    });
+
     it("falls back to UTF-8, also for an unknown label", () => {
         const utf8 = new TextEncoder().encode("<p>café</p>");
         expect(decodeHtml(utf8, "text/html")).toBe("<p>café</p>");

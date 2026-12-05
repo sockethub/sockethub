@@ -80,10 +80,11 @@ describe("classify", () => {
 
     it("keeps an article with a related-posts block, or ranked entries in a list, high", () => {
         const article = { jsonLdTypes: [], linkDensity: 0.05, paragraphs: 40 };
-        // Five related-post headings after 900 words of prose.
-        expect(
-            classify({ ...article, wordCount: 900, headings: 5, teaserHeadings: 5 }),
-        ).toBe("high");
+        // Five related-post headings after 300 words of prose; the same
+        // headings at the top make a listing.
+        const teasers = { ...article, wordCount: 450, paragraphs: 20, headings: 5, teaserHeadings: 5 };
+        expect(classify({ ...teasers, leadWords: 300 })).toBe("high");
+        expect(classify({ ...teasers, leadWords: 0 })).toBe("low");
         // Ten ranked entries, each a heading in an <li> with a paragraph.
         expect(
             classify({ ...article, wordCount: 1500, headings: 10, teaserHeadings: 10 }),

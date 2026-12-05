@@ -73,7 +73,7 @@ The response replaces `object` with the article:
 | `source` | `live`, or `archive` for a Wayback Machine snapshot |
 | `author`, `published`, `siteName`, `language`, `summary` | When the page gives them, as written |
 | `archived` | With `source: "archive"`: `{ "url", "time" }` of the snapshot |
-| `partial` | `true` when the page declares itself paywalled, so the text may be a preview |
+| `partial` | `true` when the live page declares itself paywalled, so the text may be a preview |
 
 A byline found in the page text, rather than in its metadata, is used as
 `author` only when it reads like a name: at most 60 characters, without

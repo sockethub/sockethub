@@ -44,6 +44,24 @@ describe("toMarkdown", () => {
         expect(md).not.toContain("| --- |");
     });
 
+    it("lays out a table with a cell spanning rows as paragraphs, so values keep their column", () => {
+        const md = toMarkdown(
+            "<table><tr><th>Region</th><th>Revenue</th></tr><tr><td rowspan=2>North</td><td>10</td></tr><tr><td>20</td></tr></table>",
+        );
+        expect(md).not.toContain("|");
+        expect(md).toContain("North");
+        expect(md).toContain("20");
+        expect(toMarkdown("<table><tr><td rowspan=1>a</td><td>b</td></tr></table>")).toBe(
+            "| a | b |\n| --- | --- |",
+        );
+    });
+
+    it("keeps a transcript's output beside its command in the code fence", () => {
+        expect(
+            toMarkdown('<pre><code class="language-shell">$ ls</code>\n<samp>a.txt</samp></pre>'),
+        ).toBe("```shell\n$ ls\na.txt\n```");
+    });
+
     it("fences code with its language from <code> or <pre>, longer than any backtick run", () => {
         expect(
             toMarkdown('<pre><code class="hljs language-js">a = `b`\n</code></pre>'),

@@ -29,6 +29,13 @@ function containsBlock(node: Node): boolean {
     return (node as unknown as Element).querySelector("table, pre") != null;
 }
 
+/** A cell spanning rows, whose later rows a markdown table would misalign. */
+function spansRows(node: Node): boolean {
+    return Array.from(
+        (node as unknown as Element).querySelectorAll("[rowspan]"),
+    ).some((cell) => Number(cell.getAttribute("rowspan")) > 1);
+}
+
 const skipped = new WeakMap<Node, boolean>();
 /**
  * Every row is padded to the widest, so a very wide row would multiply the
@@ -38,7 +45,7 @@ const MAX_TABLE_COLUMNS = 30;
 
 /**
  * A table is laid out as plain paragraphs when it holds another table or a
- * code block, a single cell, or more than MAX_TABLE_COLUMNS columns. Every cell asks, so
+ * code block, a cell spanning rows, a single cell, or more than MAX_TABLE_COLUMNS columns. Every cell asks, so
  * the answer is kept per table.
  */
 function skipTable(table: Node | null): boolean {
@@ -47,6 +54,7 @@ function skipTable(table: Node | null): boolean {
     if (skip === undefined) {
         skip =
             containsBlock(table) ||
+            spansRows(table) ||
             (table as unknown as Element).querySelectorAll("td, th").length <=
                 1 ||
             rowsOf(table).some((row) => rowWidth(row) > MAX_TABLE_COLUMNS);
@@ -144,7 +152,9 @@ function addCodeRule(service: TurndownService) {
             const code = pre.querySelector("code");
             const language =
                 (code && codeLanguage(code)) ?? codeLanguage(pre) ?? "";
-            const text = (code ?? pre).textContent ?? "";
+            // All of it: a transcript puts `<samp>` output beside the
+            // `<code>` command.
+            const text = pre.textContent ?? "";
             let longest = 0;
             let run = 0;
             for (const char of text) {

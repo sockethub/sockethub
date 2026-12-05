@@ -135,6 +135,71 @@ describe("extractArticle", () => {
         expect(kept.wordCount).toBe(100);
     });
 
+    it("reads the JSON-LD article the page is about, not a related one listed first", () => {
+        const visible = `<article>${paragraphs(2, 50)}</article>`;
+        const related = {
+            "@type": "NewsArticle",
+            "@id": "https://example.com/other#article",
+            url: "https://example.com/other",
+            author: { name: "Other Writer" },
+            articleBody: words(300, "other"),
+        };
+        const main = {
+            "@type": "NewsArticle",
+            "@id": `${URL_}#article`,
+            author: { name: "Alice Doe" },
+        };
+        // Named by the page's mainEntity.
+        const byMainEntity = extract(
+            page({
+                head: jsonLd({
+                    "@graph": [
+                        related,
+                        main,
+                        { "@type": "WebPage", mainEntity: { "@id": `${URL_}#article` } },
+                    ],
+                }),
+                body: visible,
+            }),
+        );
+        expect(byMainEntity.author).toBe("Alice Doe");
+        expect(byMainEntity.content).not.toContain("other0");
+        // Or by its URL.
+        const byUrl = extract(
+            page({
+                head: jsonLd({ "@graph": [related, { ...main, url: URL_ }] }),
+                body: visible,
+            }),
+        );
+        expect(byUrl.author).toBe("Alice Doe");
+        // Records sharing its @id are read together.
+        const merged = extract(
+            page({
+                head: jsonLd({
+                    "@graph": [
+                        { ...main, url: URL_ },
+                        { "@id": `${URL_}#article`, articleBody: words(300, "full") },
+                    ],
+                }),
+                body: visible,
+            }),
+        );
+        expect(merged.author).toBe("Alice Doe");
+        expect(merged.content).toContain("full0");
+    });
+
+    it("compares articleBody with the text left after card labels are removed", () => {
+        const card = `<div class="article-link"><strong>RECOMMENDED ARTICLE</strong><div class="article"><a href="/other/1"><img src="/t1.jpg"></a><h3><a href="/other/1">Another story</a></h3></div></div>`;
+        const article = extract(
+            page({
+                head: jsonLd({ "@type": "NewsArticle", articleBody: words(131, "body") }),
+                body: `<article>${paragraphs(2, 50)}${card}</article>`,
+            }),
+        );
+        expect(article.content).toContain("body0");
+        expect(article.wordCount).toBe(131);
+    });
+
     it("flags a page that declares itself not free", () => {
         const head = jsonLd({
             "@context": "https://schema.org",
