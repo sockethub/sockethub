@@ -51,6 +51,11 @@ describe("toMarkdown", () => {
         expect(md).not.toContain("|");
         expect(md).toContain("North");
         expect(md).toContain("20");
+        expect(
+            toMarkdown(
+                "<table><tr><th>Region</th><th>Revenue</th></tr><tr><td rowspan=0>North</td><td>10</td></tr><tr><td>20</td></tr></table>",
+            ),
+        ).not.toContain("|");
         expect(toMarkdown("<table><tr><td rowspan=1>a</td><td>b</td></tr></table>")).toBe(
             "| a | b |\n| --- | --- |",
         );

@@ -33,7 +33,11 @@ function containsBlock(node: Node): boolean {
 function spansRows(node: Node): boolean {
     return Array.from(
         (node as unknown as Element).querySelectorAll("[rowspan]"),
-    ).some((cell) => Number(cell.getAttribute("rowspan")) > 1);
+    ).some((cell) => {
+        // `0` spans the rest of the row group.
+        const rows = Number.parseInt(cell.getAttribute("rowspan") ?? "", 10);
+        return rows === 0 || rows > 1;
+    });
 }
 
 const skipped = new WeakMap<Node, boolean>();

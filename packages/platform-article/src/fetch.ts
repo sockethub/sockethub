@@ -315,9 +315,25 @@ function metaCharset(bytes: Uint8Array): string | undefined {
         .decode(bytes.subarray(0, 1024))
         // The prescan skips comments, and so a commented-out declaration.
         .replace(/<!--[\s\S]*?(-->|$)/g, "");
-    const match =
-        /<meta[^>]{0,512}?charset\s*=\s*["']?\s*([\w.:-]{1,40})/i.exec(head);
-    return match?.[1];
+    for (const [tag] of head.matchAll(/<meta\s[^>]{0,512}>/gi)) {
+        const attrs = new Map<string, string>();
+        for (const [, name, a, b, c] of tag.matchAll(
+            /([^\s"'=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g,
+        )) {
+            const key = name.toLowerCase();
+            if (!attrs.has(key)) attrs.set(key, (a ?? b ?? c ?? "").trim());
+        }
+        const charset = attrs.get("charset");
+        if (charset) return charset;
+        // Only a Content-Type pragma's `content` names a charset.
+        if (attrs.get("http-equiv")?.toLowerCase() === "content-type") {
+            const match = /charset\s*=\s*["']?\s*([\w.:-]{1,40})/i.exec(
+                attrs.get("content") ?? "",
+            );
+            if (match) return match[1];
+        }
+    }
+    return undefined;
 }
 
 function decoderFor(label: string | undefined): TextDecoder | undefined {

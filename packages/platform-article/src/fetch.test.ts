@@ -36,6 +36,16 @@ describe("decodeHtml", () => {
             '<html><head><!-- <meta charset="windows-1252"> --><meta charset="utf-8"></head><body>café</body></html>',
         );
         expect(decodeHtml(utf8, "text/html")).toContain("café");
+        // Nor `charset=` inside another attribute or a non-Content-Type pragma.
+        for (const decoy of [
+            '<meta name="description" content="charset=windows-1252">',
+            '<meta http-equiv="refresh" content="5; charset=windows-1252">',
+        ]) {
+            const page = new TextEncoder().encode(
+                `<html><head>${decoy}<meta charset="utf-8"></head><body>café</body></html>`,
+            );
+            expect(decodeHtml(page, "text/html")).toContain("café");
+        }
     });
 
     it("decodes by a byte order mark before any declaration", () => {
