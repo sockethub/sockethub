@@ -265,6 +265,25 @@ describe("extractArticle", () => {
         );
         expect(ownWithout.author).toBe("Alice Doe");
         expect(ownWithout.content).not.toContain("other0");
+        // A node named by a fragment of the page URL is not the page's record.
+        const fragmentNode = extract(
+            page({
+                head: jsonLd({
+                    "@graph": [
+                        related,
+                        { ...main, "@id": "https://example.com/id/42" },
+                        { "@type": "Person", "@id": "#author", name: "Alice Doe" },
+                        {
+                            "@type": "WebPage",
+                            mainEntity: { "@id": "https://example.com/id/42" },
+                        },
+                    ],
+                }),
+                body: visible,
+            }),
+        );
+        expect(fragmentNode.author).toBe("Alice Doe");
+        expect(fragmentNode.content).not.toContain("other0");
         // A relative @id is the same record as its absolute form.
         const relative = extract(
             page({

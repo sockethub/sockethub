@@ -244,10 +244,16 @@ function primaryArticle(nodes: JsonLdNode[], pageUrl: string): JsonLdNode {
         typeof node === "object" &&
         typesOf(node as JsonLdNode).some(isArticleType);
     // This page's record when the graph has one, even without a
-    // mainEntity; else every record that names one.
+    // mainEntity; else every record that names one. A record is the page's
+    // when its `url` is the page URL, or its `@id` is that URL without a
+    // fragment: `#author` names a node on the page, not the page.
     const ownPages = nodes.filter(
         (node) =>
-            !isArticle(node) && refs(node).some((ref) => sameUrl(ref, pageUrl)),
+            !isArticle(node) &&
+            (refs(node.url).some((ref) => sameUrl(ref, pageUrl)) ||
+                (typeof node["@id"] === "string" &&
+                    !resolve(node["@id"]).includes("#") &&
+                    sameUrl(resolve(node["@id"]), pageUrl))),
     );
     const pages = ownPages.length
         ? ownPages
