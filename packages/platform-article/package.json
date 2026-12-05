@@ -1,0 +1,67 @@
+{
+  "name": "@sockethub/platform-article",
+  "description": "A sockethub platform module that returns a web page's readable text as markdown",
+  "version": "1.0.0-beta.7",
+  "type": "module",
+  "private": false,
+  "author": "Nick Jennings <nick@silverbucket.net>",
+  "license": "LGPL-3.0+",
+  "publishConfig": {
+    "access": "public"
+  },
+  "main": "./dist/index.js",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist/"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "sockethub",
+    "activitystreams",
+    "article",
+    "readability",
+    "markdown",
+    "read-later"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sockethub/sockethub.git",
+    "directory": "packages/platform-article"
+  },
+  "homepage": "https://github.com/sockethub/sockethub/tree/master/packages/platform-article",
+  "scripts": {
+    "build": "bun build src/index.ts src/extract-worker.ts --outdir dist --target node --format esm --sourcemap=external",
+    "clean": "rm -rf dist",
+    "clean:deps": "rm -rf node_modules",
+    "test": "bun test src/"
+  },
+  "dependencies": {
+    "@mozilla/readability": "^0.6.0",
+    "@sockethub/util": "^1.0.0-beta.7",
+    "linkedom": "^0.18.15",
+    "turndown": "^7.2.5",
+    "undici": "^7.30.0"
+  },
+  "devDependencies": {
+    "@sockethub/schemas": "^3.0.0-beta.7",
+    "@types/bun": "latest",
+    "@types/turndown": "^5.0.6"
+  },
+  "peerDependencies": {
+    "@sockethub/server": "^5.0.0-beta.7"
+  },
+  "peerDependenciesMeta": {
+    "@sockethub/server": {
+      "optional": true
+    }
+  },
+  "types": "./dist/index.d.ts"
+}
