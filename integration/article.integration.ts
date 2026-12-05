@@ -1,7 +1,8 @@
 /**
  * End-to-end coverage for the article platform: a real server (run under
  * Node, so the guarded dispatcher is in force) and a local page origin.
- * Covers discovery, HTTP actions, Socket.IO, and a refused block page.
+ * Covers discovery, HTTP actions, Socket.IO, a refused block page, and a
+ * page that exhausts an extraction's heap.
  */
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { type ChildProcess, spawn } from "node:child_process";
@@ -27,6 +28,11 @@ const ARTICLE = `<!doctype html><html lang="en"><head><title>A post</title>
 <article><h1>A post</h1>${Array.from({ length: 6 }, (_, i) => paragraph(i)).join("")}
 <p>See <a href="/next">the next post</a>.</p></article></body></html>`;
 
+// Under every pre-check and the default maxBytes (3.4 MB), but its
+// attributes need more than an extraction's 256 MB heap.
+const ATTRIBUTES = Array.from({ length: 10 }, (_, i) => `a${i}`).join(" ");
+const HEAVY = `<!doctype html><html><head><title>Heavy</title></head><body><p>${`<i ${ATTRIBUTES}>x</i>`.repeat(90_000)}</p></body></html>`;
+
 let server: ChildProcess;
 let origin: Server;
 let originUrl: string;
@@ -48,6 +54,11 @@ async function connect(): Promise<Socket> {
 describe("article platform integration", () => {
     beforeAll(async () => {
         origin = createServer((req, res) => {
+            if (req.url === "/heavy") {
+                res.writeHead(200, { "content-type": "text/html" });
+                res.end(HEAVY);
+                return;
+            }
             if (req.url === "/blocked") {
                 res.writeHead(403, { "content-type": "text/html" });
                 res.end(ARTICLE);
@@ -157,4 +168,22 @@ describe("article platform integration", () => {
             socket.close();
         }
     });
+
+    it("refuses a page that exhausts the extraction heap, and keeps serving", async () => {
+        const socket = await connect();
+        try {
+            const send = (msg: unknown) =>
+                new Promise<{ object?: { title?: string }; error?: string }>(
+                    (resolve) => socket.emit("message", msg, resolve),
+                );
+            const heavy = await send(fetchArticle(`${originUrl}/heavy`));
+            expect(heavy.error).toContain(
+                `article fetch failed (too-large) for ${originUrl}/heavy: page needs too much memory to extract`,
+            );
+            const ok = await send(fetchArticle(`${originUrl}/after-heavy`));
+            expect(ok.object?.title).toBe("A post");
+        } finally {
+            socket.close();
+        }
+    }, 30000);
 });

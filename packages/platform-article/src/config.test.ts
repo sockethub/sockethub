@@ -4,7 +4,7 @@ import { liveBudgetMs, MAX_ARTICLE_BYTES, resolveArticleConfig } from "./config"
 describe("resolveArticleConfig", () => {
     it("uses the defaults for unset or invalid keys", () => {
         expect(resolveArticleConfig(undefined)).toEqual({
-            maxBytes: 2 * 1024 * 1024,
+            maxBytes: 5 * 1024 * 1024,
             timeoutMs: 12_000,
             archiveFallback: true,
         });

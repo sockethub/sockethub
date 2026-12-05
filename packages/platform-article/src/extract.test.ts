@@ -384,7 +384,7 @@ describe("extractArticle", () => {
             extractArticle(
                 page({
                     head: `<base href="https://example.com/${"d".repeat(2000)}/">`,
-                    body: `<article>${paragraphs(5, 60)}${'<img data-lazy="i.png">'.repeat(2000)}</article>`,
+                    body: `<article>${paragraphs(5, 60)}${'<img data-lazy="i.png">'.repeat(6000)}</article>`,
                 }),
                 URL_,
             ),
@@ -425,23 +425,26 @@ describe("extractArticle", () => {
         ).toBeUndefined();
     });
 
-    it("rates a site's front page low, even with full posts and an article type", () => {
+    it("rates a site's front page with teasers low, even with full posts and an article type", () => {
         const front = page({
             title: "Example Weblog",
             head:
                 '<meta property="og:site_name" content="Example Weblog">' +
                 jsonLd({ "@type": "Article", name: "Example Weblog" }),
-            body: `<article>${paragraphs(10, 60)}</article>`,
+            body: `<article>${[1, 2, 3]
+                .map((i) => `<h2><a href="/post-${i}">Post ${i}</a></h2>${paragraphs(4, 60)}`)
+                .join("")}</article>`,
         });
         expect(extract(front).confidence).toBe("low");
         expect(extract(front).signals.homePage).toBe(true);
+        // An essay published at the site's root has no teasers.
         expect(extract(unmarkedEssay, "https://example.com/").confidence).toBe(
-            "low",
+            "high",
         );
         expect(
             extractPage(unmarkedEssay, URL_, "https://example.com/").article
-                ?.confidence,
-        ).toBe("low");
+                ?.signals.homePage,
+        ).toBe(true);
         expect(extract(unmarkedEssay).confidence).toBe("high");
         // A short-link domain's root redirecting to an article elsewhere.
         expect(
@@ -531,7 +534,7 @@ describe("extractArticle", () => {
                 extractArticle(
                     page({
                         head: `<base href="${longBase}">`,
-                        body: `<article>${paragraphs(5, 60)}<p>${`<a ${url}>x</a> `.repeat(2000)}</p></article>`,
+                        body: `<article>${paragraphs(5, 60)}<p>${`<a ${url}>x</a> `.repeat(6000)}</p></article>`,
                     }),
                     URL_,
                 ),
@@ -545,6 +548,26 @@ describe("extractArticle", () => {
                 URL_,
             ),
         ).toThrow(new PageLimitError("page links are too long"));
+        // Readability resolves against a raw <base href> of any scheme.
+        expect(() =>
+            extractArticle(
+                page({
+                    head: `<base href="ftp://example.com/${"d".repeat(2000)}/">`,
+                    body: `<article>${paragraphs(5, 60)}<p>${'<a href="x">link</a> '.repeat(6000)}</p></article>`,
+                }),
+                URL_,
+            ),
+        ).toThrow(new PageLimitError("page links are too long"));
+        // A long page URL is charged once per link, not escaped again.
+        const longUrl = `https://example.com/article?utm=${"t".repeat(570)}`;
+        expect(
+            extractArticle(
+                page({
+                    body: `<article>${paragraphs(5, 60)}<p>${'<a href="/w">link</a> '.repeat(7000)}</p></article>`,
+                }),
+                longUrl,
+            ),
+        ).toBeDefined();
         // Nesting below the limit is fine.
         const nested = `${"<div>".repeat(MAX_DEPTH - 10)}${paragraphs(5, 60)}${"</div>".repeat(MAX_DEPTH - 10)}`;
         expect(extractArticle(page({ body: nested }), URL_)).toBeDefined();

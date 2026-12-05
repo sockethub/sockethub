@@ -100,8 +100,10 @@ text. Rather than fail, the platform rates the result:
 
 A page looks like a listing when:
 
-* it is a site's front page: the requested or final URL is the site's root,
-  or the `<title>` is just the site's name (`og:site_name`);
+* it is a site's front page with at least one teaser heading (see below):
+  the requested or final URL is the site's root, or the `<title>` is just
+  the site's name (`og:site_name`). An essay published at a site's root has
+  no teasers and is rated by its text;
 * it is built from teasers: at least five headings, and at least half of
   them, link to other pages or sit in list items, with no more than 100 words
   per such heading and less than half of the text before the first one (an
@@ -110,9 +112,9 @@ A page looks like a listing when:
   `ItemList`, and has no JSON-LD article type.
 
 Some sites set `og:type` `article` or a JSON-LD article type on every page,
-so the first two outrank them. Wikipedia's front page, linked directly as
-`/wiki/Main_Page`, is marked up exactly like its articles and still rates
-`high`.
+so the first two outrank them. Wikipedia's front page, whether linked as
+`/wiki/Main_Page` or as the site's root, is marked up exactly like its
+articles, has no teaser headings, and still rates `high`.
 
 On an article, the labels that "related article" cards leave behind (such as
 "Recommended article") are removed from the text.
@@ -168,7 +170,7 @@ social `Referer`, or use paywall-removal services.
 {
   "packageConfig": {
     "@sockethub/platform-article": {
-      "maxBytes": 2097152,
+      "maxBytes": 5242880,
       "timeoutMs": 12000,
       "concurrency": 3,
       "archiveFallback": true
@@ -177,7 +179,7 @@ social `Referer`, or use paywall-removal services.
 }
 ```
 
-* `maxBytes` (default 2 MiB, at most 10 MiB): larger pages, and articles
+* `maxBytes` (default 5 MiB, at most 10 MiB): larger pages, and articles
   whose markdown is larger, fail with `too-large`. The body is read only up
   to the limit.
 * `timeoutMs` (default 12000): time allowed for the whole job, including any
@@ -186,8 +188,9 @@ social `Referer`, or use paywall-removal services.
   deadline under 10 seconds). Each page is extracted in its own worker
   thread, which is stopped at the deadline.
 * `concurrency` (default 3): jobs running at once across all clients. Each
-  extraction's heap is capped at 256 MB, so the default allows about 768 MB
-  of extraction heap, plus the platform's own memory.
+  extraction's heap is capped at 256 MB, but the cap leaves out the worker's
+  young generation, code and copy of the page. Under hostile load the
+  default can reach about 1.1 GB; lower `concurrency` on a smaller host.
 * `archiveFallback` (default `true`): set to `false` to ignore `archive:
   true` and never contact archive.org.
 * `userAgent`: sent with every request. Defaults to `SockethubBot`.

@@ -2,8 +2,8 @@
 
 /** Upper bound for `maxBytes`; the config schema enforces the same maximum. */
 export const MAX_ARTICLE_BYTES = 10 * 1024 * 1024;
-/** The largest page in the sockethub#1432 sample was 1.4 MB. */
-const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
+/** Long Wikipedia articles run to 3 MB and extract in about a second. */
+const DEFAULT_MAX_BYTES = 5 * 1024 * 1024;
 /**
  * The deadline for a whole job: live fetch, any archive lookup and
  * extraction. Under HTTP actions' default idleTimeoutMs (15 s), because a

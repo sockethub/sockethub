@@ -313,16 +313,33 @@ const MAX_LINK_CHARS = 10 * 1024 * 1024;
 
 /**
  * More characters than `token` can take once made absolute: as if it were
- * relative, gaining the base URL and a scheme, with every character escaped
- * (three for ASCII, nine for percent-encoded UTF-8), the base's included.
- * A deliberate overestimate, so no URL form slips past it.
+ * relative, gaining the base URL (already serialised) and a scheme, with
+ * every character of the token escaped (three for ASCII, nine for
+ * percent-encoded UTF-8). A deliberate overestimate, so no URL form slips
+ * past it.
  */
 function expandedLength(token: string, base: string): number {
-    let length = base.length * 3 + 8;
+    let length = base.length + 8;
     for (let i = 0; i < token.length; i++) {
         length += token.charCodeAt(i) > 0x7f ? 9 : 3;
     }
     return length;
+}
+
+/**
+ * The longest base a link can be resolved against: Readability uses the raw
+ * `<base href>` when it is absolute, whatever its scheme, and the article's
+ * links are later resolved against `base`. Both come out serialised.
+ */
+function longestBase(document: Document, base: string): string {
+    const href = document.querySelector("base[href]")?.getAttribute("href");
+    if (!href) return base;
+    try {
+        const raw = new URL(href).href;
+        return raw.length > base.length ? raw : base;
+    } catch {
+        return base;
+    }
 }
 
 /** Attributes Readability makes absolute on any element. */
@@ -337,7 +354,8 @@ const LAZY_IMAGE_ELEMENTS = new Set(["IMG", "PICTURE", "FIGURE"]);
  * descriptors too. The largest real page measured, a 2.3 MB Wikipedia
  * article, came to 1.5 MiB.
  */
-function checkLinkLength(document: Document, base: string) {
+function checkLinkLength(document: Document, pageBase: string) {
+    const base = longestBase(document, pageBase);
     let total = 0;
     for (const el of Array.from(document.querySelectorAll("*"))) {
         const lazy = LAZY_IMAGE_ELEMENTS.has(el.nodeName);

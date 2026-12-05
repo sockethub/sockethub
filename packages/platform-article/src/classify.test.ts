@@ -54,8 +54,13 @@ const CORPUS: Array<[string, ClassifySignals, "high" | "low"]> = [
     ["NHK News homepage", { ogType: "website", jsonLdTypes: ["WebSite"], wordCount: 1513, linkDensity: 0.85, paragraphs: 235, headings: 27, teaserHeadings: 11, leadWords: 464 }, "low"],
     // Measured 2026-12-04, from the review of sockethub#1434.
     ["simonwillison.net front page (full posts)", { jsonLdTypes: [], wordCount: 3643, linkDensity: 0.12, paragraphs: 113, headings: 17, teaserHeadings: 5, leadWords: 0, homePage: true }, "low"],
-    ["Wikipedia front page, requested as en.wikipedia.org/", { ogType: "website", jsonLdTypes: ["Article"], wordCount: 1009, linkDensity: 0.33, paragraphs: 31, headings: 10, teaserHeadings: 0, leadWords: 0, homePage: true }, "low"],
+    // No teaser headings, so rated like /wiki/Main_Page; see the README.
+    ["Wikipedia front page, requested as en.wikipedia.org/", { ogType: "website", jsonLdTypes: ["Article"], wordCount: 1009, linkDensity: 0.33, paragraphs: 31, headings: 10, teaserHeadings: 0, leadWords: 0, homePage: true }, "high"],
     ["Wikipedia article (same markup as its front page)", { ogType: "website", jsonLdTypes: ["Article"], wordCount: 3021, linkDensity: 0.27, paragraphs: 46, headings: 2, teaserHeadings: 0, leadWords: 0 }, "high"],
+    // Signals from the second review of sockethub#1434, 2026-12-05.
+    ["grugbrain.dev essay at the site's root", { jsonLdTypes: [], wordCount: 4711, linkDensity: 0.03, paragraphs: 224, headings: 0, teaserHeadings: 0, leadWords: 0, homePage: true }, "high"],
+    ["motherfuckingwebsite.com essay at the site's root", { jsonLdTypes: [], wordCount: 575, linkDensity: 0, paragraphs: 10, headings: 0, teaserHeadings: 0, leadWords: 0, homePage: true }, "high"],
+    ["simonwillison.net front page, second measurement", { jsonLdTypes: [], wordCount: 3328, linkDensity: 0.14, paragraphs: 113, headings: 17, teaserHeadings: 4, leadWords: 0, homePage: true }, "low"],
     ["go.dev blog post", { jsonLdTypes: [], wordCount: 1760, linkDensity: 0.01, paragraphs: 50, headings: 7, teaserHeadings: 0, leadWords: 0 }, "high"],
     ["RFC 9110", { jsonLdTypes: [], wordCount: 65588, linkDensity: 0.11, paragraphs: 2055, headings: 292, teaserHeadings: 0, leadWords: 0 }, "high"],
 ];
@@ -90,7 +95,11 @@ describe("classify", () => {
         expect(
             classify({ ...marked, wordCount: 400, headings: 10, teaserHeadings: 10, leadWords: 0 }),
         ).toBe("low");
-        expect(classify({ ...marked, wordCount: 2000, homePage: true })).toBe("low");
+        expect(
+            classify({ ...marked, wordCount: 2000, homePage: true, teaserHeadings: 1 }),
+        ).toBe("low");
+        // An essay at the site's root has no teasers.
+        expect(classify({ ...marked, wordCount: 2000, homePage: true })).toBe("high");
         expect(classify({ ...marked, wordCount: 2000 })).toBe("high");
     });
 

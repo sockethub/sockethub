@@ -60,7 +60,7 @@ function hasJsonLdArticle(signals: ClassifySignals): boolean {
 }
 
 /**
- * A listing page: a site's front page, one built from teasers, or one marked
+ * A listing page: a site's front page with a teaser, one built from teasers, or one marked
  * as a listing (`og:type` `website` with a JSON-LD `WebPage`,
  * `CollectionPage` or `ItemList`). A JSON-LD article type outranks only that
  * marker, which sites add to every page; a listing outranks `og:type`
@@ -69,7 +69,9 @@ function hasJsonLdArticle(signals: ClassifySignals): boolean {
 export function hasListingMarker(signals: ClassifySignals): boolean {
     const teasers = signals.teaserHeadings ?? 0;
     return (
-        signals.homePage === true ||
+        // A front page with even one teaser; an essay published at the
+        // site's root has none.
+        (signals.homePage === true && teasers > 0) ||
         (!hasJsonLdArticle(signals) &&
             signals.ogType === "website" &&
             signals.jsonLdTypes.some((type) => LISTING_TYPES.has(type))) ||
