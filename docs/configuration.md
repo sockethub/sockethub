@@ -83,6 +83,7 @@ with `-` are not checked. A lone `-` is the stdout target for `--write-config`.
     "file": "sockethub.log"
   },
   "platforms": [
+    "@sockethub/platform-article",
     "@sockethub/platform-carddav",
     "@sockethub/platform-caldav",
     "@sockethub/platform-email",
@@ -237,6 +238,7 @@ them. They cannot be supplied by browser clients.
 ```json
 {
   "platforms": [
+    "@sockethub/platform-article",
     "@sockethub/platform-carddav",
     "@sockethub/platform-caldav",
     "@sockethub/platform-email",
@@ -270,6 +272,9 @@ the platform default):
 ```json
 {
   "packageConfig": {
+    "@sockethub/platform-article": {
+      "archiveFallback": false
+    },
     "@sockethub/platform-carddav": {
       "connectTimeoutMs": 15000,
       "concurrency": 10
@@ -294,7 +299,7 @@ passed through to the platform unvalidated.
 
 #### Outbound URL guard
 
-Feeds, metadata, media, Web Push, CalDAV, and CardDAV request client-supplied URLs through the
+Feeds, metadata, media, article, Web Push, CalDAV, and CardDAV request client-supplied URLs through the
 shared guarded dispatcher in `@sockethub/util`. XMPP and IRC apply the same address
 check to the server they connect to. The check runs when the socket
 connects, including every redirect hop. An address that does not parse is
@@ -367,10 +372,10 @@ connection stays up.
 
 Stateless platforms use one shared worker per enabled platform and are excluded
 from these caps, so persistent connections cannot prevent their startup or
-restart. In the schema default those platforms are CalDAV, CardDAV, dummy,
-feeds, media, metadata, Messenger, Instagram, and WhatsApp.
-`sockethub --write-config` omits dummy. With the other eight enabled, a full
-persistent cap is at most `100 + 8 = 108` workers. Web Push is not in that
+restart. In the schema default those platforms are article, CalDAV, CardDAV,
+dummy, feeds, media, metadata, Messenger, Instagram, and WhatsApp.
+`sockethub --write-config` omits dummy. With the other nine enabled, a full
+persistent cap is at most `100 + 9 = 109` workers. Web Push is not in that
 default; enabling it adds one more shared worker.
 
 Each instance limit can independently be disabled by setting it to `0`.
@@ -1200,6 +1205,7 @@ export SENTRY_RELEASE=sockethub@5.0.0   # optional; defaults to the running vers
     "tracesSampleRate": 0.1
   },
   "platforms": [
+    "@sockethub/platform-article",
     "@sockethub/platform-carddav",
     "@sockethub/platform-caldav",
     "@sockethub/platform-email",

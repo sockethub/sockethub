@@ -92,6 +92,7 @@
   },
   "optionalDependencies": {
     "@sockethub/examples": "^1.0.0-beta.7",
+    "@sockethub/platform-article": "^1.0.0-beta.7",
     "@sockethub/platform-caldav": "^1.0.0-beta.7",
     "@sockethub/platform-carddav": "^1.0.0-beta.7",
     "@sockethub/platform-dummy": "^3.0.0-beta.7",
