@@ -1,0 +1,325 @@
+import { describe, expect, it } from "bun:test";
+import {
+    commitLevel,
+    findProblems,
+    planRelease,
+    summarize,
+} from "./release-version.js";
+
+/** A small workspace shaped like the real one, on stable versions. */
+function workspace(versions = {}) {
+    const version = (name, fallback) => versions[name] ?? fallback;
+    return [
+        {
+            name: "sockethub",
+            version: version("sockethub", "5.0.1"),
+            dependencies: {
+                "@sockethub/client": "5.0.0",
+                "@sockethub/platform-irc": "4.1.0",
+                "@sockethub/schemas": "3.0.0",
+                "@sockethub/server": "5.0.0",
+                "@sockethub/util": "2.2.0",
+            },
+        },
+        {
+            name: "@sockethub/server",
+            version: version("@sockethub/server", "5.0.0"),
+            dependencies: {
+                "@sockethub/client": "^5.0.0",
+                "@sockethub/schemas": "^3.0.0",
+                "@sockethub/util": "^2.2.0",
+            },
+            optionalDependencies: { "@sockethub/platform-irc": "^4.1.0" },
+        },
+        {
+            name: "@sockethub/client",
+            version: version("@sockethub/client", "5.0.0"),
+            dependencies: { "@sockethub/schemas": "^3.0.0" },
+        },
+        {
+            name: "@sockethub/platform-irc",
+            version: version("@sockethub/platform-irc", "4.1.0"),
+            dependencies: { "@sockethub/util": "^2.2.0", "irc-socket": "^1.0.0" },
+            peerDependencies: { "@sockethub/server": "^5.0.0" },
+            devDependencies: { "@sockethub/schemas": "^3.0.0" },
+        },
+        { name: "@sockethub/schemas", version: version("@sockethub/schemas", "3.0.0") },
+        { name: "@sockethub/util", version: version("@sockethub/util", "2.2.0") },
+    ];
+}
+
+const versions = (manifests) =>
+    Object.fromEntries(manifests.map(({ name, version }) => [name, version]));
+const find = (manifests, name) => manifests.find((m) => m.name === name);
+
+describe("commitLevel", () => {
+    it("reads the bump from a Conventional Commits message", () => {
+        expect(commitLevel("fix(util): handle empty host")).toBe("patch");
+        expect(commitLevel("chore(deps): bump undici")).toBe("patch");
+        expect(commitLevel("feat(client): add reconnect")).toBe("minor");
+        expect(commitLevel("feat: add an article platform (#1434)")).toBe("minor");
+        expect(commitLevel("feat(client)!: remove connect()")).toBe("major");
+        expect(commitLevel("refactor!: drop Node 18")).toBe("major");
+        expect(
+            commitLevel("fix: rename field", "BREAKING CHANGE: `id` is now `uid`"),
+        ).toBe("major");
+    });
+});
+
+describe("planRelease", () => {
+    it("bumps only sockethub and the package that was fixed", () => {
+        const manifests = workspace();
+        const plan = planRelease({
+            manifests,
+            changes: new Map([["@sockethub/util", "patch"]]),
+            bump: "patch",
+        });
+
+        expect([...plan.keys()].sort()).toEqual(["@sockethub/util", "sockethub"]);
+        expect(versions(manifests)).toEqual({
+            sockethub: "5.0.2",
+            "@sockethub/server": "5.0.0",
+            "@sockethub/client": "5.0.0",
+            "@sockethub/platform-irc": "4.1.0",
+            "@sockethub/schemas": "3.0.0",
+            "@sockethub/util": "2.2.1",
+        });
+        // The packages left alone still ask for a range the fix matches
+        expect(find(manifests, "@sockethub/server").dependencies["@sockethub/util"]).toBe(
+            "^2.2.0",
+        );
+    });
+
+    it("pins every package at its exact version in sockethub", () => {
+        const manifests = workspace();
+        delete find(manifests, "sockethub").dependencies["@sockethub/util"];
+        planRelease({
+            manifests,
+            changes: new Map([["@sockethub/util", "patch"]]),
+            bump: "patch",
+        });
+
+        expect(find(manifests, "sockethub").dependencies).toEqual({
+            "@sockethub/client": "5.0.0",
+            "@sockethub/platform-irc": "4.1.0",
+            "@sockethub/schemas": "3.0.0",
+            "@sockethub/server": "5.0.0",
+            "@sockethub/util": "2.2.1",
+        });
+    });
+
+    it("gives each changed package the bump its own commits ask for", () => {
+        const manifests = workspace();
+        planRelease({
+            manifests,
+            changes: new Map([
+                ["@sockethub/util", "patch"],
+                ["@sockethub/platform-irc", "minor"],
+            ]),
+            bump: "minor",
+        });
+
+        expect(versions(manifests)).toMatchObject({
+            sockethub: "5.1.0",
+            "@sockethub/util": "2.2.1",
+            "@sockethub/platform-irc": "4.2.0",
+            "@sockethub/server": "5.0.0",
+        });
+        // A bumped package points at the versions it was built with
+        expect(find(manifests, "@sockethub/platform-irc").dependencies).toEqual({
+            "@sockethub/util": "^2.2.1",
+            "irc-socket": "^1.0.0",
+        });
+    });
+
+    it("also bumps the packages that contain a changed package", () => {
+        const manifests = workspace();
+        const plan = planRelease({
+            manifests,
+            changes: new Map([["@sockethub/schemas", "minor"]]),
+            bump: "minor",
+        });
+
+        // The client inlines the schemas and the server ships the client
+        expect(plan.get("@sockethub/client").reason).toBe("contains @sockethub/schemas");
+        expect(plan.get("@sockethub/server").reason).toBe("contains @sockethub/client");
+        expect(versions(manifests)).toMatchObject({
+            "@sockethub/schemas": "3.1.0",
+            "@sockethub/client": "5.0.1",
+            "@sockethub/server": "5.0.1",
+            "@sockethub/platform-irc": "4.1.0",
+        });
+    });
+
+    it("also bumps the packages whose range a major leaves behind", () => {
+        const manifests = workspace();
+        const plan = planRelease({
+            manifests,
+            changes: new Map([["@sockethub/util", "major"]]),
+            bump: "major",
+        });
+
+        expect(plan.get("@sockethub/server").reason).toBe("depends on @sockethub/util");
+        expect(versions(manifests)).toMatchObject({
+            sockethub: "6.0.0",
+            "@sockethub/util": "3.0.0",
+            "@sockethub/server": "5.0.1",
+            "@sockethub/platform-irc": "4.1.1",
+            "@sockethub/client": "5.0.0",
+        });
+        expect(find(manifests, "@sockethub/server").dependencies["@sockethub/util"]).toBe(
+            "^3.0.0",
+        );
+    });
+
+    it("moves only the changed packages to the next prerelease", () => {
+        const manifests = workspace({
+            sockethub: "5.0.0-beta.7",
+            "@sockethub/server": "5.0.0-beta.7",
+            "@sockethub/util": "1.0.0-beta.7",
+            "@sockethub/platform-irc": "4.0.0-beta.7",
+        });
+        find(manifests, "@sockethub/server").dependencies["@sockethub/util"] =
+            "^1.0.0-beta.7";
+        find(manifests, "@sockethub/platform-irc").dependencies["@sockethub/util"] =
+            "^1.0.0-beta.7";
+        find(manifests, "@sockethub/platform-irc").peerDependencies["@sockethub/server"] =
+            "^5.0.0-beta.7";
+        find(manifests, "@sockethub/server").optionalDependencies[
+            "@sockethub/platform-irc"
+        ] = "^4.0.0-beta.7";
+
+        planRelease({
+            manifests,
+            changes: new Map([["@sockethub/util", "minor"]]),
+            bump: "prerelease",
+            preid: "beta",
+        });
+
+        expect(versions(manifests)).toMatchObject({
+            sockethub: "5.0.0-beta.8",
+            "@sockethub/util": "1.0.0-beta.8",
+            "@sockethub/server": "5.0.0-beta.7",
+            "@sockethub/platform-irc": "4.0.0-beta.7",
+        });
+    });
+
+    it("starts a prerelease from a stable version with the package's own bump", () => {
+        const manifests = workspace();
+        planRelease({
+            manifests,
+            changes: new Map([["@sockethub/schemas", "minor"]]),
+            bump: "preminor",
+            preid: "beta",
+        });
+
+        expect(versions(manifests)).toMatchObject({
+            sockethub: "5.1.0-beta.0",
+            "@sockethub/schemas": "3.1.0-beta.0",
+            // `^3.0.0` does not match a 3.1.0 prerelease, so these follow
+            "@sockethub/client": "5.0.1-beta.0",
+            "@sockethub/server": "5.0.1-beta.0",
+            "@sockethub/platform-irc": "4.1.1-beta.0",
+            "@sockethub/util": "2.2.0",
+        });
+    });
+
+    it("ends every prerelease when the release is stable", () => {
+        const manifests = workspace({
+            sockethub: "5.0.0-beta.9",
+            "@sockethub/util": "1.0.0-beta.8",
+            "@sockethub/platform-irc": "4.0.1-beta.7",
+        });
+        const plan = planRelease({
+            manifests,
+            changes: new Map([["@sockethub/util", "major"]]),
+            bump: "major",
+        });
+
+        expect(plan.get("@sockethub/platform-irc").reason).toBe("first stable version");
+        expect(versions(manifests)).toMatchObject({
+            sockethub: "5.0.0",
+            "@sockethub/util": "1.0.0",
+            "@sockethub/platform-irc": "4.0.1",
+            "@sockethub/schemas": "3.0.0",
+        });
+    });
+});
+
+describe("findProblems", () => {
+    const released = () => {
+        const manifests = workspace();
+        planRelease({
+            manifests,
+            changes: new Map([["@sockethub/util", "patch"]]),
+            bump: "patch",
+        });
+        return manifests;
+    };
+    const before = versions(workspace());
+
+    it("accepts the versions planRelease writes", () => {
+        expect(
+            findProblems({
+                manifests: released(),
+                changed: ["@sockethub/util", "sockethub"],
+                previousVersion: (name) => before[name],
+            }),
+        ).toEqual([]);
+    });
+
+    it("reports a changed package that was not bumped", () => {
+        const problems = findProblems({
+            manifests: released(),
+            changed: ["@sockethub/util", "@sockethub/platform-irc"],
+            previousVersion: (name) => before[name],
+        });
+
+        expect(problems).toHaveLength(1);
+        expect(problems[0]).toStartWith(
+            "@sockethub/platform-irc changed since the last release but is still 4.1.0.",
+        );
+    });
+
+    it("accepts a changed package that did not exist at the last release", () => {
+        expect(
+            findProblems({
+                manifests: released(),
+                changed: ["@sockethub/platform-irc"],
+                previousVersion: () => undefined,
+            }),
+        ).toEqual([]);
+    });
+
+    it("reports a pin or a range that does not match the package", () => {
+        const manifests = released();
+        find(manifests, "sockethub").dependencies["@sockethub/util"] = "2.2.0";
+        find(manifests, "@sockethub/client").dependencies["@sockethub/schemas"] = "^4.0.0";
+
+        expect(
+            findProblems({ manifests, changed: [], previousVersion: () => undefined }),
+        ).toEqual([
+            "sockethub pins @sockethub/util at 2.2.0, but that package is 2.2.1.",
+            "@sockethub/client asks for @sockethub/schemas@^4.0.0, which 3.0.0 does not match.",
+        ]);
+    });
+});
+
+describe("summarize", () => {
+    it("lists each bumped package with its reason", () => {
+        const plan = planRelease({
+            manifests: workspace(),
+            changes: new Map([["@sockethub/util", "patch"]]),
+            bump: "patch",
+        });
+
+        expect(summarize(plan)).toBe(
+            [
+                "| Package | From | To | Why |",
+                "| --- | --- | --- | --- |",
+                "| `@sockethub/util` | 2.2.0 | 2.2.1 | changed |",
+                "| `sockethub` | 5.0.1 | 5.0.2 | names the release |",
+            ].join("\n"),
+        );
+    });
+});

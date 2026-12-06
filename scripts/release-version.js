@@ -1,0 +1,378 @@
+#!/usr/bin/env bun
+
+/**
+ * Choose and write the package versions for a release.
+ *
+ * Usage:
+ *   bun scripts/release-version.js <bump> [preid]
+ *     Bump the packages this release has to publish, and print a Markdown
+ *     table of them. <bump> is prerelease, prepatch, preminor, premajor,
+ *     patch, minor or major.
+ *   bun scripts/release-version.js --check
+ *     Fail if the versions in the working tree cannot be released as they are.
+ *
+ * Only these packages get a new version; every other package keeps its version
+ * and is not published again:
+ *   - a package whose files changed since the last `vX.Y.Z` tag, apart from
+ *     Markdown and tests,
+ *   - a package that contains the build output of a bumped package (EMBEDS),
+ *   - a package whose range on a bumped package no longer matches,
+ *   - a package still on a prerelease version, when the release is stable,
+ *   - `sockethub`, whose version names the release.
+ *
+ * `sockethub` takes the requested bump. Every other package takes its own from
+ * the commits that touched it: a breaking change is a major, `feat` a minor,
+ * anything else a patch.
+ */
+
+import { execFileSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import semver from "semver";
+
+export const RELEASE_PACKAGE = "sockethub";
+
+// The client's browser bundles inline the schemas, and the server ships a
+// copy of the client bundle in `res/`. Neither picks up a new version of the
+// other through npm, so each is published again when the other is.
+export const EMBEDS = {
+    "@sockethub/client": ["@sockethub/schemas"],
+    "@sockethub/server": ["@sockethub/client"],
+};
+
+// Files that do not reach the published package
+const IGNORED = ["**/*.md", "**/*.test.*", "**/test/**"];
+
+const DEPENDENCY_TYPES = [
+    "dependencies",
+    "devDependencies",
+    "peerDependencies",
+    "optionalDependencies",
+];
+
+const LEVELS = ["patch", "minor", "major"];
+const REASONS = {
+    patch: "changed",
+    minor: "new feature",
+    major: "breaking change",
+};
+
+const isPrerelease = (version) => semver.prerelease(version) !== null;
+
+/** The bump a commit asks for, from its Conventional Commits subject and body. */
+export function commitLevel(subject, body = "") {
+    if (/^\w+(\([^)]*\))?!:/.test(subject)) return "major";
+    if (/^BREAKING[ -]CHANGE:/m.test(body)) return "major";
+    if (/^feat(\([^)]*\))?:/.test(subject)) return "minor";
+    return "patch";
+}
+
+/**
+ * Work out the release and apply it to the manifests.
+ *
+ * @param manifests the package.json of every published package; edited in place
+ * @param changes   Map of package name to the level its commits ask for, for
+ *                  each package whose files changed since the last release
+ * @param bump      the bump requested for the release
+ * @param preid     prerelease identifier, for the `pre*` bumps
+ * @returns Map of package name to { from, to, reason } for each bumped package
+ */
+export function planRelease({ manifests, changes, bump, preid }) {
+    const byName = new Map(
+        manifests.map((manifest) => [manifest.name, manifest]),
+    );
+    const prerelease = bump.startsWith("pre");
+    const plan = new Map();
+
+    function nextVersion({ name, version }, level) {
+        if (name === RELEASE_PACKAGE) return semver.inc(version, bump, preid);
+        if (prerelease) {
+            return isPrerelease(version)
+                ? semver.inc(version, "prerelease", preid)
+                : semver.inc(version, `pre${level}`, preid);
+        }
+        // A stable release ends the prerelease: 1.2.0-beta.3 becomes 1.2.0
+        if (isPrerelease(version)) return version.split("-")[0];
+        return semver.inc(version, level);
+    }
+
+    function add(name, level, reason) {
+        if (plan.has(name)) return false;
+        const manifest = byName.get(name);
+        const to = nextVersion(manifest, level);
+        if (!to) {
+            throw new Error(
+                `Cannot bump ${name}@${manifest.version} with "${bump}"`,
+            );
+        }
+        plan.set(name, { from: manifest.version, to, reason });
+        return true;
+    }
+
+    for (const [name, level] of changes) add(name, level, REASONS[level]);
+    if (!prerelease) {
+        for (const { name, version } of manifests) {
+            if (isPrerelease(version))
+                add(name, "patch", "first stable version");
+        }
+    }
+    add(RELEASE_PACKAGE, "patch", "names the release");
+
+    const workspaceRanges = (manifest) =>
+        DEPENDENCY_TYPES.flatMap((type) =>
+            Object.entries(manifest[type] ?? {}),
+        ).filter(([name]) => byName.has(name));
+
+    for (let grew = true; grew; ) {
+        grew = false;
+        for (const manifest of manifests) {
+            if (plan.has(manifest.name)) continue;
+            const embedded = (EMBEDS[manifest.name] ?? []).find((name) =>
+                plan.has(name),
+            );
+            const unmatched = workspaceRanges(manifest).find(
+                ([name, range]) =>
+                    plan.has(name) &&
+                    !semver.satisfies(plan.get(name).to, range),
+            )?.[0];
+            if (embedded) {
+                grew = add(manifest.name, "patch", `contains ${embedded}`);
+            } else if (unmatched) {
+                grew = add(manifest.name, "patch", `depends on ${unmatched}`);
+            }
+        }
+    }
+
+    for (const [name, { to }] of plan) byName.get(name).version = to;
+
+    // A bumped package is published again, so point its ranges at the
+    // versions it was built and tested with
+    for (const name of plan.keys()) {
+        const manifest = byName.get(name);
+        for (const type of DEPENDENCY_TYPES) {
+            for (const [dependency, range] of Object.entries(
+                manifest[type] ?? {},
+            )) {
+                const operator = range.match(/^[\^~]?(?=\d)/)?.[0];
+                if (!byName.has(dependency) || operator === undefined) continue;
+                manifest[type][dependency] =
+                    operator + byName.get(dependency).version;
+            }
+        }
+    }
+
+    // `sockethub` lists every package at its exact version, so installing a
+    // release installs that set, and its diff shows what the release moved
+    const release = byName.get(RELEASE_PACKAGE);
+    release.dependencies = Object.fromEntries(
+        Object.entries({
+            ...release.dependencies,
+            ...Object.fromEntries(
+                manifests
+                    .filter(({ name }) => name !== RELEASE_PACKAGE)
+                    .map(({ name, version }) => [name, version]),
+            ),
+        }).sort(([a], [b]) => a.localeCompare(b)),
+    );
+
+    return plan;
+}
+
+/**
+ * Reasons the manifests cannot be released as they are.
+ *
+ * @param manifests       the package.json of every published package
+ * @param changed         names of packages whose files changed since the last release
+ * @param previousVersion function from package name to its version at the last
+ *                        release, or undefined when it did not exist then
+ */
+export function findProblems({ manifests, changed, previousVersion }) {
+    const byName = new Map(
+        manifests.map((manifest) => [manifest.name, manifest]),
+    );
+    const problems = [];
+
+    for (const name of changed) {
+        const { version } = byName.get(name);
+        if (previousVersion(name) === version) {
+            problems.push(
+                `${name} changed since the last release but is still ${version}. Publishing now would leave the change unreleased. This happens when a pull request merges while a release PR is open: run Prepare Release again.`,
+            );
+        }
+    }
+
+    for (const manifest of manifests) {
+        for (const type of DEPENDENCY_TYPES) {
+            for (const [dependency, range] of Object.entries(
+                manifest[type] ?? {},
+            )) {
+                const actual = byName.get(dependency)?.version;
+                if (!actual || range.startsWith("workspace:")) continue;
+                if (manifest.name === RELEASE_PACKAGE && range !== actual) {
+                    problems.push(
+                        `${RELEASE_PACKAGE} pins ${dependency} at ${range}, but that package is ${actual}.`,
+                    );
+                } else if (!semver.satisfies(actual, range)) {
+                    problems.push(
+                        `${manifest.name} asks for ${dependency}@${range}, which ${actual} does not match.`,
+                    );
+                }
+            }
+        }
+    }
+
+    return problems;
+}
+
+/** The Markdown table of what a release bumps. */
+export function summarize(plan) {
+    const rows = [...plan]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(
+            ([name, { from, to, reason }]) =>
+                `| \`${name}\` | ${from} | ${to} | ${reason} |`,
+        );
+    return [
+        "| Package | From | To | Why |",
+        "| --- | --- | --- | --- |",
+        ...rows,
+    ].join("\n");
+}
+
+const git = (...args) =>
+    execFileSync("git", args, {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+
+function loadPackages() {
+    return readdirSync("packages")
+        .map((dir) => `packages/${dir}`)
+        .filter((dir) => existsSync(`${dir}/package.json`))
+        .map((dir) => ({
+            dir,
+            manifest: JSON.parse(readFileSync(`${dir}/package.json`, "utf8")),
+        }))
+        .filter(({ manifest }) => !manifest.private);
+}
+
+/** The last release tag before HEAD, leaving out the one being released. */
+function previousTag(exclude) {
+    try {
+        return git(
+            "describe",
+            "--tags",
+            "--abbrev=0",
+            "--match",
+            "v[0-9]*",
+            ...(exclude ? ["--exclude", exclude] : []),
+        );
+    } catch {
+        return "";
+    }
+}
+
+/** Package name to commit level, for each package changed since the tag. */
+function changesSince(tag, packages) {
+    const changes = new Map();
+    for (const { dir, manifest } of packages) {
+        // Without an earlier release everything is new
+        if (!tag) {
+            changes.set(manifest.name, "patch");
+            continue;
+        }
+        const paths = [
+            dir,
+            ...IGNORED.map((pattern) => `:(exclude,glob)${dir}/${pattern}`),
+        ];
+        if (!git("diff", "--name-only", tag, "HEAD", "--", ...paths)) continue;
+        const commits = git(
+            "log",
+            "--format=%s%x00%b%x1e",
+            `${tag}..HEAD`,
+            "--",
+            ...paths,
+        )
+            .split("\x1e")
+            .map((commit) => commit.trim().split("\x00"))
+            .filter(([subject]) => subject);
+        const level = Math.max(
+            0,
+            ...commits.map(([subject, body]) =>
+                LEVELS.indexOf(commitLevel(subject, body)),
+            ),
+        );
+        changes.set(manifest.name, LEVELS[level]);
+    }
+    return changes;
+}
+
+function check() {
+    const packages = loadPackages();
+    const manifests = packages.map(({ manifest }) => manifest);
+    const release = manifests.find(({ name }) => name === RELEASE_PACKAGE);
+    const tag = previousTag(`v${release.version}`);
+    const dirs = new Map(
+        packages.map(({ dir, manifest }) => [manifest.name, dir]),
+    );
+
+    const problems = findProblems({
+        manifests,
+        changed: tag ? [...changesSince(tag, packages).keys()] : [],
+        previousVersion(name) {
+            try {
+                return JSON.parse(
+                    git("show", `${tag}:${dirs.get(name)}/package.json`),
+                ).version;
+            } catch {
+                return undefined;
+            }
+        },
+    });
+
+    if (problems.length > 0) {
+        console.error(
+            `Not ready to release (compared with ${tag || "no tag"}):\n`,
+        );
+        for (const problem of problems) console.error(`  - ${problem}`);
+        process.exit(1);
+    }
+    console.error(
+        `✅ Package versions are ready to release (since ${tag || "no tag"})`,
+    );
+}
+
+function bumpVersions(bump, preid) {
+    const packages = loadPackages();
+    const tag = previousTag();
+    const plan = planRelease({
+        manifests: packages.map(({ manifest }) => manifest),
+        changes: changesSince(tag, packages),
+        bump,
+        preid: preid || undefined,
+    });
+
+    for (const { dir, manifest } of packages) {
+        if (!plan.has(manifest.name)) continue;
+        writeFileSync(
+            `${dir}/package.json`,
+            `${JSON.stringify(manifest, null, 2)}\n`,
+        );
+    }
+
+    console.error(`Previous release: ${tag || "none"}`);
+    console.log(summarize(plan));
+}
+
+if (import.meta.main) {
+    const [bump, preid] = process.argv.slice(2);
+    if (bump === "--check") {
+        check();
+    } else if (semver.RELEASE_TYPES.includes(bump)) {
+        bumpVersions(bump, preid);
+    } else {
+        console.error(
+            "Usage: bun scripts/release-version.js <bump> [preid] | --check",
+        );
+        process.exit(1);
+    }
+}

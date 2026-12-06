@@ -43,10 +43,13 @@ jobs:
       # ============================================================
       # SETUP PHASE
       # ============================================================
-      - name: Checkout master
+      # Publish and tag the release PR's own merge commit, not whatever master
+      # has moved on to. The tag is what the next release compares against, so
+      # a later commit caught under it would never be released.
+      - name: Checkout release commit
         uses: actions/checkout@v4
         with:
-          ref: master
+          ref: ${{ github.event.pull_request.merge_commit_sha || 'master' }}
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -99,6 +102,13 @@ jobs:
       # ============================================================
       - name: Install dependencies
         run: bun install
+
+      # A pull request merged while the release PR was open is part of this
+      # release but was not there when versions were chosen. If it touched a
+      # package the release PR did not bump, stop before anything is published.
+      - name: Check package versions
+        if: github.event_name == 'pull_request'
+        run: bun scripts/release-version.js --check
 
       - name: Run lint
         run: bun run lint
