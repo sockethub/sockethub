@@ -132,6 +132,9 @@ describe("planRelease", () => {
 
     it("gives each changed package the bump its own commits ask for", () => {
         const manifests = workspace();
+        find(manifests, "@sockethub/platform-irc").devDependencies[
+            "@sockethub/schemas"
+        ] = "3.0.0 - 3.9.0";
         planRelease({
             manifests,
             changes: new Map([
@@ -151,6 +154,7 @@ describe("planRelease", () => {
         // A range that still matches stays, so the fixed platform does not
         // start asking for the newer server or util
         const irc = find(manifests, "@sockethub/platform-irc");
+        expect(irc.devDependencies["@sockethub/schemas"]).toBe("3.0.0 - 3.9.0");
         expect(irc.peerDependencies["@sockethub/server"]).toBe("^5.0.0");
         expect(irc.dependencies).toEqual({
             "@sockethub/util": "^2.2.0",

@@ -162,12 +162,15 @@ export function planRelease({ manifests, changes, bump, preid }) {
             for (const [dependency, range] of Object.entries(
                 manifest[type] ?? {},
             )) {
-                const operator = range.match(/^[\^~]?(?=\d)/)?.[0];
-                if (!byName.has(dependency) || operator === undefined) continue;
+                // Only `1.2.3`, `^1.2.3` and `~1.2.3` are rewritten; any other
+                // range is hand-written and --check reports it if it is wrong
+                const [, operator, base] =
+                    range.match(/^([\^~]?)(\d\S*)$/) ?? [];
+                if (!byName.has(dependency) || !semver.valid(base)) continue;
                 const { version } = byName.get(dependency);
                 const stale =
                     !semver.satisfies(version, range) ||
-                    (range.includes("-") && !isPrerelease(version));
+                    (isPrerelease(base) && !isPrerelease(version));
                 if (stale) manifest[type][dependency] = operator + version;
             }
         }
