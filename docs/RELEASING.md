@@ -352,7 +352,10 @@ Every other package keeps its version and is not published again.
 the commits that touched it since the previous release: a breaking change is a major, `feat` a
 minor, anything else a patch. In a prerelease, a package already on a prerelease version moves
 to its next prerelease number, unless its commits ask for more than that prerelease leads to
-(`1.0.1-beta.3` with a new feature becomes `1.1.0-beta.0`).
+(`1.0.1-beta.3` with a new feature becomes `1.1.0-beta.0`). A breaking change does not move a
+prerelease that is already on a new major: `1.0.0-beta.3` stays on the `1.0.0` line. When the
+API version has to change before the stable release, raise that package's major by hand in
+the release PR.
 
 `sockethub` depends on every other package at its exact version. Installing `sockethub@5.0.2`
 installs the set of packages that release was tested with, and the release PR and release
@@ -426,9 +429,9 @@ publishing it, and the next release would not pick it up.
 
 **Solution**:
 
-1. If the publish workflow failed after the release PR was merged, nothing was published. Run
-   **Prepare Release** again; the new release PR covers everything since the last tag and
-   skips the unpublished version number.
+1. If the publish workflow stopped on this check, nothing was published. Run **Prepare
+   Release** again; the new release PR covers everything since the last tag and skips the
+   unpublished version number.
 2. If the release PR is still open, close it, delete its branch, and run **Prepare Release**
    again.
 
@@ -603,8 +606,11 @@ A: The workflow automatically detects and deletes any existing draft release bef
 new one. This ensures fresh release notes are generated from the latest commits.
 
 **Q: Can I edit versions manually in the PR?**
-A: Yes. Give `sockethub` the same exact version for that package, and run
-`bun scripts/release-version.js --check` to confirm the versions agree.
+A: Yes, for any package except `sockethub`, whose version names the branch, the tag, and the
+draft release. Give `sockethub` the same exact version for the package you changed, run
+`bun install` to refresh the lockfile, and run `bun scripts/release-version.js --check` to
+confirm the versions agree. Then correct the table in the PR description and in the draft
+release notes.
 
 **Q: What if I merge a release PR by accident?**
 A: The publish workflow will run. If you catch it quickly, you can manually fail the
@@ -614,8 +620,9 @@ workflow in the Actions tab.
 A: npm doesn't allow unpublishing after 24 hours. Instead, publish a new patch version with the fix.
 
 **Q: Can I release just one package?**
-A: A release publishes only the packages that changed, plus `sockethub`. If one package
-changed, that is one package and `sockethub`.
+A: A release publishes only the packages that changed, the packages that have to follow them
+(see [Independent Versioning](#independent-versioning)), and `sockethub`. If one package
+changed and nothing has to follow it, that is one package and `sockethub`.
 
 **Q: Why do we wait 30 seconds to verify packages?**
 A: npm registry has eventual consistency. Packages may take a few seconds to appear after publish.

@@ -117,6 +117,29 @@ describe("PlatformInstance", () => {
         }
     });
 
+    it("forwards the release version to platform workers", async () => {
+        const original = process.env.SOCKETHUB_RELEASE_VERSION;
+        process.env.SOCKETHUB_RELEASE_VERSION = "9.8.7";
+        try {
+            const TestPlatformInstance = getTestPlatformInstanceClass();
+            const instance = new TestPlatformInstance({
+                identifier: "id",
+                platform: "name",
+                parentId: "parentId",
+            });
+            expect(forkFake.lastCall.args[2].SOCKETHUB_RELEASE_VERSION).toBe(
+                "9.8.7",
+            );
+            await instance.shutdown();
+        } finally {
+            if (original === undefined) {
+                delete process.env.SOCKETHUB_RELEASE_VERSION;
+            } else {
+                process.env.SOCKETHUB_RELEASE_VERSION = original;
+            }
+        }
+    });
+
     describe("sentry settings forwarded to the worker", () => {
         const SENTRY = {
             dsn: "https://key@o1.ingest.sentry.io/1",

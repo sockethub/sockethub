@@ -222,8 +222,8 @@ and only when a commit changed its files (Markdown and tests do not count):
 | `BREAKING CHANGE` | Major (x.0.0) | 5.0.0 → 6.0.0 |
 | Other types | Patch (0.0.x) | 5.0.0 → 5.0.1 |
 
-A package no commit touched keeps its version. The `sockethub` package is the exception: it
-takes the bump chosen for the release. See
+A package no commit touched keeps its version, unless it contains or depends on a package
+that moved. The `sockethub` package always takes the bump chosen for the release. See
 [Independent Versioning](RELEASING.md#independent-versioning).
 
 ### Breaking API changes always bump the major

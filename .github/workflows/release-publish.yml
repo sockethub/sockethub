@@ -106,8 +106,8 @@ jobs:
       # A pull request merged while the release PR was open is part of this
       # release but was not there when versions were chosen. If it touched a
       # package the release PR did not bump, stop before anything is published.
+      # A manual run publishes master, which can have moved on the same way.
       - name: Check package versions
-        if: github.event_name == 'pull_request'
         run: bun scripts/release-version.js --check
 
       - name: Run lint
