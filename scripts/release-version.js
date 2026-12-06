@@ -31,16 +31,18 @@ import semver from "semver";
 
 export const RELEASE_PACKAGE = "sockethub";
 
-// The client's browser bundles inline the schemas, and the server ships a
-// copy of the client bundle in `res/`. Neither picks up a new version of the
-// other through npm, so each is published again when the other is.
+// The client's browser bundles inline the schemas, the server ships a copy of
+// the client bundle in `res/`, and the examples site is built with both. None
+// picks up a new version of the other through npm, so each is published again
+// when the other is.
 export const EMBEDS = {
     "@sockethub/client": ["@sockethub/schemas"],
+    "@sockethub/examples": ["@sockethub/client", "@sockethub/schemas"],
     "@sockethub/server": ["@sockethub/client"],
 };
 
 // Files that do not reach the published package
-const IGNORED = ["**/*.md", "**/*.test.*", "**/test/**"];
+const IGNORED = ["**/*.md", "**/*.test.*", "**/test/**", "**/tests/**"];
 
 const DEPENDENCY_TYPES = [
     "dependencies",
@@ -85,14 +87,21 @@ export function planRelease({ manifests, changes, bump, preid }) {
 
     function nextVersion({ name, version }, level) {
         if (name === RELEASE_PACKAGE) return semver.inc(version, bump, preid);
-        if (prerelease) {
-            return isPrerelease(version)
-                ? semver.inc(version, "prerelease", preid)
-                : semver.inc(version, `pre${level}`, preid);
-        }
-        // A stable release ends the prerelease: 1.2.0-beta.3 becomes 1.2.0
-        if (isPrerelease(version)) return version.split("-")[0];
-        return semver.inc(version, level);
+        // On a prerelease this ends it: 1.2.0-beta.3 becomes 1.2.0, or 2.0.0
+        // when the commits since then ask for a major
+        if (!prerelease) return semver.inc(version, level);
+        // A prerelease that already leads to a big enough release moves to its
+        // next number: 1.2.0-beta.3 covers a patch or a minor, not a major
+        const { minor, patch } = semver.parse(version);
+        const covered =
+            isPrerelease(version) &&
+            (level === "patch" ||
+                (patch === 0 && (level === "minor" || minor === 0)));
+        return semver.inc(
+            version,
+            covered ? "prerelease" : `pre${level}`,
+            preid,
+        );
     }
 
     function add(name, level, reason) {
@@ -144,8 +153,9 @@ export function planRelease({ manifests, changes, bump, preid }) {
 
     for (const [name, { to }] of plan) byName.get(name).version = to;
 
-    // A bumped package is published again, so point its ranges at the
-    // versions it was built and tested with
+    // A range moves only when it has to: when it no longer matches, or when
+    // it still names a prerelease of a package that is now stable. Raising it
+    // otherwise would turn away versions the package still works with.
     for (const name of plan.keys()) {
         const manifest = byName.get(name);
         for (const type of DEPENDENCY_TYPES) {
@@ -154,8 +164,11 @@ export function planRelease({ manifests, changes, bump, preid }) {
             )) {
                 const operator = range.match(/^[\^~]?(?=\d)/)?.[0];
                 if (!byName.has(dependency) || operator === undefined) continue;
-                manifest[type][dependency] =
-                    operator + byName.get(dependency).version;
+                const { version } = byName.get(dependency);
+                const stale =
+                    !semver.satisfies(version, range) ||
+                    (range.includes("-") && !isPrerelease(version));
+                if (stale) manifest[type][dependency] = operator + version;
             }
         }
     }
@@ -200,18 +213,24 @@ export function findProblems({ manifests, changed, previousVersion }) {
         }
     }
 
+    const pins = byName.get(RELEASE_PACKAGE).dependencies ?? {};
+    for (const { name, version } of manifests) {
+        if (name !== RELEASE_PACKAGE && pins[name] !== version) {
+            problems.push(
+                `${RELEASE_PACKAGE} pins ${name} at ${pins[name] ?? "nothing"}, but that package is ${version}.`,
+            );
+        }
+    }
+
     for (const manifest of manifests) {
+        if (manifest.name === RELEASE_PACKAGE) continue;
         for (const type of DEPENDENCY_TYPES) {
             for (const [dependency, range] of Object.entries(
                 manifest[type] ?? {},
             )) {
                 const actual = byName.get(dependency)?.version;
                 if (!actual || range.startsWith("workspace:")) continue;
-                if (manifest.name === RELEASE_PACKAGE && range !== actual) {
-                    problems.push(
-                        `${RELEASE_PACKAGE} pins ${dependency} at ${range}, but that package is ${actual}.`,
-                    );
-                } else if (!semver.satisfies(actual, range)) {
+                if (!semver.satisfies(actual, range)) {
                     problems.push(
                         `${manifest.name} asks for ${dependency}@${range}, which ${actual} does not match.`,
                     );

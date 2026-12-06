@@ -5,8 +5,12 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const packageJson = require("../package.json");
 
+// The `sockethub` CLI sets SOCKETHUB_RELEASE_VERSION to its own version, which
+// names the release. This package's version only moves when this package does.
 export const SOCKETHUB_VERSION: string =
-    packageJson.buildVersion ?? packageJson.version;
+    packageJson.buildVersion ??
+    process.env.SOCKETHUB_RELEASE_VERSION ??
+    packageJson.version;
 
 // major[.minor[.patch]] with optional prerelease and build metadata.
 const SEMVER_MAJOR_PATTERN =

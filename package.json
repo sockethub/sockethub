@@ -30,7 +30,8 @@
     "typescript": "5.9.2",
     "winston": "^3.19.0",
     "verdaccio": "^6.7.2",
-    "@sockethub/platform-email": "workspace:*"
+    "@sockethub/platform-email": "workspace:*",
+    "semver": "^7.7.2"
   },
   "engines": {
     "node": ">=20.19"

@@ -15,6 +15,7 @@ function workspace(versions = {}) {
             version: version("sockethub", "5.0.1"),
             dependencies: {
                 "@sockethub/client": "5.0.0",
+                "@sockethub/examples": "1.0.0",
                 "@sockethub/platform-irc": "4.1.0",
                 "@sockethub/schemas": "3.0.0",
                 "@sockethub/server": "5.0.0",
@@ -37,14 +38,29 @@ function workspace(versions = {}) {
             dependencies: { "@sockethub/schemas": "^3.0.0" },
         },
         {
+            name: "@sockethub/examples",
+            version: version("@sockethub/examples", "1.0.0"),
+            dependencies: { "@sockethub/schemas": "^3.0.0" },
+            devDependencies: { "@sockethub/client": "^5.0.0" },
+        },
+        {
             name: "@sockethub/platform-irc",
             version: version("@sockethub/platform-irc", "4.1.0"),
-            dependencies: { "@sockethub/util": "^2.2.0", "irc-socket": "^1.0.0" },
+            dependencies: {
+                "@sockethub/util": "^2.2.0",
+                "irc-socket": "^1.0.0",
+            },
             peerDependencies: { "@sockethub/server": "^5.0.0" },
             devDependencies: { "@sockethub/schemas": "^3.0.0" },
         },
-        { name: "@sockethub/schemas", version: version("@sockethub/schemas", "3.0.0") },
-        { name: "@sockethub/util", version: version("@sockethub/util", "2.2.0") },
+        {
+            name: "@sockethub/schemas",
+            version: version("@sockethub/schemas", "3.0.0"),
+        },
+        {
+            name: "@sockethub/util",
+            version: version("@sockethub/util", "2.2.0"),
+        },
     ];
 }
 
@@ -57,11 +73,16 @@ describe("commitLevel", () => {
         expect(commitLevel("fix(util): handle empty host")).toBe("patch");
         expect(commitLevel("chore(deps): bump undici")).toBe("patch");
         expect(commitLevel("feat(client): add reconnect")).toBe("minor");
-        expect(commitLevel("feat: add an article platform (#1434)")).toBe("minor");
+        expect(commitLevel("feat: add an article platform (#1434)")).toBe(
+            "minor",
+        );
         expect(commitLevel("feat(client)!: remove connect()")).toBe("major");
         expect(commitLevel("refactor!: drop Node 18")).toBe("major");
         expect(
-            commitLevel("fix: rename field", "BREAKING CHANGE: `id` is now `uid`"),
+            commitLevel(
+                "fix: rename field",
+                "BREAKING CHANGE: `id` is now `uid`",
+            ),
         ).toBe("major");
     });
 });
@@ -75,19 +96,19 @@ describe("planRelease", () => {
             bump: "patch",
         });
 
-        expect([...plan.keys()].sort()).toEqual(["@sockethub/util", "sockethub"]);
+        expect([...plan.keys()].sort()).toEqual([
+            "@sockethub/util",
+            "sockethub",
+        ]);
         expect(versions(manifests)).toEqual({
             sockethub: "5.0.2",
             "@sockethub/server": "5.0.0",
             "@sockethub/client": "5.0.0",
+            "@sockethub/examples": "1.0.0",
             "@sockethub/platform-irc": "4.1.0",
             "@sockethub/schemas": "3.0.0",
             "@sockethub/util": "2.2.1",
         });
-        // The packages left alone still ask for a range the fix matches
-        expect(find(manifests, "@sockethub/server").dependencies["@sockethub/util"]).toBe(
-            "^2.2.0",
-        );
     });
 
     it("pins every package at its exact version in sockethub", () => {
@@ -101,6 +122,7 @@ describe("planRelease", () => {
 
         expect(find(manifests, "sockethub").dependencies).toEqual({
             "@sockethub/client": "5.0.0",
+            "@sockethub/examples": "1.0.0",
             "@sockethub/platform-irc": "4.1.0",
             "@sockethub/schemas": "3.0.0",
             "@sockethub/server": "5.0.0",
@@ -113,21 +135,25 @@ describe("planRelease", () => {
         planRelease({
             manifests,
             changes: new Map([
-                ["@sockethub/util", "patch"],
-                ["@sockethub/platform-irc", "minor"],
+                ["@sockethub/util", "minor"],
+                ["@sockethub/platform-irc", "patch"],
+                ["@sockethub/server", "minor"],
             ]),
             bump: "minor",
         });
 
         expect(versions(manifests)).toMatchObject({
             sockethub: "5.1.0",
-            "@sockethub/util": "2.2.1",
-            "@sockethub/platform-irc": "4.2.0",
-            "@sockethub/server": "5.0.0",
+            "@sockethub/util": "2.3.0",
+            "@sockethub/platform-irc": "4.1.1",
+            "@sockethub/server": "5.1.0",
         });
-        // A bumped package points at the versions it was built with
-        expect(find(manifests, "@sockethub/platform-irc").dependencies).toEqual({
-            "@sockethub/util": "^2.2.1",
+        // A range that still matches stays, so the fixed platform does not
+        // start asking for the newer server or util
+        const irc = find(manifests, "@sockethub/platform-irc");
+        expect(irc.peerDependencies["@sockethub/server"]).toBe("^5.0.0");
+        expect(irc.dependencies).toEqual({
+            "@sockethub/util": "^2.2.0",
             "irc-socket": "^1.0.0",
         });
     });
@@ -140,12 +166,18 @@ describe("planRelease", () => {
             bump: "minor",
         });
 
-        // The client inlines the schemas and the server ships the client
-        expect(plan.get("@sockethub/client").reason).toBe("contains @sockethub/schemas");
-        expect(plan.get("@sockethub/server").reason).toBe("contains @sockethub/client");
+        // The client inlines the schemas, the server ships the client, and
+        // the examples site is built with both
+        expect(plan.get("@sockethub/client").reason).toBe(
+            "contains @sockethub/schemas",
+        );
+        expect(plan.get("@sockethub/server").reason).toBe(
+            "contains @sockethub/client",
+        );
         expect(versions(manifests)).toMatchObject({
             "@sockethub/schemas": "3.1.0",
             "@sockethub/client": "5.0.1",
+            "@sockethub/examples": "1.0.1",
             "@sockethub/server": "5.0.1",
             "@sockethub/platform-irc": "4.1.0",
         });
@@ -159,7 +191,9 @@ describe("planRelease", () => {
             bump: "major",
         });
 
-        expect(plan.get("@sockethub/server").reason).toBe("depends on @sockethub/util");
+        expect(plan.get("@sockethub/server").reason).toBe(
+            "depends on @sockethub/util",
+        );
         expect(versions(manifests)).toMatchObject({
             sockethub: "6.0.0",
             "@sockethub/util": "3.0.0",
@@ -167,9 +201,11 @@ describe("planRelease", () => {
             "@sockethub/platform-irc": "4.1.1",
             "@sockethub/client": "5.0.0",
         });
-        expect(find(manifests, "@sockethub/server").dependencies["@sockethub/util"]).toBe(
-            "^3.0.0",
-        );
+        expect(
+            find(manifests, "@sockethub/server").dependencies[
+                "@sockethub/util"
+            ],
+        ).toBe("^3.0.0");
     });
 
     it("moves only the changed packages to the next prerelease", () => {
@@ -177,21 +213,24 @@ describe("planRelease", () => {
             sockethub: "5.0.0-beta.7",
             "@sockethub/server": "5.0.0-beta.7",
             "@sockethub/util": "1.0.0-beta.7",
-            "@sockethub/platform-irc": "4.0.0-beta.7",
+            "@sockethub/platform-irc": "4.0.1-beta.7",
         });
-        find(manifests, "@sockethub/server").dependencies["@sockethub/util"] =
-            "^1.0.0-beta.7";
-        find(manifests, "@sockethub/platform-irc").dependencies["@sockethub/util"] =
-            "^1.0.0-beta.7";
-        find(manifests, "@sockethub/platform-irc").peerDependencies["@sockethub/server"] =
-            "^5.0.0-beta.7";
-        find(manifests, "@sockethub/server").optionalDependencies[
-            "@sockethub/platform-irc"
-        ] = "^4.0.0-beta.7";
+        const server = find(manifests, "@sockethub/server");
+        const irc = find(manifests, "@sockethub/platform-irc");
+        server.dependencies["@sockethub/util"] = "^1.0.0-beta.7";
+        server.optionalDependencies["@sockethub/platform-irc"] =
+            "^4.0.1-beta.7";
+        irc.dependencies["@sockethub/util"] = "^1.0.0-beta.7";
+        irc.peerDependencies["@sockethub/server"] = "^5.0.0-beta.7";
 
         planRelease({
             manifests,
-            changes: new Map([["@sockethub/util", "minor"]]),
+            changes: new Map([
+                // 1.0.0-beta.7 already leads to a release big enough for this
+                ["@sockethub/util", "major"],
+                // 4.0.1-beta.7 leads to a patch release, which a feature is not
+                ["@sockethub/platform-irc", "minor"],
+            ]),
             bump: "prerelease",
             preid: "beta",
         });
@@ -199,9 +238,15 @@ describe("planRelease", () => {
         expect(versions(manifests)).toMatchObject({
             sockethub: "5.0.0-beta.8",
             "@sockethub/util": "1.0.0-beta.8",
-            "@sockethub/server": "5.0.0-beta.7",
-            "@sockethub/platform-irc": "4.0.0-beta.7",
+            "@sockethub/platform-irc": "4.1.0-beta.0",
+            "@sockethub/server": "5.0.0-beta.8",
+            "@sockethub/schemas": "3.0.0",
         });
+        // The server follows only because 4.1.0-beta.0 left its range
+        expect(server.optionalDependencies["@sockethub/platform-irc"]).toBe(
+            "^4.1.0-beta.0",
+        );
+        expect(server.dependencies["@sockethub/util"]).toBe("^1.0.0-beta.7");
     });
 
     it("starts a prerelease from a stable version with the package's own bump", () => {
@@ -228,21 +273,37 @@ describe("planRelease", () => {
         const manifests = workspace({
             sockethub: "5.0.0-beta.9",
             "@sockethub/util": "1.0.0-beta.8",
+            "@sockethub/schemas": "3.1.0-beta.2",
             "@sockethub/platform-irc": "4.0.1-beta.7",
         });
+        find(manifests, "@sockethub/platform-irc").dependencies[
+            "@sockethub/util"
+        ] = "^1.0.0-beta.7";
         const plan = planRelease({
             manifests,
-            changes: new Map([["@sockethub/util", "major"]]),
+            changes: new Map([
+                ["@sockethub/util", "major"],
+                // A breaking change after 3.1.0-beta.2 cannot ship as 3.1.0
+                ["@sockethub/schemas", "major"],
+            ]),
             bump: "major",
         });
 
-        expect(plan.get("@sockethub/platform-irc").reason).toBe("first stable version");
+        expect(plan.get("@sockethub/platform-irc").reason).toBe(
+            "first stable version",
+        );
         expect(versions(manifests)).toMatchObject({
             sockethub: "5.0.0",
             "@sockethub/util": "1.0.0",
+            "@sockethub/schemas": "4.0.0",
             "@sockethub/platform-irc": "4.0.1",
-            "@sockethub/schemas": "3.0.0",
         });
+        // A stable package stops naming a prerelease of a stable package
+        expect(
+            find(manifests, "@sockethub/platform-irc").dependencies[
+                "@sockethub/util"
+            ],
+        ).toBe("^1.0.0");
     });
 });
 
@@ -291,14 +352,23 @@ describe("findProblems", () => {
         ).toEqual([]);
     });
 
-    it("reports a pin or a range that does not match the package", () => {
+    it("reports a pin that is stale or missing, and a range that does not match", () => {
         const manifests = released();
-        find(manifests, "sockethub").dependencies["@sockethub/util"] = "2.2.0";
-        find(manifests, "@sockethub/client").dependencies["@sockethub/schemas"] = "^4.0.0";
+        const pins = find(manifests, "sockethub").dependencies;
+        pins["@sockethub/util"] = "2.2.0";
+        delete pins["@sockethub/schemas"];
+        find(manifests, "@sockethub/client").dependencies[
+            "@sockethub/schemas"
+        ] = "^4.0.0";
 
         expect(
-            findProblems({ manifests, changed: [], previousVersion: () => undefined }),
+            findProblems({
+                manifests,
+                changed: [],
+                previousVersion: () => undefined,
+            }),
         ).toEqual([
+            "sockethub pins @sockethub/schemas at nothing, but that package is 3.0.0.",
             "sockethub pins @sockethub/util at 2.2.0, but that package is 2.2.1.",
             "@sockethub/client asks for @sockethub/schemas@^4.0.0, which 3.0.0 does not match.",
         ]);

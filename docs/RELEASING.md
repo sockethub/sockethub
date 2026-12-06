@@ -336,8 +336,9 @@ it has to. `scripts/release-version.js` works those out against the previous `vX
 - **Changed packages**: any file changed since the previous release, apart from Markdown and
   tests.
 - **Packages that contain a bumped package**: the client's browser bundles inline
-  `@sockethub/schemas`, and the server ships a copy of the client bundle, so a new
-  `@sockethub/schemas` also bumps `@sockethub/client` and `@sockethub/server`.
+  `@sockethub/schemas`, the server ships a copy of the client bundle, and the examples site is
+  built with both, so a new `@sockethub/schemas` also bumps `@sockethub/client`,
+  `@sockethub/server`, and `@sockethub/examples`.
 - **Packages whose range no longer matches**: a package that asks for `@sockethub/util@^2.2.0`
   is left alone by `2.2.1`, and bumped by `3.0.0` so that it can ask for `^3.0.0`.
 - **Packages still on a prerelease**, when the release is stable: `1.0.0-beta.8` becomes
@@ -350,11 +351,13 @@ Every other package keeps its version and is not published again.
 `sockethub` takes the bump type chosen for the release. Every other package takes its own from
 the commits that touched it since the previous release: a breaking change is a major, `feat` a
 minor, anything else a patch. In a prerelease, a package already on a prerelease version moves
-to the next prerelease number instead.
+to its next prerelease number, unless its commits ask for more than that prerelease leads to
+(`1.0.1-beta.3` with a new feature becomes `1.1.0-beta.0`).
 
 `sockethub` depends on every other package at its exact version. Installing `sockethub@5.0.2`
 installs the set of packages that release was tested with, and the release PR and release
-notes list what moved. A release that only fixes `@sockethub/util` is:
+notes list what moved. `sockethub --version` and the server logs report that version, not the
+server package's own. A release that only fixes `@sockethub/util` is:
 
 - `sockethub`: `5.0.1` → `5.0.2`
 - `@sockethub/util`: `2.2.0` → `2.2.1`
