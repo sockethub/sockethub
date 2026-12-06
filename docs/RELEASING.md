@@ -363,9 +363,11 @@ server package's own. A release that only fixes `@sockethub/util` is:
 - `@sockethub/util`: `2.2.0` → `2.2.1`
 
 This works because the packages load each other from `node_modules`: the Node builds keep
-`@sockethub/*` imports external (`--external '@sockethub/*'`) instead of inlining them. Third
-party dependencies are still inlined, so an update that only changes `bun.lock` does not count
-as a change to a package.
+`@sockethub/*` imports external (`--external '@sockethub/*'`) instead of inlining them. So is
+`undici`, in every package that uses it: the request guard from `@sockethub/util` only works
+with the same copy of `undici` that makes the request. Other third party dependencies are
+still inlined, so an update that only changes `bun.lock` does not count as a change to a
+package.
 
 ## Troubleshooting
 
