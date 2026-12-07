@@ -89,30 +89,55 @@ jobs:
       - name: Find published npm packages
         id: npm_check
         run: |
-          echo "🔍 Finding published npm packages..."
+          VERSION="${{ inputs.version }}"
+          TAG="v$VERSION"
+
+          # Read the package versions from the release's own commit. master
+          # may already be on a later release, with other versions.
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            REF="$TAG"
+          elif [ "$(node -p "require('./packages/sockethub/package.json').version")" = "$VERSION" ]; then
+            # No tag, but master is still on this release
+            REF="HEAD"
+          elif [ "${{ inputs.deprecate_npm }}" = "true" ]; then
+            echo "❌ Cannot tell which packages $TAG published: it has no tag and master is on another release."
+            echo "Run again without \"Deprecate npm packages\" to delete only the release."
+            exit 1
+          else
+            echo "ℹ️ $TAG has no tag and master is on another release, so its packages are not known"
+            echo "has_published=false" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+
+          echo "🔍 Finding the npm packages $TAG published (versions read from $REF)..."
           echo ""
 
+          # Prints one field of a package.json as it was at a commit
+          field() {
+            git show "$1:$2" 2>/dev/null | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).$3" 2>/dev/null || echo ""
+          }
+
           PUBLISHED_PACKAGES=""
-          PACKAGES=$(find packages -maxdepth 2 -name "package.json" -not -path "*/node_modules/*")
+          PACKAGES=$(git ls-tree -r --name-only "$REF" -- packages | grep -E '^packages/[^/]+/package\.json$')
 
           # A release only bumps the packages it publishes, so the others still
           # carry a version an earlier release published. Leave those alone:
           # deprecating them would break a release that was fine.
-          PREV_TAG=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude "v${{ inputs.version }}" 2>/dev/null || true)
+          PREV_TAG=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude "$TAG" "$REF" 2>/dev/null || true)
           echo "Previous release: ${PREV_TAG:-none}"
           echo ""
 
           for pkg_json in $PACKAGES; do
-            PKG_NAME=$(node -p "require('./$pkg_json').name")
-            PKG_PRIVATE=$(node -p "require('./$pkg_json').private || false")
-            PKG_VERSION=$(node -p "require('./$pkg_json').version")
+            PKG_NAME=$(field "$REF" "$pkg_json" name)
+            PKG_PRIVATE=$(field "$REF" "$pkg_json" private)
+            PKG_VERSION=$(field "$REF" "$pkg_json" version)
 
             if [ "$PKG_PRIVATE" = "true" ]; then
               continue
             fi
 
             if [ -n "$PREV_TAG" ]; then
-              PREV_VERSION=$(git show "$PREV_TAG:$pkg_json" 2>/dev/null | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).version" 2>/dev/null || echo "")
+              PREV_VERSION=$(field "$PREV_TAG" "$pkg_json" version)
               if [ "$PREV_VERSION" = "$PKG_VERSION" ]; then
                 echo "⏭️  $PKG_NAME@$PKG_VERSION - published by an earlier release, not part of this one"
                 continue
