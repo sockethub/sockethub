@@ -2,9 +2,38 @@ import type {
     ActivityActor,
     CredentialsObject,
     Logger,
+    PlatformCallback,
     PlatformSendToClient,
     PlatformSession,
 } from "@sockethub/schemas";
+
+/** XEP-0490 namespace: the private PEP node holding the displayed state. */
+export const MDS_DISPLAYED_NS = "urn:xmpp:mds:displayed:0";
+/** XEP-0359 stanza-id namespace (the payload of a displayed item). */
+export const STANZA_ID_NS = "urn:xmpp:sid:0";
+/** XEP-0060 publish-options feature; the client must confirm it before publishing (XEP-0490 §7). */
+export const PUBSUB_PUBLISH_OPTIONS_FEATURE =
+    "http://jabber.org/protocol/pubsub#publish-options";
+
+/** A displayed-state pointer: an XEP-0359 stanza-id, and its `by`. */
+export interface XmppDisplayedPointer {
+    stanzaId: string;
+    by?: string;
+}
+
+/** Inbound `object` of a `displayed` job (`update` verb = publish). */
+export interface XmppDisplayedPublishObject {
+    type: "displayed";
+    stanzaId?: string;
+    publishOptions?: boolean;
+}
+
+/** A single XEP-0490 catch-up entry: a chat JID and its displayed stanza-id. */
+export interface XmppDisplayedEntry {
+    chat: string;
+    stanzaId: string;
+    by?: string;
+}
 
 export interface XmppPlatformSession extends PlatformSession {
     id: string;
@@ -42,6 +71,8 @@ export interface XmppHandlerSession {
     __bareJid?: string;
     /** In-flight MAM queries keyed by their `mam_` id, for result correlation. */
     __mamQueries: Map<string, XmppMamQuery>;
+    /** In-flight displayed publishes keyed by their `displayed_publish_` id. */
+    __displayedPublishes: Map<string, PlatformCallback>;
     actor?: ActivityActor;
     connection?: { disconnect?: () => void };
 }

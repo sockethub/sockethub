@@ -148,6 +148,18 @@ const job = {
             type: "room-info",
         },
     },
+    queryServerInfo: {
+        actor: actor,
+        object: {
+            type: "server-info",
+        },
+    },
+    queryDisplayed: {
+        actor: actor,
+        object: {
+            type: "displayed",
+        },
+    },
     queryMam: {
         actor: actor,
         target: target.partyroom,
@@ -857,6 +869,201 @@ describe("XMPP", () => {
             });
         });
 
+        describe("#update (XEP-0490 displayed publish)", () => {
+            interface FakeElement {
+                name: string;
+                attrs?: Record<string, string | undefined>;
+                children: Array<FakeElement | string>;
+            }
+
+            function child(element: FakeElement, name: string): FakeElement {
+                const found = element.children.find(
+                    (c): c is FakeElement =>
+                        typeof c !== "string" && c.name === name,
+                );
+                if (!found) {
+                    throw new Error(`no <${name}> child`);
+                }
+                return found;
+            }
+
+            function fields(element: FakeElement): FakeElement[] {
+                return element.children.filter(
+                    (c): c is FakeElement =>
+                        typeof c !== "string" && c.name === "field",
+                );
+            }
+
+            function setup(send = sinon.fake.resolves()) {
+                const xmlFake = sinon.fake(
+                    (
+                        name: string,
+                        attrs?: Record<string, string | undefined>,
+                        ...children: unknown[]
+                    ) => ({ name, attrs, children }) as unknown as FakeElement,
+                );
+
+                class TestXMPP extends XMPP {
+                    protected createXml(): void {
+                        this.__xml = xmlFake as unknown as typeof this.__xml;
+                    }
+                }
+
+                const instance = new TestXMPP({
+                    id: actor.id,
+                    log: {
+                        debug: sinon.fake(),
+                        error: sinon.fake(),
+                        warn: sinon.fake(),
+                        info: sinon.fake(),
+                    },
+                    sendToClient: sinon.fake(),
+                    updateActor: sinon.fake.resolves(),
+                });
+                instance.__bareJid = actor.id;
+                instance.__client = {
+                    send,
+                } as unknown as XmppClientInstance;
+                return { instance, send, done: sinon.fake() };
+            }
+
+            test("publishes via pubsub with publish-options and registers the job", () => {
+                const { instance, send, done } = setup();
+                instance.update(
+                    {
+                        actor,
+                        target: { id: "partyroom@jabber.net/ms tut", type: "room" },
+                        object: {
+                            type: "displayed",
+                            stanzaId: "sid-1",
+                            publishOptions: true,
+                        },
+                    } as never,
+                    done,
+                );
+
+                const iq = send.getCall(0).args[0] as FakeElement;
+                expect(iq.name).toEqual("iq");
+                expect(iq.attrs?.type).toEqual("set");
+                expect(iq.attrs?.id).toMatch(/^displayed_publish_/);
+
+                const pubsub = child(iq, "pubsub");
+                const publish = child(pubsub, "publish");
+                expect(publish.attrs?.node).toEqual("urn:xmpp:mds:displayed:0");
+
+                // The item id is the bare room JID, and `by` the room too.
+                const item = child(publish, "item");
+                expect(item.attrs?.id).toEqual("partyroom@jabber.net");
+                const displayed = child(item, "displayed");
+                expect(displayed.attrs?.xmlns).toEqual("urn:xmpp:mds:displayed:0");
+                const sid = child(displayed, "stanza-id");
+                expect(sid.attrs?.id).toEqual("sid-1");
+                expect(sid.attrs?.by).toEqual("partyroom@jabber.net");
+
+                // The required publish-options (XEP-0490 §7).
+                const options = child(pubsub, "publish-options");
+                const x = child(options, "x");
+                expect(x.attrs?.xmlns).toEqual("jabber:x:data");
+                const formFields = fields(x);
+                const formType = formFields.find(
+                    (f) => f.attrs?.var === "FORM_TYPE",
+                );
+                expect(
+                    child(formType as FakeElement, "value").children,
+                ).toEqual(["http://jabber.org/protocol/pubsub#publish-options"]);
+                const access = formFields.find(
+                    (f) => f.attrs?.var === "pubsub#access_model",
+                );
+                expect(child(access as FakeElement, "value").children).toEqual([
+                    "whitelist",
+                ]);
+
+                expect(instance.__displayedPublishes.size).toEqual(1);
+                expect(done.called).toBe(false);
+            });
+
+            test("uses the own bare JID as `by` for a 1:1 target", () => {
+                const { instance, send, done } = setup();
+                instance.update(
+                    {
+                        actor,
+                        target: { id: "mrfoobar@jabber.net", type: "person" },
+                        object: {
+                            type: "displayed",
+                            stanzaId: "sid-2",
+                            publishOptions: true,
+                        },
+                    } as never,
+                    done,
+                );
+
+                const iq = send.getCall(0).args[0] as FakeElement;
+                const sid = child(
+                    child(
+                        child(
+                            child(child(iq, "pubsub"), "publish"),
+                            "item",
+                        ),
+                        "displayed",
+                    ),
+                    "stanza-id",
+                );
+                expect(sid.attrs?.by).toEqual(actor.id);
+            });
+
+            test("rejects a publish without object.publishOptions", () => {
+                const { instance, send, done } = setup();
+                instance.update(
+                    {
+                        actor,
+                        target: { id: "mrfoobar@jabber.net", type: "person" },
+                        object: { type: "displayed", stanzaId: "sid-3" },
+                    } as never,
+                    done,
+                );
+                expect(send.called).toBe(false);
+                sinon.assert.calledOnce(done);
+                expect(String(done.getCall(0).args[0])).toContain(
+                    "publishOptions",
+                );
+                expect(instance.__displayedPublishes.size).toEqual(0);
+            });
+
+            test("rejects a publish without a stanzaId", () => {
+                const { instance, send, done } = setup();
+                instance.update(
+                    {
+                        actor,
+                        target: { id: "mrfoobar@jabber.net", type: "person" },
+                        object: { type: "displayed", publishOptions: true },
+                    } as never,
+                    done,
+                );
+                expect(send.called).toBe(false);
+                expect(String(done.getCall(0).args[0])).toContain("stanzaId");
+            });
+
+            test("rejects a publish without a target JID", () => {
+                const { instance, send, done } = setup();
+                instance.update(
+                    {
+                        actor,
+                        target: { id: "", type: "person" },
+                        object: {
+                            type: "displayed",
+                            stanzaId: "sid-4",
+                            publishOptions: true,
+                        },
+                    } as never,
+                    done,
+                );
+                expect(send.called).toBe(false);
+                expect(String(done.getCall(0).args[0])).toContain(
+                    "target chat JID",
+                );
+            });
+        });
+
         describe("#request-friend", () => {
             test("calls xmpp.js correctly", (done) => {
                 xp["request-friend"](job["request-friend"] as never, () => {
@@ -935,6 +1142,38 @@ describe("XMPP", () => {
                     expect(xmlFake.getCall(1).args[1].from).toEqual("testingham@jabber.net");
                     expect(xmlFake.getCall(1).args[1].to).toEqual("partyroom@jabber.net");
                     expect(xmlFake.getCall(1).args[1].id).toMatch(/^room_info_/);
+                    done();
+                });
+            });
+
+            test("calls xmpp.js correctly for a server-info query", (done) => {
+                xp.query(job.queryServerInfo as never, () => {
+                    sinon.assert.calledOnce(xp.__client!.send as ReturnType<typeof sinon.fake>);
+                    expect(xmlFake.getCall(0).args).toEqual([
+                        "query",
+                        { xmlns: "http://jabber.org/protocol/disco#info" },
+                    ]);
+                    expect(xmlFake.getCall(1).args[0]).toEqual("iq");
+                    expect(xmlFake.getCall(1).args[1].type).toEqual("get");
+                    expect(xmlFake.getCall(1).args[1].to).toEqual("testingham@jabber.net");
+                    expect(xmlFake.getCall(1).args[1].id).toMatch(/^server_info_/);
+                    done();
+                });
+            });
+
+            test("calls xmpp.js correctly for a displayed catch-up query", (done) => {
+                xp.query(job.queryDisplayed as never, () => {
+                    sinon.assert.calledOnce(xp.__client!.send as ReturnType<typeof sinon.fake>);
+                    expect(xmlFake.getCall(0).args).toEqual([
+                        "items",
+                        { node: "urn:xmpp:mds:displayed:0" },
+                    ]);
+                    expect(xmlFake.getCall(1).args[0]).toEqual("pubsub");
+                    expect(xmlFake.getCall(1).args[1]).toEqual({
+                        xmlns: "http://jabber.org/protocol/pubsub",
+                    });
+                    expect(xmlFake.getCall(2).args[0]).toEqual("iq");
+                    expect(xmlFake.getCall(2).args[1].id).toMatch(/^displayed_query_/);
                     done();
                 });
             });

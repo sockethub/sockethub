@@ -7,7 +7,12 @@ import { buildCanonicalContext } from "@sockethub/schemas";
 import type { XmppElement } from "@xmpp/client";
 import { mamCompletion } from "./mam-completion.js";
 import { PlatformSchema } from "./schema.js";
-import type { XmppHandlerSession, XmppMamQuery } from "./types.js";
+import type {
+    XmppDisplayedEntry,
+    XmppHandlerSession,
+    XmppMamQuery,
+} from "./types.js";
+import { MDS_DISPLAYED_NS, PUBSUB_PUBLISH_OPTIONS_FEATURE } from "./types.js";
 import { utils } from "./utils.js";
 
 const XMPP_CONTEXT = buildCanonicalContext(PlatformSchema.contextUrl);
@@ -80,6 +85,30 @@ function isMamResult(stanza: XmppElement): boolean {
     const result = stanza.getChild("result");
     const xmlns = result?.attrs.xmlns;
     return typeof xmlns === "string" && xmlns.startsWith("urn:xmpp:mam");
+}
+
+/**
+ * Whether a `<message>` stanza is an XEP-0490 PEP event for the displayed
+ * node `urn:xmpp:mds:displayed:0`.
+ */
+function isDisplayedEvent(stanza: XmppElement): boolean {
+    const items = stanza.getChild("event")?.getChild("items");
+    return items?.attrs.node === MDS_DISPLAYED_NS;
+}
+
+/**
+ * Extracts the XEP-0359 `<stanza-id/>` from an XEP-0490 `<displayed/>` item
+ * (which may be wrapped in an `<item>`), or `undefined` when absent.
+ */
+function displayedStanzaId(
+    container: XmppElement | undefined,
+): { id: string; by?: string } | undefined {
+    const sid = container?.getChild("displayed")?.getChild("stanza-id");
+    const id = sid?.attrs.id;
+    if (typeof id !== "string" || id.length === 0) {
+        return undefined;
+    }
+    return sid?.attrs.by ? { id, by: sid.attrs.by } : { id };
 }
 
 function getPresence(stanza: XmppElement): string {
@@ -680,6 +709,155 @@ export class IncomingHandlers {
         );
     }
 
+    /**
+     * A `query`/`displayed` catch-up result: every item of the XEP-0490 node,
+     * emitted as one completion activity for the client to apply.
+     */
+    notifyDisplayedItems(stanza: XmppElement): void {
+        const items = stanza.getChild("pubsub")?.getChild("items");
+        const entries: XmppDisplayedEntry[] = [];
+        if (items && items.attrs.node === MDS_DISPLAYED_NS) {
+            for (const item of items.getChildren("item")) {
+                const chat = item.attrs.id;
+                const sid = displayedStanzaId(item);
+                if (!chat || !sid) continue;
+                entries.push(
+                    sid.by
+                        ? { chat, stanzaId: sid.id, by: sid.by }
+                        : { chat, stanzaId: sid.id },
+                );
+            }
+        }
+        this.session?.log.debug(
+            `displayed catch-up returned ${entries.length} item(s)`,
+        );
+        this.session?.sendToClient({
+            "@context": XMPP_CONTEXT,
+            type: "query",
+            actor: { id: this.session?.__bareJid ?? "", type: "person" },
+            target: { id: this.session?.__bareJid ?? "", type: "person" },
+            object: { type: "displayed", entries },
+        });
+    }
+
+    /** A failed `query`/`displayed` catch-up (e.g. the node does not exist). */
+    notifyDisplayedItemsError(stanza: XmppElement): void {
+        const error = stanza.getChild("error");
+        this.session?.sendToClient({
+            "@context": XMPP_CONTEXT,
+            type: "query",
+            actor: { id: this.session?.__bareJid ?? "", type: "person" },
+            target: { id: this.session?.__bareJid ?? "", type: "person" },
+            object: { type: "displayed" },
+            error: error ? error.toString() : stanza.toString(),
+        });
+    }
+
+    /**
+     * A live XEP-0490 notification: another client of the same user moved the
+     * displayed state for a chat forward. Only accepted from the account's own
+     * bare JID (XEP-0490 §7).
+     */
+    notifyDisplayed(stanza: XmppElement): void {
+        const from = stanza.attrs.from;
+        if (from !== this.session?.__bareJid) {
+            this.session?.log.warn(
+                `ignoring displayed notification from ${from ?? "unknown sender"}; expected ${this.session?.__bareJid ?? "(unknown)"}`,
+            );
+            return;
+        }
+        const items = stanza.getChild("event")?.getChild("items");
+        if (!items || items.attrs.node !== MDS_DISPLAYED_NS) {
+            return;
+        }
+        for (const item of items.getChildren("item")) {
+            const chat = item.attrs.id;
+            const sid = displayedStanzaId(item);
+            if (!chat || !sid) continue;
+            // The item id is a chat JID; type it via the rooms we know about.
+            // A client can still resolve an unknown id by the JID itself.
+            const type = this.session?.__knownRooms.has(chat.split("/")[0])
+                ? "room"
+                : "person";
+            const object: Record<string, unknown> = {
+                type: "displayed",
+                stanzaId: sid.id,
+            };
+            if (sid.by) object.by = sid.by;
+            this.session?.sendToClient({
+                "@context": XMPP_CONTEXT,
+                type: "update",
+                actor: { id: this.session?.__bareJid ?? "", type: "person" },
+                target: { id: chat, type },
+                object,
+            });
+        }
+    }
+
+    /**
+     * The result/error of an XEP-0490 publish IQ, settling the pending job.
+     */
+    notifyDisplayedPublished(stanza: XmppElement): void {
+        const session = this.session;
+        if (!session) return;
+        const queryId = stanza.attrs.id ?? "";
+        const settle = session.__displayedPublishes.get(queryId);
+        if (!settle) {
+            session.log.warn(
+                `ignoring displayed publish result for unknown query ${queryId}`,
+            );
+            return;
+        }
+        session.__displayedPublishes.delete(queryId);
+        if (stanza.attrs.type === "error") {
+            const error = stanza.getChild("error");
+            settle(error ? error.toString() : stanza.toString());
+        } else {
+            settle();
+        }
+    }
+
+    /**
+     * The account's own server features, normalized to the capabilities the
+     * client needs (XEP-0490 §7 requires confirming `pubsub#publish-options`).
+     */
+    notifyServerInfo(stanza: XmppElement): void {
+        const query = stanza.getChild("query");
+        const features =
+            query
+                ?.getChildren("feature")
+                .map((feature) => feature.attrs.var)
+                .filter(
+                    (value): value is string => typeof value === "string",
+                ) ?? [];
+        this.session?.sendToClient({
+            "@context": XMPP_CONTEXT,
+            type: "query",
+            actor: { id: this.session?.__bareJid ?? "", type: "person" },
+            target: { id: this.session?.__bareJid ?? "", type: "person" },
+            object: {
+                type: "server-info",
+                "xmpp:displayed": {
+                    publishOptions: features.includes(
+                        PUBSUB_PUBLISH_OPTIONS_FEATURE,
+                    ),
+                },
+            },
+        });
+    }
+
+    notifyServerInfoError(stanza: XmppElement): void {
+        const error = stanza.getChild("error");
+        this.session?.sendToClient({
+            "@context": XMPP_CONTEXT,
+            type: "query",
+            actor: { id: this.session?.__bareJid ?? "", type: "person" },
+            target: { id: this.session?.__bareJid ?? "", type: "person" },
+            object: { type: "server-info" },
+            error: error ? error.toString() : stanza.toString(),
+        });
+    }
+
     online(): void {
         this.session?.log.debug("online");
     }
@@ -692,6 +870,27 @@ export class IncomingHandlers {
             }
             if (stanza.is("iq") && stanza.attrs.id?.startsWith("mam_")) {
                 this.notifyMamError(stanza);
+                return;
+            }
+            if (
+                stanza.is("iq") &&
+                stanza.attrs.id?.startsWith("displayed_query_")
+            ) {
+                this.notifyDisplayedItemsError(stanza);
+                return;
+            }
+            if (
+                stanza.is("iq") &&
+                stanza.attrs.id?.startsWith("displayed_publish_")
+            ) {
+                this.notifyDisplayedPublished(stanza);
+                return;
+            }
+            if (
+                stanza.is("iq") &&
+                stanza.attrs.id?.startsWith("server_info_")
+            ) {
+                this.notifyServerInfoError(stanza);
                 return;
             }
             this.notifyError(stanza);
@@ -708,6 +907,8 @@ export class IncomingHandlers {
                 this.session?.__mamQueries.has(queryId)
             ) {
                 this.notifyMamMessage(stanza);
+            } else if (isDisplayedEvent(stanza)) {
+                this.notifyDisplayed(stanza);
             } else {
                 this.notifyChatMessage(stanza);
             }
@@ -753,6 +954,33 @@ export class IncomingHandlers {
             ) {
                 this.session?.log.debug("got MAM fin response");
                 this.notifyMamFin(stanza);
+                return;
+            }
+
+            if (
+                stanza.attrs.type === "result" &&
+                stanza.attrs.id?.startsWith("displayed_query_")
+            ) {
+                this.session?.log.debug("got displayed catch-up response");
+                this.notifyDisplayedItems(stanza);
+                return;
+            }
+
+            if (
+                stanza.attrs.type === "result" &&
+                stanza.attrs.id?.startsWith("displayed_publish_")
+            ) {
+                this.session?.log.debug("displayed publish acknowledged");
+                this.notifyDisplayedPublished(stanza);
+                return;
+            }
+
+            if (
+                stanza.attrs.type === "result" &&
+                stanza.attrs.id?.startsWith("server_info_")
+            ) {
+                this.session?.log.debug("got server info response");
+                this.notifyServerInfo(stanza);
                 return;
             }
 

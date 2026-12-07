@@ -15,12 +15,14 @@ updates through ActivityStreams messages.
 * **join** - Join an XMPP chat room (MUC)
 * **leave** - Leave an XMPP chat room
 * **send** - Send messages to contacts or chat rooms
-* **update** - Update presence status and information
+* **update** - Update presence status and information, and publish the displayed
+  (read) state for a chat (XEP-0490)
 * **request-friend** - Send a contact/buddy request
 * **remove-friend** - Remove a contact from the roster
 * **make-friend** - Accept a contact request
 * **query** - Query room attendance and room information (service discovery),
-  and fetch server-side chat history (MAM)
+  fetch server-side chat history (MAM), fetch the displayed state (XEP-0490),
+  and query the account's own server capabilities
 
 ## Authentication
 
@@ -392,6 +394,81 @@ field. A query the server never answers is closed after 30 seconds *of inactivit
 an error completion; the timeout restarts on every matching result, so a slow page that
 keeps streaming is not cut off mid-way.
 
+### Displayed State (XEP-0490)
+
+The displayed (read) state is synchronized across the clients of one account
+through the private PEP node `urn:xmpp:mds:displayed:0`. Each item id is a chat
+JID (a bare contact JID, or the room JID) and the payload is the XEP-0359
+`<stanza-id/>` of the last displayed message in that chat.
+
+Catch up on login with a `query` and `object.type` `displayed` (after sending
+initial presence). The platform fetches every item and returns them in one
+completion:
+
+```javascript
+{
+  type: "query",
+  "@context": sc.contextFor("xmpp"),
+  actor: { id: "user@example.org", type: "person" },
+  target: { id: "user@example.org", type: "person" },
+  object: {
+    type: "displayed",
+    entries: [
+      { chat: "friend@example.org", stanzaId: "sid-1", by: "user@example.org" },
+      { chat: "room@conference.example.org", stanzaId: "sid-2", by: "room@conference.example.org" }
+    ]
+  }
+}
+```
+
+A change made by another client of the same account arrives as an `update` with
+`object.type` `displayed`. It is accepted only from the account's own bare JID
+(XEP-0490 §7); `actor.id` is the chat JID and `object.stanzaId` the displayed
+message's stanza-id.
+
+```javascript
+{
+  type: "update",
+  "@context": sc.contextFor("xmpp"),
+  actor: { id: "friend@example.org", type: "person" },
+  target: { id: "user@example.org", type: "person" },
+  object: { type: "displayed", stanzaId: "sid-3", by: "user@example.org" }
+}
+```
+
+To publish, send an `update` with `object.type` `displayed`, `object.stanzaId`
+(the stanza-id of the last displayed message) and `object.publishOptions` set to
+`true`. The platform requires `publishOptions` and refuses to publish without it:
+XEP-0490 §7 makes a whitelist `publish-options` mandatory, so only publish after
+confirming support with `server-info` below. The item id is the chat's bare JID
+(`target.id`); `by` is the room JID for a room and the account's own bare JID for
+a 1:1 chat. Server-assist is not used (an MDS-only client has no non-empty
+message to carry it, XEP-0490 §4.5.3).
+
+```javascript
+{
+  type: "update",
+  "@context": sc.contextFor("xmpp"),
+  actor: { id: "user@example.org", type: "person" },
+  target: { id: "room@conference.example.org", type: "room" },
+  object: { type: "displayed", stanzaId: "sid-4", publishOptions: true }
+}
+```
+
+Discover whether the server supports the required publish-options with a `query`
+and `object.type` `server-info`, which issues a disco#info on the account's own
+bare JID and returns normalized capabilities:
+
+```javascript
+{
+  type: "query",
+  "@context": sc.contextFor("xmpp"),
+  actor: { id: "user@example.org", type: "person" },
+  target: { id: "user@example.org", type: "person" },
+  object: { type: "server-info", "xmpp:displayed": { publishOptions: true } }
+}
+```
+
 ### Disconnect Example
 
 ```javascript
@@ -473,6 +550,7 @@ activity carries this account's bare JID in `target.id`.
 * **Instant messaging**: Send and receive one-on-one messages
 * **Multi-user chat**: Join and participate in chat rooms (MUCs)
 * **Chat history**: Fetch server-side message archives (XEP-0313 MAM)
+* **Read state**: Synchronize the displayed state across a user's clients (XEP-0490)
 * **Contact management**: Add, remove, and manage contact lists
 * **Presence**: Handle online/offline status and presence updates
 * **Authentication**: Support for various XMPP authentication methods
