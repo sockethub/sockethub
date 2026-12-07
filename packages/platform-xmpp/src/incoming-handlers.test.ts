@@ -541,7 +541,10 @@ describe("Incoming handlers", () => {
             sinon.assert.notCalled(sendToClient);
         });
 
-        test("correlates a result without queryid to a single in-flight query", () => {
+        test("ignores a streamed result without a queryid", () => {
+            // Conformant servers MUST echo the queryid the client sent; a result
+            // without one is unsolicited (XEP-0313 §8.2), even with a single
+            // query in flight.
             ih.session?.__mamQueries.set("mam_only", {
                 target: { id: "friend@example.org", type: "person" },
                 archive: "user@example.org",
@@ -551,10 +554,7 @@ describe("Incoming handlers", () => {
                     `<message to="user@example.org" from="user@example.org"><result xmlns="urn:xmpp:mam:0" id="a"><forwarded xmlns="urn:xmpp:forward:0"><message from="friend@example.org/phone" type="chat" id="m"><body>hi</body></message></forwarded></result></message>`,
                 ),
             );
-            sinon.assert.calledOnce(sendToClient);
-            const arg = sendToClient.getCall(0).args[0];
-            expect(arg.type).toEqual("send");
-            expect(arg.target.id).toEqual("friend@example.org");
+            sinon.assert.notCalled(sendToClient);
         });
 
         test("rejects a streamed result not sent by the queried archive", () => {

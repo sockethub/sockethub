@@ -448,14 +448,11 @@ export class IncomingHandlers {
         if (!result) {
             return;
         }
-        // Some urn:xmpp:mam:0 servers omit queryid; fall back to the only
-        // in-flight query so those results are still correlated.
-        const queries = this.session?.__mamQueries;
-        let queryId = result.attrs.queryid ?? "";
-        if (!queryId && queries && queries.size === 1) {
-            queryId = queries.keys().next().value ?? "";
-        }
-        const entry = queries?.get(queryId);
+        // XEP-0313 §8.2: a result must carry a `queryid` matching an open query;
+        // anything else is unsolicited and disregarded. Conformant servers MUST
+        // echo the queryid the client sent (we always send one).
+        const queryId = result.attrs.queryid ?? "";
+        const entry = this.session?.__mamQueries.get(queryId);
         if (!entry) {
             this.session?.log.debug(
                 `ignoring MAM result for unknown query ${queryId}`,
