@@ -260,11 +260,12 @@ the stored list and the claim ends:
 
 * A copy that was accepted, rejected, or too late is removed. Putting that
   copy back in the list does not send it again.
-* A temporary failure keeps its retry time on the matching copy.
+* A temporary failure keeps its retry time on the matching copy. A copy
+  whose next retry would fall after its delivery window is removed.
 * Two identical items are matched one at a time, including any retry
   already stored, so settling one does not drop or retry both.
 * The pass stops at the replaced list. Anything still due in it waits for
-  a later poll, rather than being sent in this one. The claim does not
+  a later claim, rather than being sent in this pass. The claim does not
   keep holding that list. A `ttl` of 0 added during the send is only worth
   delivering for a minute, and waiting out the rest of the two-minute
   claim could miss it.
@@ -397,16 +398,17 @@ to look after.
   wake-up score itself moves only while it is still the lease this server
   took. A later rewrite is not held by a claim that was given up.
 
-* **A client rewrite during a claim does not unlock it.** The new list is
-  stored, and the wake-up stays at the claim when the new list would be due
-  sooner. The lease end is kept in Redis at `sockethub:{scheduled}:leases`
-  and compared there. The write does not read the server's clock, so a fast
-  clock cannot decide the lease is over and move the wake-up into the past,
-  which would let a second server send the message too. A lease that has
-  already ended is in the past, so the subscription stays due. When the
-  holder finishes, it clears the lease and sets the list's own next time,
-  including after it has taken already-sent messages out of a list the
-  client replaced during the send. See [Send later](#send-later).
+* **A client rewrite during a claim does not unlock it.** A non-empty new
+  list is stored, and the wake-up stays at the claim when the new list would
+  be due sooner. The lease end is kept in Redis at
+  `sockethub:{scheduled}:leases` and compared there. The write does not read
+  the server's clock, so a fast clock cannot decide the lease is over and
+  move the wake-up into the past, which would let a second server send the
+  message too. A lease that has already ended is in the past, so holding the
+  wake-up at it still leaves the subscription due. When the holder finishes,
+  it clears the lease and sets the list's own next time, including after it
+  has taken already-sent messages out of a list the client replaced during
+  the send. See [Send later](#send-later).
 
 * **Logs** name push service hosts, never a delivery URL. With Sentry
   enabled, this platform's outbound requests are left out of its breadcrumbs
