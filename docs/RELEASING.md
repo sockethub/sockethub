@@ -339,6 +339,9 @@ it has to. `scripts/release-version.js` works those out against the previous `vX
   `@sockethub/schemas`, the server ships a copy of the client bundle, and the examples site is
   built with both, so a new `@sockethub/schemas` also bumps `@sockethub/client`,
   `@sockethub/server`, and `@sockethub/examples`.
+- **Packages that contain an updated library**: `@sockethub/schemas`, `@sockethub/client`, and
+  `@sockethub/examples` publish browser code, which has npm libraries such as Ajv copied into
+  it. They are bumped when `bun.lock` moves one of those libraries to another version.
 - **Packages whose range no longer matches**: a package that asks for `@sockethub/util@^2.2.0`
   is left alone by `2.2.1`, and bumped by `3.0.0` so that it can ask for `^3.0.0`.
 - **Packages still on a prerelease**, when the release is stable: `1.0.0-beta.8` becomes
@@ -365,12 +368,11 @@ server package's own. A release that only fixes `@sockethub/util` is:
 - `sockethub`: `5.0.1` → `5.0.2`
 - `@sockethub/util`: `2.2.0` → `2.2.1`
 
-This works because the packages load each other from `node_modules`: the Node builds keep
-`@sockethub/*` imports external (`--external '@sockethub/*'`) instead of inlining them. So is
-`undici`, in every package that uses it: the request guard from `@sockethub/util` only works
-with the same copy of `undici` that makes the request. Other third party dependencies are
-still inlined, so an update that only changes `bun.lock` does not count as a change to a
-package.
+This works because the Node builds copy nothing in (`--packages external --external
+'@sockethub/*'`): each package loads the other `@sockethub/*` packages and its npm libraries
+from `node_modules`. A library update that stays inside the range in a `package.json`
+therefore reaches users on their next install, without a release. Every library a package
+imports has to be listed in its `dependencies`.
 
 ## Troubleshooting
 

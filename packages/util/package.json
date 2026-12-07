@@ -53,7 +53,7 @@
   },
   "homepage": "https://github.com/sockethub/sockethub/tree/master/packages/util",
   "scripts": {
-    "build": "bun build src/index.ts src/net/index.ts src/error/index.ts src/crypto/index.ts --outdir dist --target node --format esm --external '@sockethub/*' --sourcemap=external --external undici",
+    "build": "bun build src/index.ts src/net/index.ts src/error/index.ts src/crypto/index.ts --outdir dist --target node --format esm --packages external --external '@sockethub/*' --sourcemap=external",
     "clean": "rm -rf dist",
     "clean:deps": "rm -rf node_modules"
   },

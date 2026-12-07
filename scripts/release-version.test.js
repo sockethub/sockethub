@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import {
+    bundledLibraries,
     commitLevel,
     findProblems,
     planRelease,
@@ -187,6 +188,29 @@ describe("planRelease", () => {
         });
     });
 
+    it("bumps a package whose bundled library moved, and what contains it", () => {
+        const manifests = workspace();
+        const plan = planRelease({
+            manifests,
+            changes: new Map(),
+            libraries: ["@sockethub/schemas"],
+            bump: "patch",
+        });
+
+        expect(plan.get("@sockethub/schemas")).toEqual({
+            from: "3.0.0",
+            to: "3.0.1",
+            reason: "library updated",
+        });
+        expect([...plan.keys()].sort()).toEqual([
+            "@sockethub/client",
+            "@sockethub/examples",
+            "@sockethub/schemas",
+            "@sockethub/server",
+            "sockethub",
+        ]);
+    });
+
     it("also bumps the packages whose range a major leaves behind", () => {
         const manifests = workspace();
         const plan = planRelease({
@@ -308,6 +332,60 @@ describe("planRelease", () => {
                 "@sockethub/util"
             ],
         ).toBe("^1.0.0");
+    });
+});
+
+describe("bundledLibraries", () => {
+    /** bun.lock for a client that bundles ajv, which brings its own helpers. */
+    const lock = (ajv = "8.18.0", nested = "1.0.0") => ({
+        workspaces: {
+            "packages/client": {
+                name: "@sockethub/client",
+                dependencies: {
+                    "@sockethub/schemas": "workspace:*",
+                    ajv: "^8.0.0",
+                },
+                devDependencies: { sinon: "^21.0.0" },
+            },
+        },
+        packages: {
+            "@sockethub/schemas": [
+                "@sockethub/schemas@workspace:packages/schemas",
+            ],
+            ajv: [
+                `ajv@${ajv}`,
+                "",
+                { dependencies: { "fast-uri": "^3.0.0", traverse: "^1.0.0" } },
+                "sha512-a",
+            ],
+            "fast-uri": ["fast-uri@3.1.0", "", {}, "sha512-b"],
+            traverse: ["traverse@2.0.0", "", {}, "sha512-c"],
+            "ajv/traverse": [`traverse@${nested}`, "", {}, "sha512-d"],
+            sinon: ["sinon@21.0.0", "", {}, "sha512-e"],
+        },
+    });
+    const libraries = (from) =>
+        bundledLibraries(from, "packages/client", "dependencies");
+
+    it("lists what one manifest field installs, nested copies included", () => {
+        expect(libraries(lock())).toEqual([
+            "ajv@8.18.0",
+            "fast-uri@3.1.0",
+            "traverse@1.0.0",
+        ]);
+    });
+
+    it("changes when bun.lock moves a library, however deep", () => {
+        expect(libraries(lock("8.18.1"))).not.toEqual(libraries(lock()));
+        expect(libraries(lock("8.18.0", "1.0.1"))).not.toEqual(
+            libraries(lock()),
+        );
+    });
+
+    it("is empty for a package bun.lock does not know", () => {
+        expect(bundledLibraries(lock(), "packages/new", "dependencies")).toEqual(
+            [],
+        );
     });
 });
 

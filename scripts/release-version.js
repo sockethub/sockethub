@@ -15,6 +15,8 @@
  * and is not published again:
  *   - a package whose files changed since the last `vX.Y.Z` tag, apart from
  *     Markdown and tests,
+ *   - a package whose build copies in an npm library that `bun.lock` has moved
+ *     to another version since then (BUNDLES),
  *   - a package that contains the build output of a bumped package (EMBEDS),
  *   - a package whose range on a bumped package no longer matches,
  *   - a package still on a prerelease version, when the release is stable,
@@ -39,6 +41,17 @@ export const EMBEDS = {
     "@sockethub/client": ["@sockethub/schemas"],
     "@sockethub/examples": ["@sockethub/client", "@sockethub/schemas"],
     "@sockethub/server": ["@sockethub/client"],
+};
+
+// Node loads npm libraries from node_modules, so the Node builds leave them
+// out and a new version of one reaches users without a release. A browser
+// cannot, so these packages copy their libraries into the files they publish
+// and have to be published again when one moves. The value is the manifest
+// field that lists the libraries.
+export const BUNDLES = {
+    "@sockethub/client": "dependencies",
+    "@sockethub/examples": "devDependencies",
+    "@sockethub/schemas": "dependencies",
 };
 
 // Files that do not reach the published package
@@ -69,16 +82,68 @@ export function commitLevel(subject, body = "") {
 }
 
 /**
+ * The npm libraries a workspace package's build can copy in: everything
+ * bun.lock installs for one field of its manifest, as sorted `name@version`.
+ * Workspace packages are left out; EMBEDS covers those.
+ *
+ * @param lock  bun.lock, parsed
+ * @param dir   the package's directory, as bun.lock names its workspace
+ * @param field the manifest field to start from
+ */
+export function bundledLibraries(lock, dir, field) {
+    const workspace = lock.workspaces?.[dir] ?? {};
+    const visited = new Set();
+    const found = new Set();
+
+    function visit(path, names) {
+        for (const name of names) {
+            // bun.lock keys a nested copy by the packages that lead to it, so
+            // look beside the dependent first and then further out
+            let at = path;
+            while (at.length > 0 && !lock.packages[[...at, name].join("/")]) {
+                at = at.slice(0, -1);
+            }
+            const key = [...at, name].join("/");
+            const entry = lock.packages[key];
+            if (!entry || entry[0].includes("@workspace:")) continue;
+            if (visited.has(key)) continue;
+            visited.add(key);
+            found.add(entry[0]);
+            const info = entry.find((part) => typeof part === "object") ?? {};
+            visit(
+                [...at, name],
+                Object.keys({
+                    ...info.dependencies,
+                    ...info.optionalDependencies,
+                    ...info.peerDependencies,
+                }),
+            );
+        }
+    }
+
+    visit([workspace.name], Object.keys(workspace[field] ?? {}));
+    return [...found].sort();
+}
+
+/**
  * Work out the release and apply it to the manifests.
  *
  * @param manifests the package.json of every published package; edited in place
  * @param changes   Map of package name to the level its commits ask for, for
  *                  each package whose files changed since the last release
+ * @param libraries names of the packages that contain an npm library whose
+ *                  version moved since the last release
  * @param bump      the bump requested for the release
  * @param preid     prerelease identifier, for the `pre*` bumps
  * @returns Map of package name to { from, to, reason } for each bumped package
  */
-export function planRelease({ manifests, changes, bump, preid }) {
+export function planRelease({
+    manifests,
+    changes,
+    libraries = [],
+    bump,
+    preid,
+}) {
     const byName = new Map(
         manifests.map((manifest) => [manifest.name, manifest]),
     );
@@ -118,6 +183,7 @@ export function planRelease({ manifests, changes, bump, preid }) {
     }
 
     for (const [name, level] of changes) add(name, level, REASONS[level]);
+    for (const name of libraries) add(name, "patch", "library updated");
     if (!prerelease) {
         for (const { name, version } of manifests) {
             if (isPrerelease(version))
@@ -263,6 +329,8 @@ export function summarize(plan) {
 const git = (...args) =>
     execFileSync("git", args, {
         encoding: "utf8",
+        // bun.lock at a tag is larger than the default buffer
+        maxBuffer: 64 * 1024 * 1024,
         stdio: ["ignore", "pipe", "ignore"],
     }).trim();
 
@@ -328,6 +396,26 @@ function changesSince(tag, packages) {
     return changes;
 }
 
+/** Names of the packages whose bundled npm libraries moved since the tag. */
+function librariesMovedSince(tag, packages) {
+    if (!tag) return [];
+    const now = Bun.JSONC.parse(readFileSync("bun.lock", "utf8"));
+    let then = { packages: {} };
+    try {
+        then = Bun.JSONC.parse(git("show", `${tag}:bun.lock`));
+    } catch {
+        // No readable lockfile at the tag: every library counts as moved
+    }
+    return packages
+        .filter(({ dir, manifest }) => {
+            const field = BUNDLES[manifest.name];
+            const libraries = (lock) =>
+                bundledLibraries(lock, dir, field).join("\n");
+            return field && libraries(now) !== libraries(then);
+        })
+        .map(({ manifest }) => manifest.name);
+}
+
 function check() {
     const packages = loadPackages();
     const manifests = packages.map(({ manifest }) => manifest);
@@ -339,7 +427,12 @@ function check() {
 
     const problems = findProblems({
         manifests,
-        changed: tag ? [...changesSince(tag, packages).keys()] : [],
+        changed: tag
+            ? [
+                  ...changesSince(tag, packages).keys(),
+                  ...librariesMovedSince(tag, packages),
+              ]
+            : [],
         previousVersion(name) {
             try {
                 return JSON.parse(
@@ -369,6 +462,7 @@ function bumpVersions(bump, preid) {
     const plan = planRelease({
         manifests: packages.map(({ manifest }) => manifest),
         changes: changesSince(tag, packages),
+        libraries: librariesMovedSince(tag, packages),
         bump,
         preid: preid || undefined,
     });
