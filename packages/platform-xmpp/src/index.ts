@@ -41,10 +41,20 @@ import {
 import { guardXmppConnections } from "./guard.js";
 import { IncomingHandlers } from "./incoming-handlers.js";
 import { PlatformSchema } from "./schema.js";
-import type { XmppCredentialsObject, XmppPlatformSession } from "./types.js";
+import type {
+    XmppCredentialsObject,
+    XmppMamQuery,
+    XmppMamQueryObject,
+    XmppPlatformSession,
+} from "./types.js";
 import { utils } from "./utils.js";
 
-export type { XmppCredentialsObject, XmppPlatformSession } from "./types.js";
+export type {
+    XmppCredentialsObject,
+    XmppMamQuery,
+    XmppMamQueryObject,
+    XmppPlatformSession,
+} from "./types.js";
 
 /**
  * xmpp.js never sets TLS SNI, and `@xmpp/resolve` connects to raw IPs from
@@ -111,6 +121,8 @@ export default class XMPP implements PersistentPlatformInterface {
     readonly sendToClient: PlatformSendToClient;
     /** @internal Set of bare JIDs for rooms this client has joined. */
     public __knownRooms: Set<string>;
+    /** @internal In-flight MAM queries, keyed by their `mam_` id. */
+    public __mamQueries: Map<string, XmppMamQuery>;
     /** @internal Bare JID of the authenticated account, used by IncomingHandlers. */
     public __bareJid: string | undefined;
     protected __clientConstructor: (
@@ -138,6 +150,7 @@ export default class XMPP implements PersistentPlatformInterface {
         this.credentialsHash = undefined;
         this.__initialized = false;
         this.__knownRooms = new Set();
+        this.__mamQueries = new Map();
         this.createClient();
         this.createXml();
     }
@@ -722,6 +735,108 @@ export default class XMPP implements PersistentPlatformInterface {
                 )
                 .then(() => done())
                 .catch(done);
+        } else if (queryType === "mam") {
+            // XEP-0313 MAM history query. See the platform README.
+            const queryId = `mam_${randomUUID()}`;
+            const mam = job.object as XmppMamQueryObject | undefined;
+            const target = job.target;
+
+            // A user may only query their own archive or a MUC room's archive
+            // (XEP-0313 §4). Address rooms directly; a 1:1 query goes to the
+            // account's own bare JID (a bare account JID means "my archive").
+            const to = target?.type === "room" ? target?.id : this.__bareJid;
+
+            const fields: XmppElement[] = [
+                this.__xml(
+                    "field",
+                    { var: "FORM_TYPE", type: "hidden" },
+                    this.__xml("value", {}, "urn:xmpp:mam:2"),
+                ),
+            ];
+            const withJid =
+                mam?.with ??
+                (target?.type === "person"
+                    ? (target.id ?? "").split("/")[0]
+                    : undefined);
+            if (withJid) {
+                fields.push(
+                    this.__xml(
+                        "field",
+                        { var: "with" },
+                        this.__xml("value", {}, withJid),
+                    ),
+                );
+            }
+            if (mam?.start) {
+                fields.push(
+                    this.__xml(
+                        "field",
+                        { var: "start" },
+                        this.__xml("value", {}, mam.start),
+                    ),
+                );
+            }
+            if (mam?.end) {
+                fields.push(
+                    this.__xml(
+                        "field",
+                        { var: "end" },
+                        this.__xml("value", {}, mam.end),
+                    ),
+                );
+            }
+
+            const form = this.__xml(
+                "x",
+                { xmlns: "jabber:x:data", type: "submit" },
+                ...fields,
+            );
+
+            const rsmChildren: XmppElement[] = [];
+            if (typeof mam?.max === "number") {
+                rsmChildren.push(this.__xml("max", {}, String(mam.max)));
+            }
+            if (mam?.before === true) {
+                // Empty <before/> = "from the most recent page" (XEP-0059 §2.5).
+                rsmChildren.push(this.__xml("before"));
+            } else if (typeof mam?.before === "string") {
+                rsmChildren.push(this.__xml("before", {}, mam.before));
+            }
+            if (mam?.after) {
+                rsmChildren.push(this.__xml("after", {}, mam.after));
+            }
+            const rsm =
+                rsmChildren.length > 0
+                    ? this.__xml(
+                          "set",
+                          { xmlns: "http://jabber.org/protocol/rsm" },
+                          ...rsmChildren,
+                      )
+                    : undefined;
+
+            this.__mamQueries.set(queryId, { target });
+            this.log.debug(
+                `sending MAM query ${queryId} from ${job.actor.id} for ${target?.id}`,
+            );
+
+            this.__client
+                .send(
+                    this.__xml(
+                        "iq",
+                        { id: queryId, type: "set", from: job.actor.id, to },
+                        this.__xml(
+                            "query",
+                            { xmlns: "urn:xmpp:mam:2", queryid: queryId },
+                            form,
+                            rsm,
+                        ),
+                    ),
+                )
+                .then(() => done())
+                .catch((err: unknown) => {
+                    this.__mamQueries.delete(queryId);
+                    done(toError(err));
+                });
         } else {
             const queryId = `attendance_${randomUUID()}`;
 
@@ -764,6 +879,7 @@ export default class XMPP implements PersistentPlatformInterface {
         this.log.debug("cleanup");
         this.__initialized = false;
         this.__knownRooms.clear();
+        this.__mamQueries.clear();
         if (this.__client) {
             if (typeof this.__client.stop === "function") {
                 this.__client.stop();

@@ -148,6 +148,30 @@ const job = {
             type: "room-info",
         },
     },
+    queryMam: {
+        actor: actor,
+        target: target.partyroom,
+        object: {
+            type: "mam",
+            max: 20,
+            before: "arch-xyz",
+        },
+    },
+    queryMamPerson: {
+        actor: actor,
+        target: target.mrfoobar,
+        object: {
+            type: "mam",
+        },
+    },
+    queryMamLatest: {
+        actor: actor,
+        target: target.partyroom,
+        object: {
+            type: "mam",
+            before: true,
+        },
+    },
 };
 
 describe("setTlsServername", () => {
@@ -869,6 +893,126 @@ describe("XMPP", () => {
                     expect(xmlFake.getCall(1).args[1].id).toMatch(/^room_info_/);
                     done();
                 });
+            });
+        });
+
+        describe("#query (MAM)", () => {
+            interface FakeElement {
+                name: string;
+                attrs?: Record<string, string | undefined>;
+                children: Array<FakeElement | string>;
+            }
+
+            function child(element: FakeElement, name: string): FakeElement {
+                const found = element.children.find(
+                    (c): c is FakeElement =>
+                        typeof c !== "string" && c.name === name,
+                );
+                if (!found) {
+                    throw new Error(`no <${name}> child`);
+                }
+                return found;
+            }
+
+            function setup() {
+                const send = sinon.fake.resolves();
+                const xmlFake = sinon.fake(
+                    (
+                        name: string,
+                        attrs?: Record<string, string | undefined>,
+                        ...children: unknown[]
+                    ) => ({ name, attrs, children }) as unknown as FakeElement,
+                );
+
+                class TestXMPP extends XMPP {
+                    protected createXml(): void {
+                        this.__xml = xmlFake as unknown as typeof this.__xml;
+                    }
+                }
+
+                const instance = new TestXMPP({
+                    id: actor.id,
+                    log: {
+                        debug: sinon.fake(),
+                        error: sinon.fake(),
+                        warn: sinon.fake(),
+                        info: sinon.fake(),
+                    },
+                    sendToClient: sinon.fake(),
+                    updateActor: sinon.fake.resolves(),
+                });
+                instance.__bareJid = actor.id;
+                instance.__client = {
+                    send,
+                } as unknown as XmppClientInstance;
+                return { instance, send };
+            }
+
+            function runQuery(instance: XMPP, j: unknown): Promise<void> {
+                return new Promise<void>((resolve, reject) => {
+                    instance.query(j as never, (err) =>
+                        err ? reject(err) : resolve(),
+                    );
+                });
+            }
+
+            test("a room query is addressed to the room with max and before", async () => {
+                const { instance, send } = setup();
+                await runQuery(instance, job.queryMam);
+
+                const iq = send.getCall(0).args[0] as FakeElement;
+                expect(iq.name).toEqual("iq");
+                expect(iq.attrs?.type).toEqual("set");
+                expect(iq.attrs?.to).toEqual("partyroom@jabber.net");
+                expect(iq.attrs?.from).toEqual(actor.id);
+                expect(iq.attrs?.id).toMatch(/^mam_/);
+
+                const query = child(iq, "query");
+                expect(query.attrs?.xmlns).toEqual("urn:xmpp:mam:2");
+                expect(query.attrs?.queryid).toEqual(iq.attrs?.id);
+
+                const set = child(query, "set");
+                expect(set.attrs?.xmlns).toEqual(
+                    "http://jabber.org/protocol/rsm",
+                );
+                expect(child(set, "max").children).toEqual(["20"]);
+                expect(child(set, "before").children).toEqual(["arch-xyz"]);
+            });
+
+            test("the latest-page query emits an empty before element", async () => {
+                const { instance, send } = setup();
+                await runQuery(instance, job.queryMamLatest);
+                const iq = send.getCall(0).args[0] as FakeElement;
+                const set = child(child(iq, "query"), "set");
+                expect(child(set, "before").children).toEqual([]);
+            });
+
+            test("a 1:1 query targets the own archive and filters by with", async () => {
+                const { instance, send } = setup();
+                await runQuery(instance, job.queryMamPerson);
+
+                const iq = send.getCall(0).args[0] as FakeElement;
+                expect(iq.attrs?.to).toEqual(actor.id);
+                expect(iq.attrs?.to).not.toEqual("mrfoobar@jabber.net");
+
+                const form = child(child(iq, "query"), "x");
+                expect(form.attrs?.xmlns).toEqual("jabber:x:data");
+                const fields = form.children.filter(
+                    (c): c is FakeElement =>
+                        typeof c !== "string" && c.name === "field",
+                );
+                const formType = fields.find(
+                    (f) => f.attrs?.var === "FORM_TYPE",
+                );
+                expect(formType).toBeDefined();
+                expect(
+                    child(formType as FakeElement, "value").children,
+                ).toEqual(["urn:xmpp:mam:2"]);
+                const withField = fields.find((f) => f.attrs?.var === "with");
+                expect(withField).toBeDefined();
+                expect(
+                    child(withField as FakeElement, "value").children,
+                ).toEqual(["mrfoobar@jabber.net"]);
             });
         });
 

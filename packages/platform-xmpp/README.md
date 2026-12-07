@@ -19,7 +19,8 @@ updates through ActivityStreams messages.
 * **request-friend** - Send a contact/buddy request
 * **remove-friend** - Remove a contact from the roster
 * **make-friend** - Accept a contact request
-* **query** - Query room attendance and room information via service discovery
+* **query** - Query room attendance and room information (service discovery),
+  and fetch server-side chat history (MAM)
 
 ## Authentication
 
@@ -270,6 +271,95 @@ non-recoverable connection error.
 }
 ```
 
+### Query Chat History (MAM)
+
+Requests server-side chat history with
+[XEP-0313 Message Archive Management](https://xmpp.org/extensions/xep-0313.html).
+`target` is the room, or the peer JID for a 1:1 conversation (the query is sent to
+your own archive with the peer as the `with` filter). Issue the query again with
+`before` to page backwards through history.
+
+```javascript
+{
+  type: "query",
+  "@context": sc.contextFor("xmpp"),
+  actor: {
+    id: "user@example.org/web",
+    type: "person"
+  },
+  target: {
+    id: "room@conference.example.org",
+    type: "room"
+  },
+  object: {
+    type: "mam",
+    max: 50,
+    before: true
+  }
+}
+```
+
+Each archived message is delivered as a `send` activity — the same shape as a live
+message, with `published` set from the archive timestamp and `object["xmpp:stanza-id"]`
+carrying the [XEP-0359](https://xmpp.org/extensions/xep-0359.html) id (falling back
+to the MAM archive id when the server omits it):
+
+```javascript
+{
+  type: "send",
+  "@context": sc.contextFor("xmpp"),
+  actor: {
+    id: "room@conference.example.org/alice",
+    type: "person",
+    name: "alice"
+  },
+  target: {
+    id: "room@conference.example.org",
+    type: "room"
+  },
+  published: "2023-01-02T03:04:05.000Z",
+  object: {
+    type: "message",
+    content: "hello world",
+    id: "msg-1",
+    "xmpp:stanza-id": "sid-1"
+  }
+}
+```
+
+When the query finishes, a `query` activity with `object.type` `mam` reports the
+paging state from the XEP-0059 response set. `complete: false` means more pages are
+available; request the next page with `object.before` set to the previous page's
+`first` id.
+
+```javascript
+{
+  type: "query",
+  "@context": sc.contextFor("xmpp"),
+  actor: {
+    id: "room@conference.example.org",
+    type: "room"
+  },
+  target: {
+    id: "user@example.org/web",
+    type: "person"
+  },
+  object: {
+    type: "mam",
+    complete: true,
+    count: 120,
+    first: "sid-1",
+    last: "sid-50"
+  }
+}
+```
+
+Query object fields: `max` (page size), `start` and `end` (ISO 8601 bounds),
+`before` (an RSM id, or `true` for the most recent page), `after` (an RSM id), and
+`with` (the peer bare JID for 1:1 history; derived from `target` when omitted). A
+server error — for example when it does not support MAM — is delivered as the same
+completion activity with an `error` field.
+
 ### Disconnect Example
 
 ```javascript
@@ -346,6 +436,7 @@ activity carries this account's bare JID in `target.id`.
 
 * **Instant messaging**: Send and receive one-on-one messages
 * **Multi-user chat**: Join and participate in chat rooms (MUCs)
+* **Chat history**: Fetch server-side message archives (XEP-0313 MAM)
 * **Contact management**: Add, remove, and manage contact lists
 * **Presence**: Handle online/offline status and presence updates
 * **Authentication**: Support for various XMPP authentication methods

@@ -6,6 +6,7 @@ import { PlatformSchema } from "./schema.js";
 
 const ajv = new Ajv({ strictTypes: false });
 const validate = ajv.compile(PlatformSchema.credentials);
+const validateMessages = ajv.compile(PlatformSchema.messages);
 
 const base = {
     actor: { id: "user@jabber.net", type: "person" },
@@ -31,5 +32,34 @@ describe("PlatformSchema.credentials", () => {
 
     test("rejects credentials without a password", () => {
         expect(validate(base)).toBe(false);
+    });
+});
+
+describe("PlatformSchema.messages", () => {
+    test("accepts a MAM history query from the most recent page", () => {
+        expect(
+            validateMessages({
+                type: "query",
+                object: { type: "mam", before: true, max: 20 },
+            }),
+        ).toBe(true);
+    });
+
+    test("accepts a MAM query bounded by an RSM id", () => {
+        expect(
+            validateMessages({
+                type: "query",
+                object: { type: "mam", before: "arch-1" },
+            }),
+        ).toBe(true);
+    });
+
+    test("rejects a MAM query with an unknown field", () => {
+        expect(
+            validateMessages({
+                type: "query",
+                object: { type: "mam", bogus: 1 },
+            }),
+        ).toBe(false);
     });
 });

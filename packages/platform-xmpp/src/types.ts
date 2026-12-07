@@ -40,6 +40,34 @@ export interface XmppHandlerSession {
     __knownRooms: Set<string>;
     /** Bare JID of the authenticated account, set on connect. */
     __bareJid?: string;
+    /** In-flight MAM queries keyed by their `mam_` id, for result correlation. */
+    __mamQueries: Map<string, XmppMamQuery>;
     actor?: ActivityActor;
     connection?: { disconnect?: () => void };
+}
+
+/**
+ * Context for an in-flight XEP-0313 MAM query, keyed by the query's `mam_` id.
+ * The target lets streamed results be attributed to the room/conversation the
+ * client asked about (the outer `<message>` envelope only carries the archive).
+ */
+export interface XmppMamQuery {
+    target?: { id: string; type: string };
+}
+
+/** Inbound `object` of a MAM history query (`query` verb, `object.type: "mam"`). */
+export interface XmppMamQueryObject {
+    type: "mam";
+    /** Page size (XEP-0059 `<max>`). */
+    max?: number;
+    /** ISO 8601 lower bound for the message archive. */
+    start?: string;
+    /** ISO 8601 upper bound for the message archive. */
+    end?: string;
+    /** RSM id to fetch messages *before*, or `true` for the most recent page. */
+    before?: string | boolean;
+    /** RSM id to fetch messages *after*. */
+    after?: string;
+    /** 1:1 peer bare JID; auto-derived from the target for person queries. */
+    with?: string;
 }

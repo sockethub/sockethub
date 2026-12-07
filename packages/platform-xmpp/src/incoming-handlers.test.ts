@@ -16,6 +16,7 @@ function makeSession(overrides: Partial<XmppHandlerSession> = {}): XmppHandlerSe
         sendToClient: sinon.fake(),
         log: { debug: sinon.fake(), error: sinon.fake(), warn: sinon.fake(), info: sinon.fake() },
         __knownRooms: new Set(),
+        __mamQueries: new Map(),
         __bareJid: "user@example.org",
         actor: undefined,
         connection: undefined,
@@ -40,7 +41,7 @@ describe("Incoming handlers", () => {
             ih = new IncomingHandlers(makeSession({ sendToClient }));
         });
 
-        stanzas.forEach(([name, stanza, asobject]) => {
+        stanzas.forEach(([name, stanza, asobject, setup]) => {
             test(name, () => {
                 const xmlObj = parse(
                     name === "attendance"
@@ -50,6 +51,12 @@ describe("Incoming handlers", () => {
                         )
                         : stanza,
                 );
+                // MAM results are correlated against an in-flight query.
+                for (const query of setup?.mam ?? []) {
+                    ih.session?.__mamQueries.set(query.id, {
+                        target: query.target,
+                    });
+                }
                 ih.stanza(xmlObj);
                 sinon.assert.calledWith(sendToClient, asobject);
             });
@@ -512,6 +519,65 @@ describe("Incoming handlers", () => {
                 }),
             );
             expect(() => ih.close()).not.toThrow();
+        });
+    });
+
+    describe("MAM history queries", () => {
+        let ih: IncomingHandlers;
+        let sendToClient: ReturnType<typeof sinon.fake>;
+
+        beforeEach(() => {
+            sendToClient = sinon.fake();
+            ih = new IncomingHandlers(makeSession({ sendToClient }));
+        });
+
+        test("ignores a streamed result for an unknown query", () => {
+            ih.stanza(
+                parse(
+                    `<message to="user@example.org"><result xmlns="urn:xmpp:mam:2" queryid="mam_unknown" id="a"><forwarded xmlns="urn:xmpp:forward:0"><message from="friend@example.org/phone" type="chat" id="m"><body>hi</body></message></forwarded></result></message>`,
+                ),
+            );
+            sinon.assert.notCalled(sendToClient);
+        });
+
+        test("correlates a result without queryid to a single in-flight query", () => {
+            ih.session?.__mamQueries.set("mam_only", {
+                target: { id: "friend@example.org", type: "person" },
+            });
+            ih.stanza(
+                parse(
+                    `<message to="user@example.org"><result xmlns="urn:xmpp:mam:0" id="a"><forwarded xmlns="urn:xmpp:forward:0"><message from="friend@example.org/phone" type="chat" id="m"><body>hi</body></message></forwarded></result></message>`,
+                ),
+            );
+            sinon.assert.calledOnce(sendToClient);
+            const arg = sendToClient.getCall(0).args[0];
+            expect(arg.type).toEqual("send");
+            expect(arg.target.id).toEqual("friend@example.org");
+        });
+
+        test("drops the query from the registry once fin arrives", () => {
+            ih.session?.__mamQueries.set("mam_done", {
+                target: { id: "room@conference.example.org", type: "room" },
+            });
+            ih.stanza(
+                parse(
+                    `<iq from="room@conference.example.org" to="user@example.org" type="result" id="mam_done"><fin xmlns="urn:xmpp:mam:2" complete="true"/></iq>`,
+                ),
+            );
+            expect(ih.session?.__mamQueries.has("mam_done")).toBe(false);
+        });
+
+        test("still routes a plain (non-MAM) message normally", () => {
+            ih.stanza(
+                parse(
+                    `<message from="radical@example.org/thinkpad" to="user@example.org" type="chat" id="m1"><body>ohai</body></message>`,
+                ),
+            );
+            sinon.assert.calledOnce(sendToClient);
+            expect(sendToClient.getCall(0).args[0].type).toEqual("send");
+            expect(sendToClient.getCall(0).args[0].object.content).toEqual(
+                "ohai",
+            );
         });
     });
 });

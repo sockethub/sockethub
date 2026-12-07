@@ -33,6 +33,7 @@ export const PlatformSchema: PlatformSchemaStruct = {
                     { $ref: "#/definitions/objectTypes/presence" },
                     { $ref: "#/definitions/objectTypes/attendance" },
                     { $ref: "#/definitions/objectTypes/room-info" },
+                    { $ref: "#/definitions/objectTypes/mam" },
                 ],
             },
         },
@@ -85,6 +86,28 @@ export const PlatformSchema: PlatformSchemaStruct = {
                     additionalProperties: false,
                     properties: { type: { enum: ["room-info"] } },
                 },
+                // XEP-0313 MAM history query (see the platform README).
+                mam: {
+                    type: "object",
+                    required: ["type"],
+                    additionalProperties: false,
+                    properties: {
+                        type: { enum: ["mam"] },
+                        max: { type: "integer", minimum: 1 },
+                        start: { type: "string" },
+                        end: { type: "string" },
+                        after: { type: "string" },
+                        with: { type: "string" },
+                        // An RSM id, or `true` for the most recent page
+                        // (emits an empty <before/> child).
+                        before: {
+                            oneOf: [
+                                { type: "string" },
+                                { type: "boolean", enum: [true] },
+                            ],
+                        },
+                    },
+                },
             },
         },
     },
@@ -122,6 +145,7 @@ export const PlatformSchema: PlatformSchemaStruct = {
                     { $ref: "#/definitions/responses/attendance" },
                     { $ref: "#/definitions/responses/roomInfo" },
                     { $ref: "#/definitions/responses/connect" },
+                    { $ref: "#/definitions/responses/mam" },
                 ],
             },
         },
@@ -191,6 +215,21 @@ export const PlatformSchema: PlatformSchemaStruct = {
                         type: { enum: ["connect"] },
                         status: { type: "string" },
                         condition: { type: "string" },
+                    },
+                },
+                // Completion of a XEP-0313 MAM history query (paging data from
+                // <fin>). Only `type` is required, so an error completion can
+                // carry `{ type: "mam" }` plus a top-level `error`.
+                mam: {
+                    type: "object",
+                    required: ["type"],
+                    additionalProperties: false,
+                    properties: {
+                        type: { enum: ["mam"] },
+                        complete: { type: "boolean" },
+                        count: { type: "integer", minimum: 0 },
+                        first: { type: "string" },
+                        last: { type: "string" },
                     },
                 },
                 roomInfoField: {

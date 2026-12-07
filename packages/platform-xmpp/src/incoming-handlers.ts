@@ -64,6 +64,17 @@ function getMessageReplaceId(stanza: XmppElement): string | null {
     }
 }
 
+/**
+ * Whether a `<message>` stanza is an XEP-0313 MAM result envelope. The real
+ * message is nested in a `<result><forwarded>` child; the outer envelope only
+ * carries the archive id and the `queryid` used to correlate it.
+ */
+function isMamResult(stanza: XmppElement): boolean {
+    const result = stanza.getChild("result");
+    const xmlns = result?.attrs.xmlns;
+    return typeof xmlns === "string" && xmlns.startsWith("urn:xmpp:mam");
+}
+
 function getPresence(stanza: XmppElement): string {
     if (stanza.getChild("show")) {
         return stanza.getChild("show")?.getText();
@@ -407,6 +418,155 @@ export class IncomingHandlers {
         });
     }
 
+    /**
+     * A streamed XEP-0313 MAM result: one archived message wrapped in a
+     * `<result><forwarded>` envelope. Emitted as a `send` activity so it maps
+     * onto the same shape as the live message path.
+     */
+    notifyMamMessage(stanza: XmppElement): void {
+        const result = stanza.getChild("result");
+        if (!result) {
+            return;
+        }
+        // Some urn:xmpp:mam:0 servers omit queryid; fall back to the only
+        // in-flight query so those results are still correlated.
+        const queries = this.session?.__mamQueries;
+        let queryId = result.attrs.queryid ?? "";
+        if (!queryId && queries && queries.size === 1) {
+            queryId = queries.keys().next().value ?? "";
+        }
+        const entry = queries?.get(queryId);
+        if (!entry) {
+            this.session?.log.debug(
+                `ignoring MAM result for unknown query ${queryId}`,
+            );
+            return;
+        }
+
+        const forwarded = result.getChild("forwarded");
+        const inner = forwarded?.getChild("message");
+        if (!forwarded || !inner) {
+            return;
+        }
+        const body = getMessageBody(inner);
+        if (!body) {
+            return;
+        }
+
+        const from = inner.attrs.from ?? "";
+        const actor: ActivityActor = { type: "person", id: from };
+        if (entry.target?.type === "room") {
+            actor.name = from.split("/")[1];
+        }
+
+        const messageId = getMessageId(inner);
+        const object: ActivityObject = {
+            type: "message",
+            ...(messageId !== null && { id: messageId }),
+            content: body,
+        };
+        // XEP-0359 stanza-id, falling back to the MAM archive id so clients can
+        // dedupe when the server omits it.
+        const messageStanzaId = getMessageStanzaId(inner) ?? result.attrs.id;
+        if (messageStanzaId) {
+            object["xmpp:stanza-id"] = messageStanzaId;
+        }
+        const messageReplaceId = getMessageReplaceId(inner);
+        if (messageReplaceId) {
+            object["xmpp:replace"] = { id: messageReplaceId };
+        }
+
+        const target = entry.target ?? {
+            id: from.split("/")[0],
+            type: "person",
+        };
+
+        const activity: ActivityStream & { published?: string } = {
+            "@context": XMPP_CONTEXT,
+            type: "send",
+            actor,
+            target,
+            object,
+        };
+
+        const stamp =
+            getMessageTimestamp(inner) ?? getMessageTimestamp(forwarded);
+        if (stamp) {
+            const parsedTimestamp = new Date(stamp);
+            if (!Number.isNaN(parsedTimestamp.getTime())) {
+                activity.published = parsedTimestamp.toISOString();
+            }
+        }
+
+        this.session?.sendToClient(activity);
+    }
+
+    /**
+     * The `<fin>` completion of a MAM query, carrying XEP-0059 RSM paging data.
+     */
+    notifyMamFin(stanza: XmppElement): void {
+        const queryId = stanza.attrs.id ?? "";
+        const entry = this.session?.__mamQueries.get(queryId);
+        this.session?.__mamQueries.delete(queryId);
+
+        const fin = stanza.getChild("fin");
+        const object: ActivityObject = {
+            type: "mam",
+            complete: fin?.attrs.complete === "true",
+        };
+        const set = fin?.getChild("set");
+        if (set) {
+            const count = set.getChildText("count");
+            if (count != null && count !== "") {
+                object.count = Number(count);
+            }
+            const first = set.getChildText("first");
+            if (first) {
+                object.first = first;
+            }
+            const last = set.getChildText("last");
+            if (last) {
+                object.last = last;
+            }
+        }
+
+        this.session?.log.debug(`MAM query ${queryId} finished`);
+        this.session?.sendToClient({
+            "@context": XMPP_CONTEXT,
+            type: "query",
+            actor: entry?.target ?? {
+                id: stanza.attrs.from ?? "",
+                type: "person",
+            },
+            target: { id: stanza.attrs.to ?? "", type: "person" },
+            object,
+        });
+    }
+
+    /**
+     * A MAM IQ error (e.g. the server does not support MAM, or RSM paging with
+     * an empty `<before/>` is unsupported).
+     */
+    notifyMamError(stanza: XmppElement): void {
+        const queryId = stanza.attrs.id ?? "";
+        const entry = this.session?.__mamQueries.get(queryId);
+        this.session?.__mamQueries.delete(queryId);
+
+        const error = stanza.getChild("error");
+        this.session?.log.debug(`MAM query ${queryId} failed`);
+        this.session?.sendToClient({
+            "@context": XMPP_CONTEXT,
+            type: "query",
+            actor: entry?.target ?? {
+                id: stanza.attrs.from ?? "",
+                type: "person",
+            },
+            target: { id: stanza.attrs.to ?? "", type: "person" },
+            object: { type: "mam" },
+            error: error ? error.toString() : stanza.toString(),
+        });
+    }
+
     online(): void {
         this.session?.log.debug("online");
     }
@@ -417,9 +577,17 @@ export class IncomingHandlers {
                 this.notifyRoomInfoError(stanza);
                 return;
             }
+            if (stanza.is("iq") && stanza.attrs.id?.startsWith("mam_")) {
+                this.notifyMamError(stanza);
+                return;
+            }
             this.notifyError(stanza);
         } else if (stanza.is("message")) {
-            this.notifyChatMessage(stanza);
+            if (isMamResult(stanza)) {
+                this.notifyMamMessage(stanza);
+            } else {
+                this.notifyChatMessage(stanza);
+            }
         } else if (stanza.is("presence") && stanza.attrs.type === "subscribe") {
             this.subscribe(
                 { id: this.session?.__bareJid ?? "", type: "person" },
@@ -453,6 +621,15 @@ export class IncomingHandlers {
             ) {
                 this.session?.log.debug("got room info response");
                 this.notifyRoomInfo(stanza);
+                return;
+            }
+
+            if (
+                stanza.attrs.type === "result" &&
+                stanza.attrs.id?.startsWith("mam_")
+            ) {
+                this.session?.log.debug("got MAM fin response");
+                this.notifyMamFin(stanza);
                 return;
             }
 
