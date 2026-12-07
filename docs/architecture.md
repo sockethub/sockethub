@@ -279,10 +279,16 @@ A later request that routes to that same connection can find the process
 already dead. The server waits until any teardown already in progress has
 finished, then starts a replacement on the same Redis queue. The dead worker
 keeps its slot through that handoff, so another start cannot pass the same
-cap before the replacement is recorded. A result the server was already
-reading from the old queue is delivered first. Callbacks still waiting then
-move onto the replacement, and the job can still finish once. The old queue connection
-closes and leaves the shared queue in place.
+cap before the replacement is recorded. A completion or failure the server
+was already reading is delivered on its callback before any callbacks move.
+The replacement's event stream starts at the end of the Redis stream, and
+the old handler then deletes that result, so the replacement would not see
+it. Callbacks still waiting then move onto the replacement, and the job can
+still finish once. The old queue connection closes after the replacement is
+recorded and leaves the shared queue in place. It does not pause or resume
+that queue. A late credentials result from the dead worker would otherwise
+pause it, and the next add fails with `queue closed`, or resume a queue the
+replacement had paused because its own credentials had failed.
 
 If the request passes the first cap and start-rate checks and the
 replacement is then refused during the handoff, or the new process fails to
