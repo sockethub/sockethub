@@ -36,6 +36,8 @@ export const PlatformSchema: PlatformSchemaStruct = {
                     { $ref: "#/definitions/objectTypes/room-info" },
                     { $ref: "#/definitions/objectTypes/mam" },
                     { $ref: "#/definitions/objectTypes/join" },
+                    { $ref: "#/definitions/objectTypes/displayed" },
+                    { $ref: "#/definitions/objectTypes/serverInfo" },
                 ],
             },
         },
@@ -143,6 +145,27 @@ export const PlatformSchema: PlatformSchemaStruct = {
                         history: { type: "boolean" },
                     },
                 },
+                // XEP-0490 publish: the stanza-id of the last displayed message.
+                displayed: {
+                    type: "object",
+                    required: ["type"],
+                    additionalProperties: false,
+                    properties: {
+                        type: { enum: ["displayed"] },
+                        stanzaId: { type: "string" },
+                        // Set by the client after confirming the server
+                        // advertises `http://jabber.org/protocol/pubsub#publish-options`;
+                        // the platform refuses to publish without it.
+                        publishOptions: { type: "boolean" },
+                    },
+                },
+                // Query the account's own server capabilities (disco#info).
+                serverInfo: {
+                    type: "object",
+                    required: ["type"],
+                    additionalProperties: false,
+                    properties: { type: { enum: ["server-info"] } },
+                },
             },
         },
     },
@@ -182,6 +205,8 @@ export const PlatformSchema: PlatformSchemaStruct = {
                     { $ref: "#/definitions/responses/roomInfo" },
                     { $ref: "#/definitions/responses/connect" },
                     { $ref: "#/definitions/responses/mam" },
+                    { $ref: "#/definitions/responses/displayed" },
+                    { $ref: "#/definitions/responses/serverInfo" },
                 ],
             },
         },
@@ -311,6 +336,53 @@ export const PlatformSchema: PlatformSchemaStruct = {
                         last: { type: "string" },
                         // Echoes the client's correlation token when one was sent.
                         queryId: { type: "string" },
+                    },
+                },
+                // XEP-0490 displayed state: a single chat pointer (an `update`
+                // notification) or a list of pointers (a `query` catch-up).
+                displayed: {
+                    type: "object",
+                    required: ["type"],
+                    additionalProperties: false,
+                    properties: {
+                        type: { enum: ["displayed"] },
+                        stanzaId: { type: "string" },
+                        by: { type: "string" },
+                        entries: {
+                            type: "array",
+                            items: {
+                                $ref: "#/definitions/responses/displayedEntry",
+                            },
+                        },
+                    },
+                },
+                displayedEntry: {
+                    type: "object",
+                    required: ["chat", "stanzaId"],
+                    additionalProperties: false,
+                    properties: {
+                        chat: { type: "string" },
+                        stanzaId: { type: "string" },
+                        by: { type: "string" },
+                    },
+                },
+                // Normalized account/server capabilities, as discovered by a
+                // `query`/`server-info` job. Keeps XEP-specific feature
+                // strings out of the client.
+                serverInfo: {
+                    type: "object",
+                    required: ["type"],
+                    additionalProperties: false,
+                    properties: {
+                        type: { enum: ["server-info"] },
+                        "xmpp:displayed": {
+                            type: "object",
+                            required: ["publishOptions"],
+                            additionalProperties: false,
+                            properties: {
+                                publishOptions: { type: "boolean" },
+                            },
+                        },
                     },
                 },
                 roomInfoField: {
