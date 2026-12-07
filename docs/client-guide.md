@@ -374,7 +374,13 @@ answers waiting callbacks only.
 A later message for that same connection, sent while callbacks are still
 waiting and the old process is already dead, moves those callbacks to the
 new worker. The job can still finish there. A callback the dead worker
-already answered stays answered.
+already answered stays answered. A completion or failure the server was
+already reading is delivered on its callback first, as a normal result, and
+that callback is not moved. The replacement never reads that event. A late
+credentials result from the dead worker does not pause or resume the queue
+the replacement shares. Pausing it would make the next add fail with
+`queue closed`. See
+[When a worker stops](architecture.md#when-a-worker-stops).
 
 ## Platform Examples
 
