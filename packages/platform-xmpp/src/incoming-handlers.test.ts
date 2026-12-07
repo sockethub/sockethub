@@ -614,6 +614,52 @@ describe("Incoming handlers", () => {
             expect(ih.session?.__mamQueries.has("mam_spoof")).toBe(true);
         });
 
+        test("accepts a 1:1 fin whose from attribute is omitted", () => {
+            ih.session?.__mamQueries.set("mam_ownfin", {
+                target: { id: "friend@example.org", type: "person" },
+                archive: "user@example.org",
+            });
+            ih.stanza(
+                parse(
+                    `<iq to="user@example.org" type="result" id="mam_ownfin"><fin xmlns="urn:xmpp:mam:2" complete="true"/></iq>`,
+                ),
+            );
+            sinon.assert.calledOnce(sendToClient);
+            const arg = sendToClient.getCall(0).args[0];
+            expect(arg.type).toEqual("query");
+            expect(arg.object.type).toEqual("mam");
+            expect(ih.session?.__mamQueries.has("mam_ownfin")).toBe(false);
+        });
+
+        test("rejects a room result whose from attribute is omitted", () => {
+            ih.session?.__mamQueries.set("mam_room_nofrom", {
+                target: { id: "room@conference.example.org", type: "room" },
+                archive: "room@conference.example.org",
+            });
+            ih.stanza(
+                parse(
+                    `<message to="user@example.org"><result xmlns="urn:xmpp:mam:2" queryid="mam_room_nofrom" id="a"><forwarded xmlns="urn:xmpp:forward:0"><message from="room@conference.example.org/alice" type="groupchat" id="m"><body>hi</body></message></forwarded></result></message>`,
+                ),
+            );
+            sinon.assert.notCalled(sendToClient);
+        });
+
+        test("rejects a room fin whose from attribute is omitted", () => {
+            ih.session?.__mamQueries.set("mam_room_nofrom_fin", {
+                target: { id: "room@conference.example.org", type: "room" },
+                archive: "room@conference.example.org",
+            });
+            ih.stanza(
+                parse(
+                    `<iq to="user@example.org" type="result" id="mam_room_nofrom_fin"><fin xmlns="urn:xmpp:mam:2" complete="true"/></iq>`,
+                ),
+            );
+            sinon.assert.notCalled(sendToClient);
+            expect(ih.session?.__mamQueries.has("mam_room_nofrom_fin")).toBe(
+                true,
+            );
+        });
+
         test("still routes a plain (non-MAM) message normally", () => {
             ih.stanza(
                 parse(

@@ -423,9 +423,19 @@ export class IncomingHandlers {
      * to (see `XmppMamQuery.archive`). XEP-0313 results and completions are only
      * trusted when this holds, so a peer who messages the connected account
      * cannot inject forged historical messages (the server stamps `from`).
+     *
+     * A user's own archive may legitimately omit `from` (RFC 6120 §8.1.2.1 rule
+     * 3, as shown in the XEP-0313 examples); rule 4 means an omitted `from` can
+     * only come from the account's own server, never a peer or a room occupant.
      */
     private __isFromArchive(stanza: XmppElement, entry: XmppMamQuery): boolean {
-        return Boolean(entry.archive) && stanza.attrs.from === entry.archive;
+        if (!entry.archive) {
+            return false;
+        }
+        if (stanza.attrs.from === undefined) {
+            return entry.archive === this.session?.__bareJid;
+        }
+        return stanza.attrs.from === entry.archive;
     }
 
     /**
@@ -452,11 +462,11 @@ export class IncomingHandlers {
             );
             return;
         }
-        // XEP-0313 §4: only accept results from the queried archive. A peer who
-        // messages the account cannot forge the server-stamped outer `from`, so
-        // this blocks injected/forged historical messages (and room occupants,
-        // whose `from` is `<room>/<nick>` rather than the room JID).
-        if (!entry.archive || stanza.attrs.from !== entry.archive) {
+        // XEP-0313 §4/§8.2: only accept results from the queried archive. A peer
+        // who messages the account cannot forge the server-stamped outer `from`,
+        // so this blocks injected/forged historical messages (and room
+        // occupants, whose `from` is `<room>/<nick>` rather than the room JID).
+        if (!this.__isFromArchive(stanza, entry)) {
             this.session?.log.warn(
                 `ignoring MAM result from ${stanza.attrs.from ?? "unknown sender"}; expected the queried archive ${entry.archive ?? "(unknown)"}`,
             );
@@ -509,8 +519,11 @@ export class IncomingHandlers {
             object,
         };
 
+        // XEP-0313 §4.2: the <forwarded><delay> stamp is the archive receipt
+        // time and the authoritative MAM timestamp; the archived message's own
+        // delay (if any) is only a fallback.
         const stamp =
-            getMessageTimestamp(inner) ?? getMessageTimestamp(forwarded);
+            getMessageTimestamp(forwarded) ?? getMessageTimestamp(inner);
         if (stamp) {
             const parsedTimestamp = new Date(stamp);
             if (!Number.isNaN(parsedTimestamp.getTime())) {

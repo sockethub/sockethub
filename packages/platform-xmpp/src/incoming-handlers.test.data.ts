@@ -810,4 +810,64 @@ export const stanzas: Array<
             ],
         },
     ],
+    [
+        "mam archived 1:1 message without a from attribute",
+        `<message to="user@example.org" xmlns:stream="http://etherx.jabber.org/streams"><result xmlns="urn:xmpp:mam:2" queryid="mam_test7" id="arch-7"><forwarded xmlns="urn:xmpp:forward:0"><delay xmlns="urn:xmpp:delay" stamp="2023-03-04T05:06:07Z"/><message xmlns="jabber:client" from="friend@example.org/tablet" to="user@example.org" type="chat" id="msg-7"><body>no from</body></message></forwarded></result></message>`,
+        {
+            "@context": [
+                "https://www.w3.org/ns/activitystreams",
+                "https://sockethub.org/ns/context/v1.jsonld",
+                "https://sockethub.org/ns/context/platform/xmpp/v1.jsonld",
+            ],
+            type: "send",
+            published: "2023-03-04T05:06:07.000Z",
+            actor: { type: "person", id: "friend@example.org/tablet" },
+            target: { type: "person", id: "friend@example.org" },
+            object: {
+                type: "message",
+                content: "no from",
+                id: "msg-7",
+                "xmpp:stanza-id": "arch-7",
+            },
+        },
+        {
+            mam: [
+                {
+                    id: "mam_test7",
+                    target: { id: "friend@example.org", type: "person" },
+                    archive: "user@example.org",
+                },
+            ],
+        },
+    ],
+    [
+        "mam fin without a from attribute",
+        `<iq to="user@example.org" type="result" id="mam_test8"><fin xmlns="urn:xmpp:mam:2" complete="true"><set xmlns="http://jabber.org/protocol/rsm"><first>arch-1</first><last>arch-2</last><count>2</count></set></fin></iq>`,
+        {
+            "@context": [
+                "https://www.w3.org/ns/activitystreams",
+                "https://sockethub.org/ns/context/v1.jsonld",
+                "https://sockethub.org/ns/context/platform/xmpp/v1.jsonld",
+            ],
+            type: "query",
+            actor: { type: "person", id: "friend@example.org" },
+            target: { type: "person", id: "user@example.org" },
+            object: {
+                type: "mam",
+                complete: true,
+                count: 2,
+                first: "arch-1",
+                last: "arch-2",
+            },
+        },
+        {
+            mam: [
+                {
+                    id: "mam_test8",
+                    target: { id: "friend@example.org", type: "person" },
+                    archive: "user@example.org",
+                },
+            ],
+        },
+    ],
 ];

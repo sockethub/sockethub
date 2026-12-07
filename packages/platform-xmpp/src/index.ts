@@ -739,12 +739,27 @@ export default class XMPP implements PersistentPlatformInterface {
             // XEP-0313 MAM history query. See the platform README.
             const queryId = `mam_${randomUUID()}`;
             const mam = job.object as XmppMamQueryObject | undefined;
-            const target = job.target;
 
             // A user may only query their own archive or a MUC room's archive
-            // (XEP-0313 §4). Address rooms directly; a 1:1 query goes to the
-            // account's own bare JID (a bare account JID means "my archive").
-            const to = target?.type === "room" ? target?.id : this.__bareJid;
+            // (XEP-0313 §4). Address rooms at the bare room JID (a resource
+            // would target an occupant, not the archive); a 1:1 query goes to
+            // the account's own bare JID (means "my archive").
+            const isRoom = job.target?.type === "room";
+            const roomJid = (job.target?.id ?? "").split("/")[0];
+            const to = isRoom ? roomJid : this.__bareJid;
+
+            // The conversation the results belong to: the room itself for a MUC
+            // (an explicit `with` is only an occupant filter there), or the peer
+            // selected by `with` for 1:1 (falling back to the target).
+            const peer = (mam?.with ?? job.target?.id ?? "").split("/")[0];
+            const target = isRoom
+                ? { id: roomJid, type: "room" }
+                : { id: peer, type: "person" };
+            const withJid = isRoom
+                ? mam?.with
+                    ? mam.with.split("/")[0]
+                    : undefined
+                : peer;
 
             const fields: XmppElement[] = [
                 this.__xml(
@@ -753,11 +768,6 @@ export default class XMPP implements PersistentPlatformInterface {
                     this.__xml("value", {}, "urn:xmpp:mam:2"),
                 ),
             ];
-            const withJid =
-                mam?.with ??
-                (target?.type === "person"
-                    ? (target.id ?? "").split("/")[0]
-                    : undefined);
             if (withJid) {
                 fields.push(
                     this.__xml(

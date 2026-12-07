@@ -914,8 +914,7 @@ describe("XMPP", () => {
                 return found;
             }
 
-            function setup() {
-                const send = sinon.fake.resolves();
+            function setup(send = sinon.fake.resolves()) {
                 const xmlFake = sinon.fake(
                     (
                         name: string,
@@ -1013,6 +1012,72 @@ describe("XMPP", () => {
                 expect(
                     child(withField as FakeElement, "value").children,
                 ).toEqual(["mrfoobar@jabber.net"]);
+            });
+
+            test("a conflicting `with` selects the peer conversation", async () => {
+                const { instance, send } = setup();
+                await runQuery(instance, {
+                    actor,
+                    target: target.mrfoobar,
+                    object: { type: "mam", with: "bob@jabber.net/phone" },
+                });
+
+                const iq = send.getCall(0).args[0] as FakeElement;
+                expect(iq.attrs?.to).toEqual(actor.id);
+
+                const form = child(child(iq, "query"), "x");
+                const fields = form.children.filter(
+                    (c): c is FakeElement =>
+                        typeof c !== "string" && c.name === "field",
+                );
+                const withField = fields.find((f) => f.attrs?.var === "with");
+                expect(
+                    child(withField as FakeElement, "value").children,
+                ).toEqual(["bob@jabber.net"]);
+
+                // The conversation the results belong to is the peer, not the
+                // (conflicting) target.
+                const entry = instance.__mamQueries.get(iq.attrs?.id ?? "");
+                expect(entry?.target).toEqual({
+                    id: "bob@jabber.net",
+                    type: "person",
+                });
+                expect(entry?.archive).toEqual(actor.id);
+            });
+
+            test("a room target with a resource is addressed to the bare room", async () => {
+                const { instance, send } = setup();
+                await runQuery(instance, {
+                    actor,
+                    target: { id: "partyroom@jabber.net/ms tut", type: "room" },
+                    object: { type: "mam" },
+                });
+
+                const iq = send.getCall(0).args[0] as FakeElement;
+                expect(iq.attrs?.to).toEqual("partyroom@jabber.net");
+
+                const entry = instance.__mamQueries.get(iq.attrs?.id ?? "");
+                expect(entry?.target).toEqual({
+                    id: "partyroom@jabber.net",
+                    type: "room",
+                });
+                expect(entry?.archive).toEqual("partyroom@jabber.net");
+            });
+
+            test("a rejected send reports the error and clears the query", async () => {
+                const send = sinon.fake.rejects(new Error("socket down"));
+                const { instance } = setup(send);
+
+                let error: unknown;
+                await new Promise<void>((resolve) => {
+                    instance.query(job.queryMam as never, (err) => {
+                        error = err;
+                        resolve();
+                    });
+                });
+
+                expect(String(error)).toContain("socket down");
+                expect(instance.__mamQueries.size).toEqual(0);
             });
         });
 

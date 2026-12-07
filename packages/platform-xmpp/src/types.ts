@@ -72,9 +72,10 @@ export interface XmppMamQueryObject {
     /** ISO 8601 upper bound for the message archive. */
     end?: string;
     /** RSM id to fetch messages *before*, or `true` for the most recent page. */
-    before?: string | boolean;
+    before?: string | true;
     /** RSM id to fetch messages *after*. */
     after?: string;
-    /** 1:1 peer bare JID; auto-derived from the target for person queries. */
+    /** 1:1 peer bare JID (auto-derived from the target for person queries),
+     *  or an optional publisher/occupant filter on a room query. */
     with?: string;
 }
