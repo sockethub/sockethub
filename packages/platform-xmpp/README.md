@@ -356,7 +356,8 @@ available; request the next page with `object.before` set to the previous page's
 
 Query object fields: `max` (page size), `start` and `end` (ISO 8601 bounds),
 `before` (an RSM id, or `true` for the most recent page), `after` (an RSM id), and
-`with` (the peer bare JID for 1:1 history; derived from `target` when omitted). A
+`with` (the peer bare JID for 1:1 history, derived from `target` when omitted, or an
+occupant/publisher filter — `<room>/<nick>` — on a room query). A
 server error — for example when it does not support MAM — is delivered as the same
 completion activity with an `error` field.
 

@@ -503,8 +503,14 @@ export class IncomingHandlers {
             object["xmpp:replace"] = { id: messageReplaceId };
         }
 
+        // When the query recorded no conversation (e.g. a whole-archive query),
+        // derive it from the archived message: for a message we sent, the peer
+        // is the inner `to`; otherwise it is the sender.
         const target = entry.target ?? {
-            id: from.split("/")[0],
+            id:
+                from.split("/")[0] === this.session?.__bareJid
+                    ? (inner.attrs.to ?? "").split("/")[0]
+                    : from.split("/")[0],
             type: "person",
         };
 

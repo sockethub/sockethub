@@ -1064,6 +1064,64 @@ describe("XMPP", () => {
                 expect(entry?.archive).toEqual("partyroom@jabber.net");
             });
 
+            test("a room occupant `with` is passed through unchanged", async () => {
+                const { instance, send } = setup();
+                await runQuery(instance, {
+                    actor,
+                    target: target.partyroom,
+                    object: {
+                        type: "mam",
+                        with: "partyroom@jabber.net/ms tut",
+                    },
+                });
+
+                const iq = send.getCall(0).args[0] as FakeElement;
+                const form = child(child(iq, "query"), "x");
+                const fields = form.children.filter(
+                    (c): c is FakeElement =>
+                        typeof c !== "string" && c.name === "field",
+                );
+                const withField = fields.find((f) => f.attrs?.var === "with");
+                expect(
+                    child(withField as FakeElement, "value").children,
+                ).toEqual(["partyroom@jabber.net/ms tut"]);
+            });
+
+            test("rejects a MAM query with no room JID", async () => {
+                const { instance, send } = setup();
+
+                let error: unknown;
+                await new Promise<void>((resolve) => {
+                    instance.query(
+                        {
+                            actor,
+                            target: { id: "", type: "room" },
+                            object: { type: "mam" },
+                        } as never,
+                        (err) => {
+                            error = err;
+                            resolve();
+                        },
+                    );
+                });
+
+                expect(String(error)).toContain("room JID");
+                expect(send.called).toBe(false);
+                expect(instance.__mamQueries.size).toEqual(0);
+            });
+
+            test("a query with no target or with records no conversation", async () => {
+                const { instance, send } = setup();
+                await runQuery(instance, { actor, object: { type: "mam" } });
+
+                const iq = send.getCall(0).args[0] as FakeElement;
+                expect(iq.attrs?.to).toEqual(actor.id);
+
+                const entry = instance.__mamQueries.get(iq.attrs?.id ?? "");
+                expect(entry?.target).toBeUndefined();
+                expect(entry?.archive).toEqual(actor.id);
+            });
+
             test("a rejected send reports the error and clears the query", async () => {
                 const send = sinon.fake.rejects(new Error("socket down"));
                 const { instance } = setup(send);

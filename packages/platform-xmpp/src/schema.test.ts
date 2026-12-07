@@ -62,4 +62,13 @@ describe("PlatformSchema.messages", () => {
             }),
         ).toBe(false);
     });
+
+    test("rejects an empty MAM with field", () => {
+        expect(
+            validateMessages({
+                type: "query",
+                object: { type: "mam", with: "" },
+            }),
+        ).toBe(false);
+    });
 });

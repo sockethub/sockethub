@@ -97,7 +97,10 @@ export const PlatformSchema: PlatformSchemaStruct = {
                         start: { type: "string" },
                         end: { type: "string" },
                         after: { type: "string" },
-                        with: { type: "string" },
+                        // 1:1 peer JID, or a MUC occupant/publisher filter. Must
+                        // be non-empty: an empty value would silently drop the
+                        // filter and select the whole archive (XEP-0313 §4.1.1).
+                        with: { type: "string", minLength: 1 },
                         // An RSM id, or `true` for the most recent page
                         // (emits an empty <before/> child).
                         before: {

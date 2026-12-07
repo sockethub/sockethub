@@ -741,25 +741,40 @@ export default class XMPP implements PersistentPlatformInterface {
             const mam = job.object as XmppMamQueryObject | undefined;
 
             // A user may only query their own archive or a MUC room's archive
-            // (XEP-0313 §4). Address rooms at the bare room JID (a resource
-            // would target an occupant, not the archive); a 1:1 query goes to
-            // the account's own bare JID (means "my archive").
             const isRoom = job.target?.type === "room";
             const roomJid = (job.target?.id ?? "").split("/")[0];
+
+            // Reject a query with no usable archive/target: it would produce a
+            // malformed IQ and a registry entry we could never validate (so the
+            // query would hang and leak).
+            if (isRoom && !roomJid) {
+                done("MAM query target is missing a room JID");
+                return;
+            }
+            if (!isRoom && !this.__bareJid) {
+                done("MAM query has no archive to address");
+                return;
+            }
+
+            // Rooms are addressed at the bare room JID (a resource would target
+            // an occupant, not the archive); a 1:1 query goes to the account's
+            // own bare JID (means "my archive").
             const to = isRoom ? roomJid : this.__bareJid;
 
             // The conversation the results belong to: the room itself for a MUC
-            // (an explicit `with` is only an occupant filter there), or the peer
-            // selected by `with` for 1:1 (falling back to the target).
+            // (an explicit `with` there is an occupant/publisher filter), or the
+            // peer selected by `with` for 1:1 (falling back to the target). Left
+            // undefined when there is no peer, so results are attributed to the
+            // archived sender instead of an empty id.
             const peer = (mam?.with ?? job.target?.id ?? "").split("/")[0];
             const target = isRoom
                 ? { id: roomJid, type: "room" }
-                : { id: peer, type: "person" };
-            const withJid = isRoom
-                ? mam?.with
-                    ? mam.with.split("/")[0]
-                    : undefined
-                : peer;
+                : peer
+                  ? { id: peer, type: "person" }
+                  : undefined;
+            // A MUC `with` matches the publisher (occupant JID), so pass it
+            // through unchanged; a 1:1 `with` is the peer, normalized to bare.
+            const withJid = isRoom ? mam?.with : peer;
 
             const fields: XmppElement[] = [
                 this.__xml(

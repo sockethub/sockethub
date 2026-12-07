@@ -660,6 +660,38 @@ describe("Incoming handlers", () => {
             );
         });
 
+        test("attributes a result to the sender when the query recorded no target", () => {
+            ih.session?.__mamQueries.set("mam_notarget_peer", {
+                archive: "user@example.org",
+            });
+            ih.stanza(
+                parse(
+                    `<message to="user@example.org" from="user@example.org"><result xmlns="urn:xmpp:mam:2" queryid="mam_notarget_peer" id="a"><forwarded xmlns="urn:xmpp:forward:0"><message from="friend@example.org/phone" to="user@example.org" type="chat" id="m"><body>hi</body></message></forwarded></result></message>`,
+                ),
+            );
+            sinon.assert.calledOnce(sendToClient);
+            expect(sendToClient.getCall(0).args[0].target).toEqual({
+                id: "friend@example.org",
+                type: "person",
+            });
+        });
+
+        test("attributes our own archived message to the peer (inner to)", () => {
+            ih.session?.__mamQueries.set("mam_notarget_own", {
+                archive: "user@example.org",
+            });
+            ih.stanza(
+                parse(
+                    `<message to="user@example.org" from="user@example.org"><result xmlns="urn:xmpp:mam:2" queryid="mam_notarget_own" id="a"><forwarded xmlns="urn:xmpp:forward:0"><message from="user@example.org/phone" to="friend@example.org" type="chat" id="m"><body>hey</body></message></forwarded></result></message>`,
+                ),
+            );
+            sinon.assert.calledOnce(sendToClient);
+            expect(sendToClient.getCall(0).args[0].target).toEqual({
+                id: "friend@example.org",
+                type: "person",
+            });
+        });
+
         test("still routes a plain (non-MAM) message normally", () => {
             ih.stanza(
                 parse(
