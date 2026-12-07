@@ -1,6 +1,7 @@
 export interface StanzaMamQuery {
     id: string;
     target?: { id: string; type: string };
+    archive?: string;
 }
 
 export interface StanzaSetup {
@@ -665,13 +666,14 @@ export const stanzas: Array<
                 {
                     id: "mam_test1",
                     target: { id: "room@conference.example.org", type: "room" },
+                    archive: "room@conference.example.org",
                 },
             ],
         },
     ],
     [
         "mam archived 1:1 message",
-        `<message to="user@example.org" xmlns:stream="http://etherx.jabber.org/streams"><result xmlns="urn:xmpp:mam:2" queryid="mam_test2" id="arch-2"><forwarded xmlns="urn:xmpp:forward:0"><delay xmlns="urn:xmpp:delay" stamp="2023-02-03T04:05:06Z"/><message xmlns="jabber:client" from="friend@example.org/phone" to="user@example.org" type="chat" id="msg-2"><body>hi there</body></message></forwarded></result></message>`,
+        `<message to="user@example.org" from="user@example.org" xmlns:stream="http://etherx.jabber.org/streams"><result xmlns="urn:xmpp:mam:2" queryid="mam_test2" id="arch-2"><forwarded xmlns="urn:xmpp:forward:0"><delay xmlns="urn:xmpp:delay" stamp="2023-02-03T04:05:06Z"/><message xmlns="jabber:client" from="friend@example.org/phone" to="user@example.org" type="chat" id="msg-2"><body>hi there</body></message></forwarded></result></message>`,
         {
             "@context": [
                 "https://www.w3.org/ns/activitystreams",
@@ -694,6 +696,7 @@ export const stanzas: Array<
                 {
                     id: "mam_test2",
                     target: { id: "friend@example.org", type: "person" },
+                    archive: "user@example.org",
                 },
             ],
         },
@@ -723,6 +726,7 @@ export const stanzas: Array<
                 {
                     id: "mam_test3",
                     target: { id: "room@conference.example.org", type: "room" },
+                    archive: "room@conference.example.org",
                 },
             ],
         },
@@ -752,6 +756,7 @@ export const stanzas: Array<
                 {
                     id: "mam_test4",
                     target: { id: "room@conference.example.org", type: "room" },
+                    archive: "room@conference.example.org",
                 },
             ],
         },
@@ -775,6 +780,7 @@ export const stanzas: Array<
                 {
                     id: "mam_test5",
                     target: { id: "room@conference.example.org", type: "room" },
+                    archive: "room@conference.example.org",
                 },
             ],
         },
@@ -799,6 +805,7 @@ export const stanzas: Array<
                 {
                     id: "mam_test6",
                     target: { id: "room@conference.example.org", type: "room" },
+                    archive: "room@conference.example.org",
                 },
             ],
         },

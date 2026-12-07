@@ -53,6 +53,13 @@ export interface XmppHandlerSession {
  */
 export interface XmppMamQuery {
     target?: { id: string; type: string };
+    /**
+     * The archive entity the query was addressed to (the room JID for a MUC,
+     * or the account's own bare JID for 1:1). Streamed results and the
+     * completion are only accepted when the stanza `from` matches this, per
+     * XEP-0313 §4 — a peer cannot forge the server-stamped `from`.
+     */
+    archive?: string;
 }
 
 /** Inbound `object` of a MAM history query (`query` verb, `object.type: "mam"`). */

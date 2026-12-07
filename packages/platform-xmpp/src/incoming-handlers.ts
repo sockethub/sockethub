@@ -7,7 +7,7 @@ import { buildCanonicalContext } from "@sockethub/schemas";
 import type { XmppElement } from "@xmpp/client";
 
 import { PlatformSchema } from "./schema.js";
-import type { XmppHandlerSession } from "./types.js";
+import type { XmppHandlerSession, XmppMamQuery } from "./types.js";
 import { utils } from "./utils.js";
 
 const XMPP_CONTEXT = buildCanonicalContext(PlatformSchema.contextUrl);
@@ -419,6 +419,16 @@ export class IncomingHandlers {
     }
 
     /**
+     * Whether a stanza comes from the archive entity a MAM query was addressed
+     * to (see `XmppMamQuery.archive`). XEP-0313 results and completions are only
+     * trusted when this holds, so a peer who messages the connected account
+     * cannot inject forged historical messages (the server stamps `from`).
+     */
+    private __isFromArchive(stanza: XmppElement, entry: XmppMamQuery): boolean {
+        return Boolean(entry.archive) && stanza.attrs.from === entry.archive;
+    }
+
+    /**
      * A streamed XEP-0313 MAM result: one archived message wrapped in a
      * `<result><forwarded>` envelope. Emitted as a `send` activity so it maps
      * onto the same shape as the live message path.
@@ -439,6 +449,16 @@ export class IncomingHandlers {
         if (!entry) {
             this.session?.log.debug(
                 `ignoring MAM result for unknown query ${queryId}`,
+            );
+            return;
+        }
+        // XEP-0313 §4: only accept results from the queried archive. A peer who
+        // messages the account cannot forge the server-stamped outer `from`, so
+        // this blocks injected/forged historical messages (and room occupants,
+        // whose `from` is `<room>/<nick>` rather than the room JID).
+        if (!entry.archive || stanza.attrs.from !== entry.archive) {
+            this.session?.log.warn(
+                `ignoring MAM result from ${stanza.attrs.from ?? "unknown sender"}; expected the queried archive ${entry.archive ?? "(unknown)"}`,
             );
             return;
         }
@@ -507,6 +527,12 @@ export class IncomingHandlers {
     notifyMamFin(stanza: XmppElement): void {
         const queryId = stanza.attrs.id ?? "";
         const entry = this.session?.__mamQueries.get(queryId);
+        if (!entry || !this.__isFromArchive(stanza, entry)) {
+            this.session?.log.warn(
+                `ignoring MAM completion for query ${queryId} from ${stanza.attrs.from ?? "unknown sender"}`,
+            );
+            return;
+        }
         this.session?.__mamQueries.delete(queryId);
 
         const fin = stanza.getChild("fin");
@@ -550,6 +576,12 @@ export class IncomingHandlers {
     notifyMamError(stanza: XmppElement): void {
         const queryId = stanza.attrs.id ?? "";
         const entry = this.session?.__mamQueries.get(queryId);
+        if (!entry || !this.__isFromArchive(stanza, entry)) {
+            this.session?.log.warn(
+                `ignoring MAM error for query ${queryId} from ${stanza.attrs.from ?? "unknown sender"}`,
+            );
+            return;
+        }
         this.session?.__mamQueries.delete(queryId);
 
         const error = stanza.getChild("error");

@@ -55,6 +55,7 @@ describe("Incoming handlers", () => {
                 for (const query of setup?.mam ?? []) {
                     ih.session?.__mamQueries.set(query.id, {
                         target: query.target,
+                        archive: query.archive,
                     });
                 }
                 ih.stanza(xmlObj);
@@ -543,10 +544,11 @@ describe("Incoming handlers", () => {
         test("correlates a result without queryid to a single in-flight query", () => {
             ih.session?.__mamQueries.set("mam_only", {
                 target: { id: "friend@example.org", type: "person" },
+                archive: "user@example.org",
             });
             ih.stanza(
                 parse(
-                    `<message to="user@example.org"><result xmlns="urn:xmpp:mam:0" id="a"><forwarded xmlns="urn:xmpp:forward:0"><message from="friend@example.org/phone" type="chat" id="m"><body>hi</body></message></forwarded></result></message>`,
+                    `<message to="user@example.org" from="user@example.org"><result xmlns="urn:xmpp:mam:0" id="a"><forwarded xmlns="urn:xmpp:forward:0"><message from="friend@example.org/phone" type="chat" id="m"><body>hi</body></message></forwarded></result></message>`,
                 ),
             );
             sinon.assert.calledOnce(sendToClient);
@@ -555,9 +557,40 @@ describe("Incoming handlers", () => {
             expect(arg.target.id).toEqual("friend@example.org");
         });
 
+        test("rejects a streamed result not sent by the queried archive", () => {
+            ih.session?.__mamQueries.set("mam_guard", {
+                target: { id: "room@conference.example.org", type: "room" },
+                archive: "room@conference.example.org",
+            });
+            const forged = (from: string) =>
+                parse(
+                    `<message to="user@example.org" from="${from}"><result xmlns="urn:xmpp:mam:2" queryid="mam_guard" id="a"><forwarded xmlns="urn:xmpp:forward:0"><delay xmlns="urn:xmpp:delay" stamp="2020-01-01T00:00:00Z"/><message xmlns="jabber:client" from="room@conference.example.org/alice" type="groupchat" id="m"><body>forged</body></message></forwarded></result></message>`,
+                );
+
+            // A room occupant's from is `<room>/<nick>`, not the archive entity.
+            ih.stanza(forged("room@conference.example.org/mallory"));
+            // An unrelated peer.
+            ih.stanza(forged("mallory@example.org"));
+
+            sinon.assert.notCalled(sendToClient);
+        });
+
+        test("rejects a streamed result when the query archive is unknown", () => {
+            ih.session?.__mamQueries.set("mam_noarchive", {
+                target: { id: "room@conference.example.org", type: "room" },
+            });
+            ih.stanza(
+                parse(
+                    `<message to="user@example.org" from="room@conference.example.org"><result xmlns="urn:xmpp:mam:2" queryid="mam_noarchive" id="a"><forwarded xmlns="urn:xmpp:forward:0"><message from="room@conference.example.org/alice" type="groupchat" id="m"><body>hi</body></message></forwarded></result></message>`,
+                ),
+            );
+            sinon.assert.notCalled(sendToClient);
+        });
+
         test("drops the query from the registry once fin arrives", () => {
             ih.session?.__mamQueries.set("mam_done", {
                 target: { id: "room@conference.example.org", type: "room" },
+                archive: "room@conference.example.org",
             });
             ih.stanza(
                 parse(
@@ -565,6 +598,20 @@ describe("Incoming handlers", () => {
                 ),
             );
             expect(ih.session?.__mamQueries.has("mam_done")).toBe(false);
+        });
+
+        test("ignores a MAM completion from a sender that is not the archive", () => {
+            ih.session?.__mamQueries.set("mam_spoof", {
+                target: { id: "room@conference.example.org", type: "room" },
+                archive: "room@conference.example.org",
+            });
+            ih.stanza(
+                parse(
+                    `<iq from="mallory@example.org" to="user@example.org" type="result" id="mam_spoof"><fin xmlns="urn:xmpp:mam:2" complete="true"/></iq>`,
+                ),
+            );
+            sinon.assert.notCalled(sendToClient);
+            expect(ih.session?.__mamQueries.has("mam_spoof")).toBe(true);
         });
 
         test("still routes a plain (non-MAM) message normally", () => {
