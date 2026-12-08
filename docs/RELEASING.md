@@ -351,6 +351,9 @@ it has to. `scripts/release-version.js` works those out against the previous `vX
 
 Every other package keeps its version and is not published again.
 
+A bumped package asks for the new version of each package bumped with it, because that is what
+it was built and tested against. Its ranges on packages that were not bumped stay as they are.
+
 `sockethub` takes the bump type chosen for the release. Every other package takes its own from
 the commits that touched it since the previous release: a breaking change is a major, `feat` a
 minor, anything else a patch. In a prerelease, a package already on a prerelease version moves
@@ -429,11 +432,17 @@ interactive 2FA one-time-pass, even in CI, so it can never work here. Only these
 
 ### Changed Package Was Not Bumped
 
-**Error**: `<package> changed since the last release but is still <version>`
+**Error**: one of
 
-**Cause**: A pull request merged into `master` while the release PR was open, and it touched a
-package the release PR did not bump. Publishing would tag that change as released without
-publishing it, and the next release would not pick it up.
+- `<package> changed since the last release but is still <version>`
+- `<package> has a breaking change since <version>, which needs <version> or higher`
+- `<package> contains <package>, which is now <version>, but <package> is still <version>`
+
+**Cause**: A pull request merged into `master` while the release PR was open. It touched a
+package the release PR did not bump, or it needs a bigger bump than that package got.
+Publishing would tag that change as released without publishing it, or publish a breaking
+change as a patch. The third message also appears when a version was raised by hand without
+raising the packages that contain that package.
 
 **Solution**:
 

@@ -154,15 +154,19 @@ describe("planRelease", () => {
             "@sockethub/platform-irc": "4.1.1",
             "@sockethub/server": "5.1.0",
         });
-        // A range that still matches stays, so the fixed platform does not
-        // start asking for the newer server or util
+        // The platform was built against the server and util bumped with it,
+        // so it asks for those. Its other ranges stay as they are.
         const irc = find(manifests, "@sockethub/platform-irc");
         expect(irc.devDependencies["@sockethub/schemas"]).toBe("3.0.0 - 3.9.0");
-        expect(irc.peerDependencies["@sockethub/server"]).toBe("^5.0.0");
+        expect(irc.peerDependencies["@sockethub/server"]).toBe("^5.1.0");
         expect(irc.dependencies).toEqual({
-            "@sockethub/util": "^2.2.0",
+            "@sockethub/util": "^2.3.0",
             "irc-socket": "^1.0.0",
         });
+        // The client was not bumped, so the server's range on it stays
+        const server = find(manifests, "@sockethub/server");
+        expect(server.dependencies["@sockethub/client"]).toBe("^5.0.0");
+        expect(server.dependencies["@sockethub/util"]).toBe("^2.3.0");
     });
 
     it("also bumps the packages that contain a changed package", () => {
@@ -272,11 +276,13 @@ describe("planRelease", () => {
             "@sockethub/server": "5.0.0-beta.8",
             "@sockethub/schemas": "3.0.0",
         });
-        // The server follows only because 4.1.0-beta.0 left its range
+        // The server follows only because 4.1.0-beta.0 left its range, and
+        // then asks for what was bumped with it
         expect(server.optionalDependencies["@sockethub/platform-irc"]).toBe(
             "^4.1.0-beta.0",
         );
-        expect(server.dependencies["@sockethub/util"]).toBe("^1.0.0-beta.7");
+        expect(server.dependencies["@sockethub/util"]).toBe("^1.0.0-beta.8");
+        expect(server.dependencies["@sockethub/schemas"]).toBe("^3.0.0");
     });
 
     it("starts a prerelease from a stable version with the package's own bump", () => {
@@ -597,7 +603,10 @@ describe("findProblems", () => {
         expect(
             findProblems({
                 manifests: released(),
-                changed: ["@sockethub/util", "sockethub"],
+                changes: new Map([
+                    ["@sockethub/util", "patch"],
+                    ["sockethub", "minor"],
+                ]),
                 previousVersion: (name) => before[name],
             }),
         ).toEqual([]);
@@ -606,7 +615,10 @@ describe("findProblems", () => {
     it("reports a changed package that was not bumped", () => {
         const problems = findProblems({
             manifests: released(),
-            changed: ["@sockethub/util", "@sockethub/platform-irc"],
+            changes: new Map([
+                ["@sockethub/util", "patch"],
+                ["@sockethub/platform-irc", "patch"],
+            ]),
             previousVersion: (name) => before[name],
         });
 
@@ -616,14 +628,73 @@ describe("findProblems", () => {
         );
     });
 
+    it("reports a bump too small for a change that came in later", () => {
+        const problems = findProblems({
+            manifests: released(),
+            changes: new Map([["@sockethub/util", "major"]]),
+            previousVersion: (name) => before[name],
+        });
+
+        expect(problems).toHaveLength(1);
+        expect(problems[0]).toStartWith(
+            "@sockethub/util has a breaking change since 2.2.0, which needs 3.0.0 or higher, but it is 2.2.1.",
+        );
+    });
+
+    it("judges a prerelease bump by what that prerelease leads to", () => {
+        const check = (version, level) =>
+            findProblems({
+                manifests: released().map((manifest) =>
+                    manifest.name === "@sockethub/util"
+                        ? { ...manifest, version }
+                        : manifest.name === "sockethub"
+                          ? {
+                                ...manifest,
+                                dependencies: {
+                                    ...manifest.dependencies,
+                                    "@sockethub/util": version,
+                                },
+                            }
+                          : manifest,
+                ),
+                changes: new Map([["@sockethub/util", level]]),
+                previousVersion: () => "2.2.1-beta.3",
+            }).filter((problem) => problem.startsWith("@sockethub/util has"));
+
+        // 2.2.1-beta.4 leads to a patch release: enough for a fix only
+        expect(check("2.2.1-beta.4", "patch")).toEqual([]);
+        expect(check("2.2.1-beta.4", "minor")).toHaveLength(1);
+        expect(check("2.3.0-beta.0", "minor")).toEqual([]);
+        // A version raised by hand is more than enough
+        expect(check("3.0.0-beta.0", "minor")).toEqual([]);
+    });
+
     it("accepts a changed package that did not exist at the last release", () => {
         expect(
             findProblems({
                 manifests: released(),
-                changed: ["@sockethub/platform-irc"],
+                changes: new Map([["@sockethub/platform-irc", "patch"]]),
                 previousVersion: () => undefined,
             }),
         ).toEqual([]);
+    });
+
+    it("reports a package left behind by one it contains", () => {
+        // Bumped by hand: the client and its pin, but not what contains it
+        const manifests = workspace();
+        find(manifests, "@sockethub/client").version = "5.0.1";
+        find(manifests, "sockethub").dependencies["@sockethub/client"] = "5.0.1";
+
+        expect(
+            findProblems({
+                manifests,
+                changes: new Map(),
+                previousVersion: (name) => before[name],
+            }),
+        ).toEqual([
+            "@sockethub/examples contains @sockethub/client, which is now 5.0.1, but @sockethub/examples is still 1.0.0. Bump it too, or it keeps shipping the old @sockethub/client.",
+            "@sockethub/server contains @sockethub/client, which is now 5.0.1, but @sockethub/server is still 5.0.0. Bump it too, or it keeps shipping the old @sockethub/client.",
+        ]);
     });
 
     it("reports a pin that is stale or missing, and a range that does not match", () => {
@@ -638,7 +709,7 @@ describe("findProblems", () => {
         expect(
             findProblems({
                 manifests,
-                changed: [],
+                changes: new Map(),
                 previousVersion: () => undefined,
             }),
         ).toEqual([

@@ -75,6 +75,12 @@ const REASONS = {
     major: "breaking change",
 };
 
+const KINDS = {
+    patch: "change",
+    minor: "new feature",
+    major: "breaking change",
+};
+
 const isPrerelease = (version) => semver.prerelease(version) !== null;
 
 /** The bump a commit asks for, from its Conventional Commits subject and body. */
@@ -173,6 +179,26 @@ export function bundledLibraries(lock, dir, manifest) {
 }
 
 /**
+ * The version a package moves to for a change of the given level.
+ *
+ * @param prerelease whether the release is a prerelease
+ * @param preid      prerelease identifier, for a prerelease
+ */
+function nextVersion(version, level, prerelease, preid) {
+    // On a prerelease this ends it: 1.2.0-beta.3 becomes 1.2.0, or 2.0.0
+    // when the commits since then ask for a major
+    if (!prerelease) return semver.inc(version, level);
+    // A prerelease that already leads to a big enough release moves to its
+    // next number: 1.2.0-beta.3 covers a patch or a minor, not a major
+    const { minor, patch } = semver.parse(version);
+    const covered =
+        isPrerelease(version) &&
+        (level === "patch" ||
+            (patch === 0 && (level === "minor" || minor === 0)));
+    return semver.inc(version, covered ? "prerelease" : `pre${level}`, preid);
+}
+
+/**
  * Work out the release and apply it to the manifests.
  *
  * @param manifests the package.json of every published package; edited in place
@@ -197,29 +223,13 @@ export function planRelease({
     const prerelease = bump.startsWith("pre");
     const plan = new Map();
 
-    function nextVersion({ name, version }, level) {
-        if (name === RELEASE_PACKAGE) return semver.inc(version, bump, preid);
-        // On a prerelease this ends it: 1.2.0-beta.3 becomes 1.2.0, or 2.0.0
-        // when the commits since then ask for a major
-        if (!prerelease) return semver.inc(version, level);
-        // A prerelease that already leads to a big enough release moves to its
-        // next number: 1.2.0-beta.3 covers a patch or a minor, not a major
-        const { minor, patch } = semver.parse(version);
-        const covered =
-            isPrerelease(version) &&
-            (level === "patch" ||
-                (patch === 0 && (level === "minor" || minor === 0)));
-        return semver.inc(
-            version,
-            covered ? "prerelease" : `pre${level}`,
-            preid,
-        );
-    }
-
     function add(name, level, reason) {
         if (plan.has(name)) return false;
         const manifest = byName.get(name);
-        const to = nextVersion(manifest, level);
+        const to =
+            name === RELEASE_PACKAGE
+                ? semver.inc(manifest.version, bump, preid)
+                : nextVersion(manifest.version, level, prerelease, preid);
         if (!to) {
             throw new Error(
                 `Cannot bump ${name}@${manifest.version} with "${bump}"`,
@@ -266,9 +276,9 @@ export function planRelease({
 
     for (const [name, { to }] of plan) byName.get(name).version = to;
 
-    // A range moves only when it has to: when it no longer matches, or when
-    // it still names a prerelease of a package that is now stable. Raising it
-    // otherwise would turn away versions the package still works with.
+    // A bumped package asks for the new version of every package bumped with
+    // it: that is what it was built and tested against, and its code may
+    // already rely on it. A range on a package that was not bumped stays.
     for (const name of plan.keys()) {
         const manifest = byName.get(name);
         for (const type of DEPENDENCY_TYPES) {
@@ -281,10 +291,9 @@ export function planRelease({
                     range.match(/^([\^~]?)(\d\S*)$/) ?? [];
                 if (!byName.has(dependency) || !semver.valid(base)) continue;
                 const { version } = byName.get(dependency);
-                const stale =
-                    !semver.satisfies(version, range) ||
-                    (isPrerelease(base) && !isPrerelease(version));
-                if (stale) manifest[type][dependency] = operator + version;
+                if (plan.has(dependency) || !semver.satisfies(version, range)) {
+                    manifest[type][dependency] = operator + version;
+                }
             }
         }
     }
@@ -310,21 +319,51 @@ export function planRelease({
  * Reasons the manifests cannot be released as they are.
  *
  * @param manifests       the package.json of every published package
- * @param changed         names of packages whose files changed since the last release
+ * @param changes         Map of package name to the level its commits ask
+ *                        for, for each package changed since the last release
  * @param previousVersion function from package name to its version at the last
  *                        release, or undefined when it did not exist then
  */
-export function findProblems({ manifests, changed, previousVersion }) {
+export function findProblems({ manifests, changes, previousVersion }) {
     const byName = new Map(
         manifests.map((manifest) => [manifest.name, manifest]),
     );
     const problems = [];
+    const again =
+        "This happens when a pull request merges while a release PR is open: run Prepare Release again.";
 
-    for (const name of changed) {
+    for (const [name, level] of changes) {
         const { version } = byName.get(name);
-        if (previousVersion(name) === version) {
+        const previous = previousVersion(name);
+        if (previous === undefined) continue;
+        if (previous === version) {
             problems.push(
-                `${name} changed since the last release but is still ${version}. Publishing now would leave the change unreleased. This happens when a pull request merges while a release PR is open: run Prepare Release again.`,
+                `${name} changed since the last release but is still ${version}. Publishing now would leave the change unreleased. ${again}`,
+            );
+            continue;
+        }
+        // `sockethub` takes the bump chosen for the release, not its commits'
+        if (name === RELEASE_PACKAGE) continue;
+        const needed = nextVersion(
+            previous,
+            level,
+            isPrerelease(version),
+            semver.prerelease(version)?.[0],
+        );
+        if (semver.lt(version, needed)) {
+            problems.push(
+                `${name} has a ${KINDS[level]} since ${previous}, which needs ${needed} or higher, but it is ${version}. ${again}`,
+            );
+        }
+    }
+
+    const moved = (name) =>
+        byName.has(name) && previousVersion(name) !== byName.get(name).version;
+    for (const [name, embedded] of Object.entries(EMBEDS)) {
+        if (!byName.has(name) || moved(name)) continue;
+        for (const inner of embedded.filter(moved)) {
+            problems.push(
+                `${name} contains ${inner}, which is now ${byName.get(inner).version}, but ${name} is still ${byName.get(name).version}. Bump it too, or it keeps shipping the old ${inner}.`,
             );
         }
     }
@@ -473,12 +512,17 @@ function check() {
 
     const problems = findProblems({
         manifests,
-        changed: tag
-            ? [
-                  ...changesSince(tag, packages).keys(),
-                  ...librariesMovedSince(tag, packages),
-              ]
-            : [],
+        changes: new Map(
+            tag
+                ? [
+                      ...librariesMovedSince(tag, packages).map((name) => [
+                          name,
+                          "patch",
+                      ]),
+                      ...changesSince(tag, packages),
+                  ]
+                : [],
+        ),
         previousVersion(name) {
             try {
                 return JSON.parse(
