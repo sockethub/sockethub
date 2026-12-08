@@ -73,6 +73,11 @@ export interface XmppHandlerSession {
     __mamQueries: Map<string, XmppMamQuery>;
     /** In-flight displayed publishes keyed by their `displayed_publish_` id. */
     __displayedPublishes: Map<string, PlatformCallback>;
+    /**
+     * In-flight account-self queries (`displayed_query_`/`server_info_`) keyed
+     * by their IQ id, so unsolicited results/errors are not trusted.
+     */
+    __accountQueries: Map<string, XmppAccountQuery>;
     actor?: ActivityActor;
     connection?: { disconnect?: () => void };
 }
@@ -124,6 +129,17 @@ export interface XmppJoinObject {
      * `<history maxchars='0'/>` (XEP-0045 §7.2.14).
      */
     history?: boolean;
+}
+
+/**
+ * Context for an in-flight account-self IQ (an XEP-0490 displayed catch-up or a
+ * server-info disco), keyed by its `displayed_query_`/`server_info_` id. The
+ * expected `from` lets an unsolicited result/error be rejected: RFC 6120
+ * §8.1.2.1 only allows an omitted `from` from the account's own server.
+ */
+export interface XmppAccountQuery {
+    /** The account's own bare JID (lowercased) that is expected to answer. */
+    expectedFrom: string;
 }
 
 /** Inbound `object` of a MAM history query (`query` verb, `object.type: "mam"`). */

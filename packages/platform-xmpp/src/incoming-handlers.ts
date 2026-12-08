@@ -485,6 +485,36 @@ export class IncomingHandlers {
     }
 
     /**
+     * Whether an inbound IQ result/error is a legitimate reply to an account-self
+     * query we sent (`displayed_query_`/`server_info_`): its id must name an
+     * in-flight query and `from` must be omitted or the account's own bare JID.
+     * RFC 6120 §8.1.2.1 only allows an omitted `from` from the account's own
+     * server; the server stamps `from`, so a peer cannot forge it. This rejects
+     * unsolicited IQs (a client must ignore unmatched results, RFC 6120
+     * §8.1.2.2) that could otherwise inject attacker-chosen displayed entries
+     * or a spoofed capability bit. The entry is consumed so a replay is rejected.
+     */
+    private __isAccountQueryReply(stanza: XmppElement): boolean {
+        const queryId = stanza.attrs.id ?? "";
+        const query = this.session?.__accountQueries.get(queryId);
+        if (!query) {
+            this.session?.log.warn(
+                `ignoring account query reply for unknown id ${queryId || "(none)"}`,
+            );
+            return false;
+        }
+        const from = stanza.attrs.from?.toLowerCase().split("/")[0];
+        if (from !== undefined && from !== query.expectedFrom) {
+            this.session?.log.warn(
+                `ignoring account query reply ${queryId} from ${stanza.attrs.from}; expected ${query.expectedFrom}`,
+            );
+            return false;
+        }
+        this.session?.__accountQueries.delete(queryId);
+        return true;
+    }
+
+    /**
      * A streamed XEP-0313 MAM result: one archived message wrapped in a
      * `<result><forwarded>` envelope. Emitted as a `send` activity so it maps
      * onto the same shape as the live message path.
@@ -714,6 +744,9 @@ export class IncomingHandlers {
      * emitted as one completion activity for the client to apply.
      */
     notifyDisplayedItems(stanza: XmppElement): void {
+        if (!this.__isAccountQueryReply(stanza)) {
+            return;
+        }
         const items = stanza.getChild("pubsub")?.getChild("items");
         const entries: XmppDisplayedEntry[] = [];
         if (items && items.attrs.node === MDS_DISPLAYED_NS) {
@@ -742,6 +775,9 @@ export class IncomingHandlers {
 
     /** A failed `query`/`displayed` catch-up (e.g. the node does not exist). */
     notifyDisplayedItemsError(stanza: XmppElement): void {
+        if (!this.__isAccountQueryReply(stanza)) {
+            return;
+        }
         const error = stanza.getChild("error");
         this.session?.sendToClient({
             "@context": XMPP_CONTEXT,
@@ -822,6 +858,9 @@ export class IncomingHandlers {
      * client needs (XEP-0490 §7 requires confirming `pubsub#publish-options`).
      */
     notifyServerInfo(stanza: XmppElement): void {
+        if (!this.__isAccountQueryReply(stanza)) {
+            return;
+        }
         const query = stanza.getChild("query");
         const features =
             query
@@ -847,6 +886,9 @@ export class IncomingHandlers {
     }
 
     notifyServerInfoError(stanza: XmppElement): void {
+        if (!this.__isAccountQueryReply(stanza)) {
+            return;
+        }
         const error = stanza.getChild("error");
         this.session?.sendToClient({
             "@context": XMPP_CONTEXT,

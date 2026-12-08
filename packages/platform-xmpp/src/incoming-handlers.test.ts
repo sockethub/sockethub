@@ -18,6 +18,7 @@ function makeSession(overrides: Partial<XmppHandlerSession> = {}): XmppHandlerSe
         __knownRooms: new Set(),
         __mamQueries: new Map(),
         __displayedPublishes: new Map(),
+        __accountQueries: new Map(),
         __bareJid: "user@example.org",
         actor: undefined,
         connection: undefined,
@@ -63,6 +64,13 @@ describe("Incoming handlers", () => {
                 // Register rooms so actor typing matches (as on a real join).
                 for (const room of setup?.knownRooms ?? []) {
                     ih.session?.__knownRooms.add(room);
+                }
+                // Account-self queries (displayed catch-up / server-info) are
+                // only accepted when correlated with an in-flight query.
+                for (const id of setup?.accountQueries ?? []) {
+                    ih.session?.__accountQueries.set(id, {
+                        expectedFrom: (ih.session?.__bareJid ?? "").toLowerCase(),
+                    });
                 }
                 ih.stanza(xmlObj);
                 sinon.assert.calledWith(sendToClient, asobject);
@@ -974,6 +982,9 @@ describe("Incoming handlers", () => {
         });
 
         test("emits a completion with an error for a failed catch-up", () => {
+            session.__accountQueries.set("displayed_query_err", {
+                expectedFrom: "user@example.org",
+            });
             ih.stanza(
                 parse(
                     `<iq from="user@example.org" to="user@example.org/res" type="error" id="displayed_query_err"><error type="cancel"><item-not-found xmlns="urn:ietf:params:xml:ns:xmpp-stanzas"/></error></iq>`,
@@ -986,7 +997,34 @@ describe("Incoming handlers", () => {
             expect(arg.error).toBeDefined();
         });
 
+        test("ignores a catch-up result for an unknown query id", () => {
+            ih.stanza(
+                parse(
+                    `<iq to="user@example.org" type="result" id="displayed_query_unsolicited"><pubsub xmlns="http://jabber.org/protocol/pubsub"><items node="urn:xmpp:mds:displayed:0"><item id="romeo@montegue.lit"><displayed xmlns="urn:xmpp:mds:displayed:0"><stanza-id xmlns="urn:xmpp:sid:0" id="forged" by="user@example.org"/></displayed></item></items></pubsub></iq>`,
+                ),
+            );
+            sinon.assert.notCalled(sendToClient);
+        });
+
+        test("ignores a catch-up result spoofed from a non-own sender", () => {
+            session.__accountQueries.set("displayed_query_spoof", {
+                expectedFrom: "user@example.org",
+            });
+            ih.stanza(
+                parse(
+                    `<iq from="mallory@example.org" to="user@example.org" type="result" id="displayed_query_spoof"><pubsub xmlns="http://jabber.org/protocol/pubsub"><items node="urn:xmpp:mds:displayed:0"><item id="romeo@montegue.lit"><displayed xmlns="urn:xmpp:mds:displayed:0"><stanza-id xmlns="urn:xmpp:sid:0" id="forged" by="user@example.org"/></displayed></item></items></pubsub></iq>`,
+                ),
+            );
+            sinon.assert.notCalled(sendToClient);
+            expect(session.__accountQueries.has("displayed_query_spoof")).toBe(
+                true,
+            );
+        });
+
         test("emits a completion with an error for a failed server-info query", () => {
+            session.__accountQueries.set("server_info_err", {
+                expectedFrom: "user@example.org",
+            });
             ih.stanza(
                 parse(
                     `<iq from="user@example.org" to="user@example.org/res" type="error" id="server_info_err"><error type="cancel"><service-unavailable xmlns="urn:ietf:params:xml:ns:xmpp-stanzas"/></error></iq>`,
@@ -997,6 +1035,30 @@ describe("Incoming handlers", () => {
             expect(arg.type).toEqual("query");
             expect(arg.object.type).toEqual("server-info");
             expect(arg.error).toBeDefined();
+        });
+
+        test("ignores a server-info result spoofed from a non-own sender", () => {
+            session.__accountQueries.set("server_info_spoof", {
+                expectedFrom: "user@example.org",
+            });
+            ih.stanza(
+                parse(
+                    `<iq from="mallory@example.org" to="user@example.org" type="result" id="server_info_spoof"><query xmlns="http://jabber.org/protocol/disco#info"><feature var="http://jabber.org/protocol/pubsub#publish-options"/></query></iq>`,
+                ),
+            );
+            sinon.assert.notCalled(sendToClient);
+        });
+
+        test("ignores a replayed catch-up result after it was consumed", () => {
+            session.__accountQueries.set("displayed_query_replay", {
+                expectedFrom: "user@example.org",
+            });
+            const stanza =
+                `<iq to="user@example.org" type="result" id="displayed_query_replay"><pubsub xmlns="http://jabber.org/protocol/pubsub"><items node="urn:xmpp:mds:displayed:0"><item id="romeo@montegue.lit"><displayed xmlns="urn:xmpp:mds:displayed:0"><stanza-id xmlns="urn:xmpp:sid:0" id="mds-1" by="user@example.org"/></displayed></item></items></pubsub></iq>`;
+            ih.stanza(parse(stanza));
+            sinon.assert.calledOnce(sendToClient);
+            ih.stanza(parse(stanza));
+            sinon.assert.calledOnce(sendToClient);
         });
 
         test("resolves a pending publish on the IQ result", () => {

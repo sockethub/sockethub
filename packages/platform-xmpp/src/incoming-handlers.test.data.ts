@@ -8,6 +8,12 @@ export interface StanzaMamQuery {
 export interface StanzaSetup {
     /** In-flight MAM queries to register before feeding the stanza. */
     mam?: StanzaMamQuery[];
+    /**
+     * In-flight account-self queries (`displayed_query_`/`server_info_`) to
+     * register before feeding the stanza. The expected sender defaults to the
+     * session's own bare JID.
+     */
+    accountQueries?: string[];
 }
 
 export const stanzas: Array<
@@ -1012,6 +1018,11 @@ export const stanzas: Array<
                 ],
             },
         },
+        {
+            accountQueries: [
+                "displayed_query_00000000-0000-4000-8000-000000000000",
+            ],
+        },
     ],
     [
         "displayed notification (XEP-0490 PEP event)",
@@ -1068,6 +1079,11 @@ export const stanzas: Array<
                 type: "server-info",
                 "xmpp:displayed": { publishOptions: true },
             },
+        },
+        {
+            accountQueries: [
+                "server_info_00000000-0000-4000-8000-000000000000",
+            ],
         },
     ],
 ];

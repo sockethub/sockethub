@@ -44,6 +44,7 @@ import { IncomingHandlers } from "./incoming-handlers.js";
 import { mamCompletion } from "./mam-completion.js";
 import { PlatformSchema } from "./schema.js";
 import type {
+    XmppAccountQuery,
     XmppCredentialsObject,
     XmppDisplayedPublishObject,
     XmppJoinObject,
@@ -59,6 +60,7 @@ import {
 import { utils } from "./utils.js";
 
 export type {
+    XmppAccountQuery,
     XmppCredentialsObject,
     XmppDisplayedEntry,
     XmppDisplayedPointer,
@@ -145,6 +147,8 @@ export default class XMPP implements PersistentPlatformInterface {
     public __mamQueries: Map<string, XmppMamQuery>;
     /** @internal In-flight displayed publishes, keyed by their `displayed_publish_` id. */
     public __displayedPublishes: Map<string, PlatformCallback>;
+    /** @internal In-flight account-self queries (`displayed_query_`/`server_info_`), keyed by IQ id. */
+    public __accountQueries: Map<string, XmppAccountQuery>;
     /** @internal Bare JID of the authenticated account, used by IncomingHandlers. */
     public __bareJid: string | undefined;
     /**
@@ -183,6 +187,7 @@ export default class XMPP implements PersistentPlatformInterface {
         this.__knownRooms = new Set();
         this.__mamQueries = new Map();
         this.__displayedPublishes = new Map();
+        this.__accountQueries = new Map();
         this.createClient();
         this.createXml();
     }
@@ -1098,6 +1103,9 @@ export default class XMPP implements PersistentPlatformInterface {
             // disco#info on the account's own bare JID, normalized to the
             // capabilities the client needs (XEP-0490 §7).
             const queryId = `server_info_${randomUUID()}`;
+            this.__accountQueries.set(queryId, {
+                expectedFrom: this.__bareJid?.toLowerCase() ?? "",
+            });
             this.__client
                 .send(
                     this.__xml(
@@ -1114,11 +1122,17 @@ export default class XMPP implements PersistentPlatformInterface {
                     ),
                 )
                 .then(() => done())
-                .catch((err: unknown) => done(toError(err)));
+                .catch((err: unknown) => {
+                    this.__accountQueries.delete(queryId);
+                    done(toError(err));
+                });
         } else if (queryType === "displayed") {
             // XEP-0490 §4.4 catch-up: fetch every item of the displayed node
             // (no `to` => the account's own PEP service).
             const queryId = `displayed_query_${randomUUID()}`;
+            this.__accountQueries.set(queryId, {
+                expectedFrom: this.__bareJid?.toLowerCase() ?? "",
+            });
             this.__client
                 .send(
                     this.__xml(
@@ -1132,7 +1146,10 @@ export default class XMPP implements PersistentPlatformInterface {
                     ),
                 )
                 .then(() => done())
-                .catch((err: unknown) => done(toError(err)));
+                .catch((err: unknown) => {
+                    this.__accountQueries.delete(queryId);
+                    done(toError(err));
+                });
         } else {
             const queryId = `attendance_${randomUUID()}`;
 
@@ -1189,6 +1206,7 @@ export default class XMPP implements PersistentPlatformInterface {
             pending("disconnected");
         }
         this.__displayedPublishes.clear();
+        this.__accountQueries.clear();
         if (this.__client) {
             if (typeof this.__client.stop === "function") {
                 this.__client.stop();
