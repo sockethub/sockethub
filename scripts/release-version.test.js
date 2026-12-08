@@ -471,6 +471,27 @@ describe("bundledLibraries", () => {
         expect(fingerprint(moved)).not.toBe(fingerprint(tree()));
     });
 
+    it("changes when a library is installed a second time", () => {
+        // a and b load each other; then a gets its own copy of the same b
+        const tree = () => ({
+            workspaces: {
+                "packages/client": {
+                    name: "@sockethub/client",
+                    dependencies: { a: "1", b: "1" },
+                },
+            },
+            packages: {
+                a: ["a@1.0.0", "", { dependencies: { b: "1" } }, ""],
+                b: ["b@1.0.0", "", { dependencies: { a: "1" } }, ""],
+            },
+        });
+        const twice = tree();
+        twice.packages["a/b"] = twice.packages.b;
+
+        expect(bundled(twice).libraries).toEqual(bundled(tree()).libraries);
+        expect(fingerprint(twice)).not.toBe(fingerprint(tree()));
+    });
+
     it("ends on libraries that load each other", () => {
         const circular = lock();
         circular.packages.traverse = [
