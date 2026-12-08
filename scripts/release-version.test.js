@@ -1,6 +1,8 @@
 import { describe, expect, it } from "bun:test";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import {
     bundledLibraries,
+    EMBEDS,
     commitLevel,
     findProblems,
     planRelease,
@@ -358,10 +360,16 @@ describe("bundledLibraries", () => {
                 { dependencies: { "fast-uri": "^3.0.0", traverse: "^1.0.0" } },
                 "sha512-a",
             ],
-            "fast-uri": ["fast-uri@3.1.0", "", {}, "sha512-b"],
+            "fast-uri": [
+                "fast-uri@3.1.0",
+                "",
+                { dependencies: { traverse: "^1.0.0 || ^2.0.0" } },
+                "sha512-b",
+            ],
             traverse: ["traverse@2.0.0", "", {}, "sha512-c"],
             "ajv/traverse": [`traverse@${nested}`, "", {}, "sha512-d"],
             sinon: ["sinon@21.0.0", "", {}, "sha512-e"],
+            "socket.io-client": ["socket.io-client@4.8.1", "", {}, "sha512-f"],
         },
     });
     const client = { name: "@sockethub/client" };
@@ -371,8 +379,9 @@ describe("bundledLibraries", () => {
     it("lists what the dependencies install, nested copies included", () => {
         expect(libraries(lock())).toEqual([
             "ajv@8.18.0",
-            "fast-uri@3.1.0",
-            "traverse@1.0.0",
+            "ajv@8.18.0 > fast-uri@3.1.0",
+            "ajv@8.18.0 > traverse@1.0.0",
+            "fast-uri@3.1.0 > traverse@2.0.0",
         ]);
     });
 
@@ -383,6 +392,13 @@ describe("bundledLibraries", () => {
         );
     });
 
+    it("changes when a library starts using another copy it already had", () => {
+        const moved = lock();
+        moved.packages["fast-uri/traverse"] = moved.packages["ajv/traverse"];
+
+        expect(libraries(moved)).not.toEqual(libraries(lock()));
+    });
+
     it("leaves out a library the build keeps external", () => {
         const build =
             "bun build src/index.ts --external '@sockethub/*' --external ajv";
@@ -391,9 +407,59 @@ describe("bundledLibraries", () => {
         );
     });
 
+    it("counts the socket.io browser file the server ships", () => {
+        expect(libraries(lock(), { name: "@sockethub/server" })).toContain(
+            "socket.io-client@4.8.1",
+        );
+    });
+
     it("is empty for a package bun.lock does not know", () => {
         expect(bundledLibraries(lock(), "packages/new", client)).toEqual([]);
     });
+
+    // Bun marks each file it copies in with its path. This needs a build, as
+    // the test job and the publish workflow have.
+    it.skipIf(!existsSync("packages/server/dist"))(
+        "tracks every library the builds copy in",
+        () => {
+            const real = Bun.JSONC.parse(readFileSync("bun.lock", "utf8"));
+            const tracked = (name) => {
+                const dir = `packages/${name.split("/").pop()}`;
+                const manifest = JSON.parse(
+                    readFileSync(`${dir}/package.json`, "utf8"),
+                );
+                return [
+                    ...bundledLibraries(real, dir, manifest),
+                    ...(EMBEDS[name] ?? []).flatMap(tracked),
+                ];
+            };
+            const missed = [];
+
+            for (const dir of readdirSync("packages")) {
+                const dist = `packages/${dir}/dist`;
+                if (!existsSync(dist)) continue;
+                const { name } = JSON.parse(
+                    readFileSync(`packages/${dir}/package.json`, "utf8"),
+                );
+                const names = new Set(
+                    tracked(name).map((link) =>
+                        link.split(" > ").pop().replace(/@[^@]*$/, ""),
+                    ),
+                );
+                for (const file of readdirSync(dist, { recursive: true })) {
+                    if (!file.endsWith(".js")) continue;
+                    const built = readFileSync(`${dist}/${file}`, "utf8");
+                    for (const [, library] of built.matchAll(
+                        /^\/\/ (?:\.\.\/)+node_modules\/((?:@[^/\n]+\/)?[^/\n]+)/gm,
+                    )) {
+                        if (!names.has(library)) missed.push(`${name}: ${library}`);
+                    }
+                }
+            }
+
+            expect([...new Set(missed)]).toEqual([]);
+        },
+    );
 });
 
 describe("findProblems", () => {

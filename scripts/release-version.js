@@ -48,9 +48,15 @@ export const EMBEDS = {
 // npm, an install picks the newest version each range allows, and that has
 // broken XMPP sign-in before (sasl-scram-sha-1 1.4.0). A package therefore
 // has to be published again when bun.lock moves one of its libraries.
-// Libraries come from `dependencies`, except for the examples site, which is
-// built from its devDependencies.
-const LIBRARY_FIELD = { "@sockethub/examples": "devDependencies" };
+
+// The examples site is built from its devDependencies. These only test it.
+const SITE = "@sockethub/examples";
+const SITE_TOOLS = ["@playwright/test", "svelte-check", "vitest"];
+
+// Libraries that load another one without declaring it, so bun.lock has no
+// link between them. The test suite fails when a build copies in a library
+// that is missing here.
+const UNDECLARED = { debug: ["supports-color"] };
 
 // Files that do not reach the published package
 const IGNORED = ["**/*.md", "**/*.test.*", "**/test/**", "**/tests/**"];
@@ -80,10 +86,13 @@ export function commitLevel(subject, body = "") {
 }
 
 /**
- * The npm libraries a package's build copies in: everything bun.lock installs
- * for its manifest, as sorted `name@version`. Workspace packages are left out;
- * EMBEDS and the ranges cover those. So is a library the build script keeps
- * out with `--external`, which npm installs instead.
+ * The npm libraries a package's build copies in, as sorted lines of bun.lock
+ * links: `name@version` for a library the package asks for, and
+ * `parent@version > name@version` for one that a library asks for. Comparing
+ * links, not versions, also catches a library that starts using another copy
+ * of the same dependency. Workspace packages are left out; EMBEDS and the
+ * ranges cover those. So is a library the build scripts keep out with
+ * `--external`, which npm installs instead.
  *
  * @param lock     bun.lock, parsed
  * @param dir      the package's directory, as bun.lock names its workspace
@@ -91,7 +100,7 @@ export function commitLevel(subject, body = "") {
  */
 export function bundledLibraries(lock, dir, manifest) {
     const workspace = lock.workspaces?.[dir] ?? {};
-    const field = LIBRARY_FIELD[manifest.name] ?? "dependencies";
+    const site = manifest.name === SITE;
     const external = new Set(
         Object.values(manifest.scripts ?? {}).flatMap((script) =>
             [...script.matchAll(/--external[ =]'?([^'\s]+)/g)].map(
@@ -100,9 +109,9 @@ export function bundledLibraries(lock, dir, manifest) {
         ),
     );
     const visited = new Set();
-    const found = new Set();
+    const links = new Set();
 
-    function visit(path, names) {
+    function visit(path, parent, names) {
         for (const name of names) {
             if (external.has(name)) continue;
             // bun.lock keys a nested copy by the packages that lead to it, so
@@ -114,23 +123,33 @@ export function bundledLibraries(lock, dir, manifest) {
             const key = [...at, name].join("/");
             const entry = lock.packages[key];
             if (!entry || entry[0].includes("@workspace:")) continue;
+            links.add(parent ? `${parent} > ${entry[0]}` : entry[0]);
             if (visited.has(key)) continue;
             visited.add(key);
-            found.add(entry[0]);
             const info = entry.find((part) => typeof part === "object") ?? {};
-            visit(
-                [...at, name],
-                Object.keys({
+            visit([...at, name], entry[0], [
+                ...Object.keys({
                     ...info.dependencies,
                     ...info.optionalDependencies,
                     ...info.peerDependencies,
                 }),
-            );
+                ...(UNDECLARED[name] ?? []),
+            ]);
         }
     }
 
-    visit([workspace.name], Object.keys(workspace[field] ?? {}));
-    return [...found].sort();
+    visit(
+        [workspace.name],
+        "",
+        Object.keys(
+            workspace[site ? "devDependencies" : "dependencies"] ?? {},
+        ).filter((name) => !(site && SITE_TOOLS.includes(name))),
+    );
+    // The root build copies its own socket.io-client into the server's `res/`
+    if (manifest.name === "@sockethub/server") {
+        visit([], "", ["socket.io-client"]);
+    }
+    return [...links].sort();
 }
 
 /**

@@ -373,11 +373,12 @@ This works because the packages load each other from `node_modules`: the Node bu
 is `undici`, in every package that uses it: the request guard from `@sockethub/util` only works
 with the same copy of `undici` that makes the request.
 
-Every other npm library is copied into the build on purpose. A release then ships the library
-versions in `bun.lock`, which are the ones it was tested with. Left to npm, an install picks the
-newest version each range allows: with `sasl-scram-sha-1` that was `1.4.0`, which breaks XMPP
-sign-in. List every library a package imports in its `dependencies`, or the release script does
-not see it move.
+Every other npm library is copied into the build on purpose, unless a build script names it
+with `--external`. A release then ships the library versions in `bun.lock`, which are the ones
+it was tested with. Left to npm, an install picks the newest version each range allows: with
+`sasl-scram-sha-1` that was `1.4.0`, which breaks XMPP sign-in. List every library a package
+imports in its `dependencies`, or the release script does not see it move. `bun test` fails
+when a build contains a library the script does not track.
 
 ## Troubleshooting
 
