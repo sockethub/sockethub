@@ -40,7 +40,7 @@
     }
   },
   "scripts": {
-    "build": "bun build src/index.ts --outdir dist --target node --format esm --sourcemap=external",
+    "build": "bun build src/index.ts --outdir dist --target node --format esm --external '@sockethub/*' --sourcemap=external",
     "clean": "rm -rf dist",
     "clean:deps": "rm -rf node_modules"
   },

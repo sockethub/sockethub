@@ -89,18 +89,58 @@ jobs:
       - name: Find published npm packages
         id: npm_check
         run: |
-          echo "🔍 Finding published npm packages..."
+          VERSION="${{ inputs.version }}"
+          TAG="v$VERSION"
+
+          # Read the package versions from the release itself. master may
+          # already be on a later release, with other versions.
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            REF="$TAG"
+          elif [ "$(node -p "require('./packages/sockethub/package.json').version")" = "$VERSION" ]; then
+            # No tag, but master is still on this release
+            REF="HEAD"
+          elif [ "${{ inputs.deprecate_npm }}" = "true" ]; then
+            echo "❌ Cannot tell which packages $TAG published: it has no tag and master is on another release."
+            echo "Run again without \"Deprecate npm packages\" to delete only the release."
+            exit 1
+          else
+            echo "ℹ️ $TAG has no tag and master is on another release, so its packages are not known"
+            echo "has_published=false" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+
+          # Prints one field of a package.json as it was at a commit
+          field() {
+            git show "$1:$2" 2>/dev/null | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).$3" 2>/dev/null || echo ""
+          }
+
+          # A release only bumps the packages it publishes, and it does that
+          # in the one commit that sets the `sockethub` version. A package
+          # that commit left alone still carries a version an earlier release
+          # published: deprecating it would break a release that was fine.
+          RELEASE_COMMIT=$(git log -1 --format=%H -S"\"version\": \"$VERSION\"" "$REF" -- packages/sockethub/package.json)
+          PACKAGES=$(git ls-tree -r --name-only "$REF" -- packages | grep -E '^packages/[^/]+/package\.json$' || true)
+          if [ -z "$RELEASE_COMMIT" ] || [ -z "$PACKAGES" ]; then
+            echo "ℹ️ $TAG has no \`sockethub\` package at this version, so there is nothing to deprecate"
+            echo "has_published=false" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+
+          echo "🔍 Finding the npm packages $TAG published (release commit ${RELEASE_COMMIT:0:8})..."
           echo ""
 
           PUBLISHED_PACKAGES=""
-          PACKAGES=$(find packages -maxdepth 2 -name "package.json" -not -path "*/node_modules/*")
-
           for pkg_json in $PACKAGES; do
-            PKG_NAME=$(node -p "require('./$pkg_json').name")
-            PKG_PRIVATE=$(node -p "require('./$pkg_json').private || false")
-            PKG_VERSION=$(node -p "require('./$pkg_json').version")
+            PKG_NAME=$(field "$REF" "$pkg_json" name)
+            PKG_PRIVATE=$(field "$REF" "$pkg_json" private)
+            PKG_VERSION=$(field "$REF" "$pkg_json" version)
 
             if [ "$PKG_PRIVATE" = "true" ]; then
+              continue
+            fi
+
+            if [ "$(field "$RELEASE_COMMIT^" "$pkg_json" version)" = "$PKG_VERSION" ]; then
+              echo "⏭️  $PKG_NAME@$PKG_VERSION - published by an earlier release, not part of this one"
               continue
             fi
 

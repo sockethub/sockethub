@@ -62,6 +62,10 @@ Choose your bump type:
 - `minor` - Bump minor version (5.0.0 → 5.1.0)
 - `major` - Bump major version (5.0.0 → 6.0.0)
 
+The bump type sets the version of the `sockethub` package, which names the release. The other
+packages are bumped only when they changed, each by what its own commits ask for. See
+[Independent Versioning](#independent-versioning).
+
 Enter prerelease identifier if needed:
 
 - `alpha` for alpha releases
@@ -73,7 +77,7 @@ Enter prerelease identifier if needed:
 
 The workflow creates a PR **and a draft GitHub Release** with:
 
-- ✅ Version bumps in all changed packages
+- ✅ Version bumps for the packages this release publishes, listed in the PR description
 - ✅ Formatted with Biome (auto-fixed)
 - ✅ Draft GitHub Release with auto-generated notes
 
@@ -111,7 +115,7 @@ starting point - always polish them before merging.
 When you merge the PR:
 
 - 🔨 Lint, build, and tests run
-- 📦 All packages publish to npm with correct dist-tag
+- 📦 The bumped packages publish to npm with correct dist-tag
 - ✅ Packages are verified on npm registry
 - 🏷️ Git tag is created (`vX.Y.Z`)
 - 📝 Draft GitHub Release is published (must exist or publish fails)
@@ -326,17 +330,58 @@ to show/hide them in the GitHub UI.
 
 ## Independent Versioning
 
-Sockethub uses Lerna's **independent** versioning mode:
+Each package has its own version number, and a release bumps and publishes only the packages
+it has to. `scripts/release-version.js` works those out against the previous `vX.Y.Z` tag:
 
-- Each package has its own version number
-- Only changed packages get version bumps
-- Unchanged packages keep their current version
+- **Changed packages**: any file changed since the previous release, apart from Markdown and
+  tests.
+- **Packages that contain a bumped package**: the client's browser bundles inline
+  `@sockethub/schemas`, the server ships a copy of the client bundle, and the examples site is
+  built with both, so a new `@sockethub/schemas` also bumps `@sockethub/client`,
+  `@sockethub/server`, and `@sockethub/examples`.
+- **Packages that contain an updated library**: the builds copy npm libraries into the
+  published files, so a package is bumped when `bun.lock` moves a library in its dependency
+  tree to another version. The release PR lists it with the reason "library updated".
+- **Packages whose range no longer matches**: a package that asks for `@sockethub/util@^2.2.0`
+  is left alone by `2.2.1`, and bumped by `3.0.0` so that it can ask for `^3.0.0`.
+- **Packages still on a prerelease**, when the release is stable: `1.0.0-beta.8` becomes
+  `1.0.0`.
+- **`sockethub`**: always, because its version names the release, the tag, and the Docker
+  image.
 
-A single release might update:
+Every other package keeps its version and is not published again.
 
-- `@sockethub/client`: `5.0.0-alpha.4` → `5.0.0-alpha.5`
-- `@sockethub/platform-irc`: `5.0.0-alpha.3` → `5.0.0-alpha.4`
-- `@sockethub/server`: `5.0.0-alpha.4` (unchanged)
+A bumped package asks for the new version of each package bumped with it, because that is what
+it was built and tested against. Its ranges on packages that were not bumped stay as they are.
+
+`sockethub` takes the bump type chosen for the release. Every other package takes its own from
+the commits that touched it since the previous release: a breaking change is a major, `feat` a
+minor, anything else a patch. In a prerelease, a package already on a prerelease version moves
+to its next prerelease number, unless its commits ask for more than that prerelease leads to
+(`1.0.1-beta.3` with a new feature becomes `1.1.0-beta.0`). A breaking change does not move a
+prerelease that is already on a new major: `1.0.0-beta.3` stays on the `1.0.0` line. When the
+API version has to change before the stable release, raise that package's major by hand in
+the release PR.
+
+`sockethub` depends on every other package at its exact version. Installing `sockethub@5.0.2`
+installs the set of packages that release was tested with, and the release PR and release
+notes list what moved. `sockethub --version` and the server logs report that version, not the
+server package's own. A release that only fixes `@sockethub/util` is:
+
+- `sockethub`: `5.0.1` → `5.0.2`
+- `@sockethub/util`: `2.2.0` → `2.2.1`
+
+This works because the packages load each other from `node_modules`: the Node builds keep
+`@sockethub/*` imports external (`--external '@sockethub/*'`) instead of copying them in. So
+is `undici`, in every package that uses it: the request guard from `@sockethub/util` only works
+with the same copy of `undici` that makes the request.
+
+Every other npm library is copied into the build on purpose, unless a build script names it
+with `--external`. A release then ships the library versions in `bun.lock`, which are the ones
+it was tested with. Left to npm, an install picks the newest version each range allows: with
+`sasl-scram-sha-1` that was `1.4.0`, which breaks XMPP sign-in. List every library a package
+imports in its `dependencies`, or the release script does not see it move. After a full
+`bun run build`, `bun test` fails when a build contains a library the script does not track.
 
 ## Troubleshooting
 
@@ -384,6 +429,38 @@ interactive 2FA one-time-pass, even in CI, so it can never work here. Only these
 1. Check npm manually: `npm view @sockethub/client@X.Y.Z`
 2. If packages exist, git tag manually and create GitHub Release
 3. If packages missing, republish: `lerna publish from-package --dist-tag <tag>`
+
+### Changed Package Was Not Bumped
+
+**Error**: one of
+
+- `<package> changed since the last release but is still <version>`
+- `<package> has a breaking change since <version>, which needs <version> or higher`
+- `<package> contains <package>, which is now <version>, but <package> is still <version>`
+- `<package> went back from <version> to <version>`
+- `<package> and <package> are both in this release, so <package> has to ask for ...`
+- `sockethub still pins <package>, which is no longer a package here`
+
+**Cause**: A pull request merged into `master` while the release PR was open. It touched a
+package the release PR did not bump, or it needs a bigger bump than that package got.
+Publishing would tag that change as released without publishing it, or publish a breaking
+change as a patch. The third message also appears when a version was raised by hand without
+raising the packages that contain that package. The fourth appears when the release was
+prepared with a prerelease label that sorts before the current one, such as `alpha` after
+`beta`. The last two appear after versions or packages were changed by hand: set the range
+or remove the pin as the message says.
+
+**Solution**:
+
+1. If the publish workflow stopped on this check, nothing was published. Run **Prepare
+   Release** again; the new release PR covers everything since the last tag and skips the
+   unpublished version number.
+2. If the release PR is still open, close it, delete its branch, and run **Prepare Release**
+   again.
+3. For `went back`, run **Prepare Release** again with a label that sorts after the current
+   one: `rc` after `beta`, not `alpha`.
+
+**Prevention**: Merge the release PR before merging other pull requests.
 
 ### Wrong Dist-Tag
 
@@ -487,7 +564,7 @@ GitHub releases and git tags are permanent, but you can hide old prereleases:
 **Steps**:
 
 1. Checkout `master`
-2. Run `lerna version` with chosen bump type
+2. Bump the packages to publish (`scripts/release-version.js`)
 3. Auto-fix formatting with Biome
 4. Create `release/vX.Y.Z` branch
 5. Commit version changes
@@ -506,8 +583,8 @@ existing draft release will be automatically deleted and recreated with fresh no
 
 **Steps**:
 
-1. Extract version from branch name
-2. Determine dist-tag from version pattern
+1. Check that every changed package was bumped (`scripts/release-version.js --check`)
+2. Extract version from branch name and determine dist-tag from version pattern
 3. Run lint, build, tests
 4. Validate NPM token
 5. Publish packages: `lerna publish from-package --dist-tag <tag>`
@@ -554,7 +631,11 @@ A: The workflow automatically detects and deletes any existing draft release bef
 new one. This ensures fresh release notes are generated from the latest commits.
 
 **Q: Can I edit versions manually in the PR?**
-A: Yes, but be careful to update all package.json files consistently.
+A: Yes, for any package except `sockethub`, whose version names the branch, the tag, and the
+draft release. Give `sockethub` the same exact version for the package you changed, run
+`bun install` to refresh the lockfile, and run `bun scripts/release-version.js --check` to
+confirm the versions agree. Then correct the table in the PR description and in the draft
+release notes.
 
 **Q: What if I merge a release PR by accident?**
 A: The publish workflow will run. If you catch it quickly, you can manually fail the
@@ -564,7 +645,9 @@ workflow in the Actions tab.
 A: npm doesn't allow unpublishing after 24 hours. Instead, publish a new patch version with the fix.
 
 **Q: Can I release just one package?**
-A: Not directly with this workflow. Use `lerna publish` manually with specific package scope.
+A: A release publishes only the packages that changed, the packages that have to follow them
+(see [Independent Versioning](#independent-versioning)), and `sockethub`. If one package
+changed and nothing has to follow it, that is one package and `sockethub`.
 
 **Q: Why do we wait 30 seconds to verify packages?**
 A: npm registry has eventual consistency. Packages may take a few seconds to appear after publish.
