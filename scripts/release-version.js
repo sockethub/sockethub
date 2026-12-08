@@ -86,17 +86,17 @@ export function commitLevel(subject, body = "") {
 }
 
 /**
- * The npm libraries a package's build copies in, as sorted lines of bun.lock
- * links: `name@version` for a library the package asks for, and
- * `parent@version > name@version` for one that a library asks for. Comparing
- * links, not versions, also catches a library that starts using another copy
- * of the same dependency. Workspace packages are left out; EMBEDS and the
- * ranges cover those. So is a library the build scripts keep out with
- * `--external`, which npm installs instead.
+ * The npm libraries a package's build copies in, read from bun.lock.
+ * Workspace packages are left out; EMBEDS and the ranges cover those. So is a
+ * library the build scripts keep out with `--external`, which npm installs
+ * instead.
  *
  * @param lock     bun.lock, parsed
  * @param dir      the package's directory, as bun.lock names its workspace
  * @param manifest the package.json
+ * @returns `libraries`, each as `name@version`, and a `fingerprint` that
+ *          changes when any of them moves or starts loading another copy of
+ *          one of its own dependencies
  */
 export function bundledLibraries(lock, dir, manifest) {
     const workspace = lock.workspaces?.[dir] ?? {};
@@ -108,48 +108,70 @@ export function bundledLibraries(lock, dir, manifest) {
             ),
         ),
     );
-    const visited = new Set();
-    const links = new Set();
+    const libraries = new Set();
+    const prints = new Map();
+    const open = new Set();
 
-    function visit(path, parent, names) {
-        for (const name of names) {
-            if (external.has(name)) continue;
-            // bun.lock keys a nested copy by the packages that lead to it, so
-            // look beside the dependent first and then further out
-            let at = path;
-            while (at.length > 0 && !lock.packages[[...at, name].join("/")]) {
-                at = at.slice(0, -1);
-            }
-            const key = [...at, name].join("/");
-            const entry = lock.packages[key];
-            if (!entry || entry[0].includes("@workspace:")) continue;
-            links.add(parent ? `${parent} > ${entry[0]}` : entry[0]);
-            if (visited.has(key)) continue;
-            visited.add(key);
-            const info = entry.find((part) => typeof part === "object") ?? {};
-            visit([...at, name], entry[0], [
-                ...Object.keys({
-                    ...info.dependencies,
-                    ...info.optionalDependencies,
-                    ...info.peerDependencies,
-                }),
-                ...(UNDECLARED[name] ?? []),
-            ]);
+    /** A library's version together with those of everything it loads. */
+    function print(path, name) {
+        if (external.has(name)) return "";
+        // bun.lock keys a nested copy by the packages that lead to it, so
+        // look beside the dependent first and then further out
+        let at = path;
+        while (at.length > 0 && !lock.packages[[...at, name].join("/")]) {
+            at = at.slice(0, -1);
         }
+        const key = [...at, name].join("/");
+        const entry = lock.packages[key];
+        if (!entry || entry[0].includes("@workspace:")) return "";
+        const [id] = entry;
+        libraries.add(id);
+        // Two libraries that load each other: the version is enough
+        if (open.has(key)) return id;
+        if (prints.has(key)) return prints.get(key);
+
+        open.add(key);
+        const info = entry.find((part) => typeof part === "object") ?? {};
+        const loads = [
+            ...Object.keys({
+                ...info.dependencies,
+                ...info.optionalDependencies,
+                ...info.peerDependencies,
+            }),
+            ...(UNDECLARED[name] ?? []),
+        ]
+            .sort()
+            .map((dependency) => print([...at, name], dependency))
+            .filter(Boolean);
+        open.delete(key);
+
+        const result =
+            loads.length > 0 ? `${id} ${Bun.hash(loads.join(" "))}` : id;
+        prints.set(key, result);
+        return result;
     }
 
-    visit(
-        [workspace.name],
-        "",
-        Object.keys(
-            workspace[site ? "devDependencies" : "dependencies"] ?? {},
-        ).filter((name) => !(site && SITE_TOOLS.includes(name))),
-    );
-    // The root build copies its own socket.io-client into the server's `res/`
-    if (manifest.name === "@sockethub/server") {
-        visit([], "", ["socket.io-client"]);
+    const fingerprint = Object.keys(
+        workspace[site ? "devDependencies" : "dependencies"] ?? {},
+    )
+        .filter((name) => !(site && SITE_TOOLS.includes(name)))
+        .sort()
+        .map((name) => print([workspace.name], name))
+        .filter(Boolean);
+
+    // The root build copies the browser file out of its own socket.io-client
+    // into the server's `res/`. That file is built already, so what the
+    // client loads does not reach it.
+    const [client] = lock.packages["socket.io-client"] ?? [];
+    if (manifest.name === "@sockethub/server" && client) {
+        libraries.add(client);
+        fingerprint.push(`res ${client}`);
     }
-    return [...links].sort();
+
+    return {
+        libraries: [...libraries].sort(),
+        fingerprint: fingerprint.join("\n"),
+    };
 }
 
 /**
@@ -435,9 +457,9 @@ function librariesMovedSince(tag, packages) {
     }
     return packages
         .filter(({ dir, manifest }) => {
-            const libraries = (lock) =>
-                bundledLibraries(lock, dir, manifest).join("\n");
-            return libraries(now) !== libraries(then);
+            const fingerprint = (lock) =>
+                bundledLibraries(lock, dir, manifest).fingerprint;
+            return fingerprint(now) !== fingerprint(then);
         })
         .map(({ manifest }) => manifest.name);
 }

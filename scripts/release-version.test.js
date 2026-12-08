@@ -373,48 +373,120 @@ describe("bundledLibraries", () => {
         },
     });
     const client = { name: "@sockethub/client" };
-    const libraries = (from, manifest = client) =>
+    const bundled = (from, manifest = client) =>
         bundledLibraries(from, "packages/client", manifest);
+    const fingerprint = (from, manifest) => bundled(from, manifest).fingerprint;
 
     it("lists what the dependencies install, nested copies included", () => {
-        expect(libraries(lock())).toEqual([
+        expect(bundled(lock()).libraries).toEqual([
             "ajv@8.18.0",
-            "ajv@8.18.0 > fast-uri@3.1.0",
-            "ajv@8.18.0 > traverse@1.0.0",
-            "fast-uri@3.1.0 > traverse@2.0.0",
+            "fast-uri@3.1.0",
+            "traverse@1.0.0",
+            "traverse@2.0.0",
         ]);
     });
 
     it("changes when bun.lock moves a library, however deep", () => {
-        expect(libraries(lock("8.18.1"))).not.toEqual(libraries(lock()));
-        expect(libraries(lock("8.18.0", "1.0.1"))).not.toEqual(
-            libraries(lock()),
+        expect(fingerprint(lock("8.18.1"))).not.toBe(fingerprint(lock()));
+        expect(fingerprint(lock("8.18.0", "1.0.1"))).not.toBe(
+            fingerprint(lock()),
         );
     });
 
-    it("changes when a library starts using another copy it already had", () => {
+    it("changes when a library starts loading another copy it already had", () => {
         const moved = lock();
         moved.packages["fast-uri/traverse"] = moved.packages["ajv/traverse"];
 
-        expect(libraries(moved)).not.toEqual(libraries(lock()));
+        expect(fingerprint(moved)).not.toBe(fingerprint(lock()));
+    });
+
+    it("changes when two copies of a library swap what they load", () => {
+        // left and right each have their own shared@1.0.0, loading leaf 1 and 2
+        const tree = (left, right) => ({
+            workspaces: {
+                "packages/client": {
+                    name: "@sockethub/client",
+                    dependencies: { left: "^1.0.0", right: "^1.0.0" },
+                },
+            },
+            packages: {
+                left: ["left@1.0.0", "", { dependencies: { shared: "1" } }, ""],
+                right: ["right@1.0.0", "", { dependencies: { shared: "1" } }, ""],
+                "left/shared": [
+                    "shared@1.0.0",
+                    "",
+                    { dependencies: { leaf: "*" } },
+                    "",
+                ],
+                "right/shared": [
+                    "shared@1.0.0",
+                    "",
+                    { dependencies: { leaf: "*" } },
+                    "",
+                ],
+                "left/shared/leaf": [`leaf@${left}`, "", {}, ""],
+                "right/shared/leaf": [`leaf@${right}`, "", {}, ""],
+            },
+        });
+
+        expect(fingerprint(tree("2.0.0", "1.0.0"))).not.toBe(
+            fingerprint(tree("1.0.0", "2.0.0")),
+        );
+    });
+
+    it("stays the same when bun.lock only moves a copy to another place", () => {
+        const hoisted = lock();
+        const nested = lock();
+        nested.packages["ajv/fast-uri"] = nested.packages["fast-uri"];
+        delete nested.packages["fast-uri"];
+        nested.packages["ajv/fast-uri/traverse"] = nested.packages.traverse;
+
+        expect(fingerprint(nested)).toBe(fingerprint(hoisted));
+    });
+
+    it("ends on libraries that load each other", () => {
+        const circular = lock();
+        circular.packages.traverse = [
+            "traverse@2.0.0",
+            "",
+            { dependencies: { "fast-uri": "^3.0.0" } },
+            "",
+        ];
+
+        expect(bundled(circular).libraries).toContain("traverse@2.0.0");
     });
 
     it("leaves out a library the build keeps external", () => {
         const build =
             "bun build src/index.ts --external '@sockethub/*' --external ajv";
-        expect(libraries(lock(), { ...client, scripts: { build } })).toEqual(
-            [],
-        );
+        expect(
+            bundled(lock(), { ...client, scripts: { build } }).libraries,
+        ).toEqual([]);
     });
 
-    it("counts the socket.io browser file the server ships", () => {
-        expect(libraries(lock(), { name: "@sockethub/server" })).toContain(
+    it("counts the socket.io browser file the server ships, not what it loads", () => {
+        const server = { name: "@sockethub/server" };
+        const moved = lock();
+        moved.packages["socket.io-client"] = ["socket.io-client@4.8.3", "", {}, ""];
+        const deeper = lock();
+        deeper.packages["socket.io-client"] = [
+            "socket.io-client@4.8.1",
+            "",
+            { dependencies: { sinon: "*" } },
+            "",
+        ];
+
+        expect(bundled(lock(), server).libraries).toContain(
             "socket.io-client@4.8.1",
         );
+        expect(fingerprint(moved, server)).not.toBe(fingerprint(lock(), server));
+        expect(fingerprint(deeper, server)).toBe(fingerprint(lock(), server));
     });
 
     it("is empty for a package bun.lock does not know", () => {
-        expect(bundledLibraries(lock(), "packages/new", client)).toEqual([]);
+        expect(
+            bundledLibraries(lock(), "packages/new", client).libraries,
+        ).toEqual([]);
     });
 
     // Bun marks each file it copies in with its path. This needs a build, as
@@ -429,7 +501,7 @@ describe("bundledLibraries", () => {
                     readFileSync(`${dir}/package.json`, "utf8"),
                 );
                 return [
-                    ...bundledLibraries(real, dir, manifest),
+                    ...bundledLibraries(real, dir, manifest).libraries,
                     ...(EMBEDS[name] ?? []).flatMap(tracked),
                 ];
             };
@@ -442,15 +514,14 @@ describe("bundledLibraries", () => {
                     readFileSync(`packages/${dir}/package.json`, "utf8"),
                 );
                 const names = new Set(
-                    tracked(name).map((link) =>
-                        link.split(" > ").pop().replace(/@[^@]*$/, ""),
-                    ),
+                    tracked(name).map((id) => id.replace(/@[^@]*$/, "")),
                 );
                 for (const file of readdirSync(dist, { recursive: true })) {
                     if (!file.endsWith(".js")) continue;
                     const built = readFileSync(`${dist}/${file}`, "utf8");
+                    // The last node_modules in the path holds the library
                     for (const [, library] of built.matchAll(
-                        /^\/\/ (?:\.\.\/)+node_modules\/((?:@[^/\n]+\/)?[^/\n]+)/gm,
+                        /^\/\/ (?:\.\.\/)+node_modules\/(?:.*\/node_modules\/)?((?:@[^/\n]+\/)?[^/\n]+)/gm,
                     )) {
                         if (!names.has(library)) missed.push(`${name}: ${library}`);
                     }
