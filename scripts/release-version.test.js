@@ -444,6 +444,33 @@ describe("bundledLibraries", () => {
         expect(fingerprint(nested)).toBe(fingerprint(hoisted));
     });
 
+    it("changes when a loop of libraries closes on another copy", () => {
+        // a loads b, which has its own copy of a that loads leaf 2, not 1
+        const tree = () => ({
+            workspaces: {
+                "packages/client": {
+                    name: "@sockethub/client",
+                    dependencies: { a: "1", c: "1" },
+                },
+            },
+            packages: {
+                a: ["a@1.0.0", "", { dependencies: { b: "1", c: "1", leaf: "*" } }, ""],
+                b: ["b@1.0.0", "", { dependencies: { a: "1" } }, ""],
+                c: ["c@1.0.0", "", { dependencies: { a: "1" } }, ""],
+                leaf: ["leaf@1.0.0", "", {}, ""],
+                "b/a": ["a@1.0.0", "", { dependencies: { b: "1", c: "1", leaf: "*" } }, ""],
+                "b/a/leaf": ["leaf@2.0.0", "", {}, ""],
+                "b/a/c": ["c@1.0.0", "", { dependencies: { a: "1" } }, ""],
+            },
+        });
+        // Without its own c, the inner a reaches the outer a through c
+        const moved = tree();
+        delete moved.packages["b/a/c"];
+
+        expect(bundled(moved).libraries).toEqual(bundled(tree()).libraries);
+        expect(fingerprint(moved)).not.toBe(fingerprint(tree()));
+    });
+
     it("ends on libraries that load each other", () => {
         const circular = lock();
         circular.packages.traverse = [

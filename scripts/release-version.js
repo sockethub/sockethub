@@ -110,11 +110,15 @@ export function bundledLibraries(lock, dir, manifest) {
     );
     const libraries = new Set();
     const prints = new Map();
-    const open = new Set();
+    // bun.lock keys of the libraries being printed, outermost first
+    const open = [];
 
-    /** A library's version together with those of everything it loads. */
+    /**
+     * A library's version together with those of everything it loads, and
+     * how far out in `open` that text points.
+     */
     function print(path, name) {
-        if (external.has(name)) return "";
+        if (external.has(name)) return ["", Infinity];
         // bun.lock keys a nested copy by the packages that lead to it, so
         // look beside the dependent first and then further out
         let at = path;
@@ -123,15 +127,18 @@ export function bundledLibraries(lock, dir, manifest) {
         }
         const key = [...at, name].join("/");
         const entry = lock.packages[key];
-        if (!entry || entry[0].includes("@workspace:")) return "";
+        if (!entry || entry[0].includes("@workspace:")) return ["", Infinity];
         const [id] = entry;
         libraries.add(id);
-        // Two libraries that load each other: the version is enough
-        if (open.has(key)) return id;
-        if (prints.has(key)) return prints.get(key);
+        // Libraries that load each other: say how many steps back the loop
+        // closes. The version alone would not tell two copies apart.
+        const index = open.indexOf(key);
+        if (index >= 0) return [`^${open.length - index}`, index];
+        if (prints.has(key)) return [prints.get(key), Infinity];
 
-        open.add(key);
+        open.push(key);
         const info = entry.find((part) => typeof part === "object") ?? {};
+        let reach = Infinity;
         const loads = [
             ...Object.keys({
                 ...info.dependencies,
@@ -141,14 +148,20 @@ export function bundledLibraries(lock, dir, manifest) {
             ...(UNDECLARED[name] ?? []),
         ]
             .sort()
-            .map((dependency) => print([...at, name], dependency))
+            .map((dependency) => {
+                const [text, back] = print([...at, name], dependency);
+                reach = Math.min(reach, back);
+                return text && `${dependency}=${text}`;
+            })
             .filter(Boolean);
-        open.delete(key);
+        open.pop();
 
         const result =
             loads.length > 0 ? `${id} ${Bun.hash(loads.join(" "))}` : id;
+        // A text that points further out than this library only holds here
+        if (reach < open.length) return [result, reach];
         prints.set(key, result);
-        return result;
+        return [result, Infinity];
     }
 
     const fingerprint = Object.keys(
@@ -156,7 +169,7 @@ export function bundledLibraries(lock, dir, manifest) {
     )
         .filter((name) => !(site && SITE_TOOLS.includes(name)))
         .sort()
-        .map((name) => print([workspace.name], name))
+        .map((name) => print([workspace.name], name)[0])
         .filter(Boolean);
 
     // The root build copies the browser file out of its own socket.io-client
