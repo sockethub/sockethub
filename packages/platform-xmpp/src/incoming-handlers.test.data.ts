@@ -2,6 +2,7 @@ export interface StanzaMamQuery {
     id: string;
     target?: { id: string; type: string };
     archive?: string;
+    queryId?: string;
 }
 
 export interface StanzaSetup {
@@ -866,6 +867,64 @@ export const stanzas: Array<
                     id: "mam_test8",
                     target: { id: "friend@example.org", type: "person" },
                     archive: "user@example.org",
+                },
+            ],
+        },
+    ],
+    [
+        "mam fin echoes a client correlation queryId",
+        `<iq to="user@example.org" type="result" id="mam_corr1"><fin xmlns="urn:xmpp:mam:2" complete="true"><set xmlns="http://jabber.org/protocol/rsm"><first>arch-1</first><last>arch-2</last><count>2</count></set></fin></iq>`,
+        {
+            "@context": [
+                "https://www.w3.org/ns/activitystreams",
+                "https://sockethub.org/ns/context/v1.jsonld",
+                "https://sockethub.org/ns/context/platform/xmpp/v1.jsonld",
+            ],
+            type: "query",
+            actor: { type: "person", id: "friend@example.org" },
+            target: { type: "person", id: "user@example.org" },
+            object: {
+                type: "mam",
+                complete: true,
+                count: 2,
+                first: "arch-1",
+                last: "arch-2",
+                queryId: "tok-123",
+            },
+        },
+        {
+            mam: [
+                {
+                    id: "mam_corr1",
+                    target: { id: "friend@example.org", type: "person" },
+                    archive: "user@example.org",
+                    queryId: "tok-123",
+                },
+            ],
+        },
+    ],
+    [
+        "mam error echoes a client correlation queryId",
+        `<iq from="room@conference.example.org" to="user@example.org" type="error" id="mam_corr2"><error type="cancel"><service-unavailable xmlns="urn:ietf:params:xml:ns:xmpp-stanzas"/></error></iq>`,
+        {
+            "@context": [
+                "https://www.w3.org/ns/activitystreams",
+                "https://sockethub.org/ns/context/v1.jsonld",
+                "https://sockethub.org/ns/context/platform/xmpp/v1.jsonld",
+            ],
+            type: "query",
+            actor: { type: "room", id: "room@conference.example.org" },
+            target: { type: "person", id: "user@example.org" },
+            object: { type: "mam", queryId: "tok-456" },
+            error: '<error type="cancel"><service-unavailable xmlns="urn:ietf:params:xml:ns:xmpp-stanzas"/></error>',
+        },
+        {
+            mam: [
+                {
+                    id: "mam_corr2",
+                    target: { id: "room@conference.example.org", type: "room" },
+                    archive: "room@conference.example.org",
+                    queryId: "tok-456",
                 },
             ],
         },

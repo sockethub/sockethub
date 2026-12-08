@@ -355,9 +355,12 @@ available; request the next page with `object.before` set to the previous page's
 ```
 
 Query object fields: `max` (page size), `start` and `end` (ISO 8601 bounds),
-`before` (an RSM id, or `true` for the most recent page), `after` (an RSM id), and
+`before` (an RSM id, or `true` for the most recent page), `after` (an RSM id),
 `with` (the peer bare JID for 1:1 history, derived from `target` when omitted, or an
-occupant/publisher filter — `<room>/<nick>` — on a room query). A
+occupant/publisher filter — `<room>/<nick>` — on a room query), and `queryId` (an
+optional client correlation token). The token is echoed in the completion (and error)
+so a client can match a completion to the request it belongs to — for example to
+ignore a late completion for a request that already timed out. A
 server error — for example when it does not support MAM — is delivered as the same
 completion activity with an `error` field.
 

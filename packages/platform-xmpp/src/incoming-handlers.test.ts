@@ -56,6 +56,7 @@ describe("Incoming handlers", () => {
                     ih.session?.__mamQueries.set(query.id, {
                         target: query.target,
                         archive: query.archive,
+                        queryId: query.queryId,
                     });
                 }
                 ih.stanza(xmlObj);

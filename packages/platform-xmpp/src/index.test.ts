@@ -978,6 +978,19 @@ describe("XMPP", () => {
                 expect(child(set, "before").children).toEqual(["arch-xyz"]);
             });
 
+            test("records the client correlation queryId", async () => {
+                const { instance, send } = setup();
+                await runQuery(instance, {
+                    actor,
+                    target: target.mrfoobar,
+                    object: { type: "mam", queryId: "tok-9" },
+                });
+
+                const iq = send.getCall(0).args[0] as FakeElement;
+                const entry = instance.__mamQueries.get(iq.attrs?.id ?? "");
+                expect(entry?.queryId).toEqual("tok-9");
+            });
+
             test("the latest-page query emits an empty before element", async () => {
                 const { instance, send } = setup();
                 await runQuery(instance, job.queryMamLatest);

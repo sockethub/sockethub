@@ -109,6 +109,9 @@ export const PlatformSchema: PlatformSchemaStruct = {
                                 { type: "boolean", enum: [true] },
                             ],
                         },
+                        // Client correlation token, echoed in the completion so a
+                        // late completion can be matched to its request.
+                        queryId: { type: "string" },
                     },
                 },
             },
@@ -233,6 +236,8 @@ export const PlatformSchema: PlatformSchemaStruct = {
                         count: { type: "integer", minimum: 0 },
                         first: { type: "string" },
                         last: { type: "string" },
+                        // Echoes the client's correlation token when one was sent.
+                        queryId: { type: "string" },
                     },
                 },
                 roomInfoField: {

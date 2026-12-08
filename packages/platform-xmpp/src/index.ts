@@ -839,7 +839,11 @@ export default class XMPP implements PersistentPlatformInterface {
                       )
                     : undefined;
 
-            this.__mamQueries.set(queryId, { target, archive: to });
+            this.__mamQueries.set(queryId, {
+                target,
+                archive: to,
+                queryId: mam?.queryId,
+            });
             this.log.debug(
                 `sending MAM query ${queryId} from ${job.actor.id} for ${target?.id}`,
             );
