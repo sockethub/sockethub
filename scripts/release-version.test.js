@@ -555,6 +555,24 @@ describe("bundledLibraries", () => {
         expect(fingerprint(deeper, server)).toBe(fingerprint(lock(), server));
     });
 
+    it("counts what the examples site is built from, not what tests it", () => {
+        const real = Bun.JSONC.parse(readFileSync("bun.lock", "utf8"));
+        const manifest = JSON.parse(
+            readFileSync("packages/examples/package.json", "utf8"),
+        );
+        const names = bundledLibraries(
+            real,
+            "packages/examples",
+            manifest,
+        ).libraries.map((id) => id.replace(/@[^@]*$/, ""));
+
+        expect(names).toContain("socket.io-client");
+        expect(names).toContain("highlight.js");
+        expect(names).toContain("svelte");
+        expect(names).not.toContain("@playwright/test");
+        expect(names).not.toContain("playwright-core");
+    });
+
     it("is empty for a package bun.lock does not know", () => {
         expect(
             bundledLibraries(lock(), "packages/new", client).libraries,
@@ -756,6 +774,59 @@ describe("findProblems", () => {
         ).toEqual([
             "@sockethub/examples contains @sockethub/client, which is now 5.0.1, but @sockethub/examples is still 1.0.0. Bump it too, or it keeps shipping the old @sockethub/client.",
             "@sockethub/server contains @sockethub/client, which is now 5.0.1, but @sockethub/server is still 5.0.0. Bump it too, or it keeps shipping the old @sockethub/client.",
+        ]);
+    });
+
+    it("reports a version that went back even when nothing changed", () => {
+        const manifests = workspace({ sockethub: "5.0.1-alpha.0" });
+
+        expect(
+            findProblems({
+                manifests,
+                changes: new Map(),
+                previousVersion: (name) =>
+                    name === "sockethub" ? "5.0.1-beta.7" : before[name],
+            }),
+        ).toEqual([
+            "sockethub went back from 5.0.1-beta.7 to 5.0.1-alpha.0. A new prerelease label has to sort after the current one, as rc does after beta.",
+        ]);
+    });
+
+    it("reports a pin on a package that was removed", () => {
+        const manifests = released();
+        find(manifests, "sockethub").dependencies["@sockethub/platform-old"] =
+            "1.0.0";
+
+        expect(
+            findProblems({
+                manifests,
+                changes: new Map(),
+                previousVersion: (name) =>
+                    name === "@sockethub/platform-old" ? "1.0.0" : before[name],
+            }),
+        ).toEqual([
+            "sockethub still pins @sockethub/platform-old, which is no longer a package here. Remove it from the dependencies of sockethub.",
+        ]);
+    });
+
+    it("reports a range left behind by two packages released together", () => {
+        // Raised by hand: util and the platform that uses it, but not its range
+        const manifests = workspace({
+            "@sockethub/util": "2.2.1",
+            "@sockethub/platform-irc": "4.1.1",
+        });
+        const pins = find(manifests, "sockethub").dependencies;
+        pins["@sockethub/util"] = "2.2.1";
+        pins["@sockethub/platform-irc"] = "4.1.1";
+
+        expect(
+            findProblems({
+                manifests,
+                changes: new Map(),
+                previousVersion: (name) => before[name],
+            }),
+        ).toEqual([
+            "@sockethub/platform-irc and @sockethub/util are both in this release, so @sockethub/platform-irc has to ask for @sockethub/util@^2.2.1, not ^2.2.0.",
         ]);
     });
 

@@ -163,8 +163,8 @@ export function bundledLibraries(lock, dir, manifest) {
         .map((name) => load([workspace.name], name))
         .filter(Boolean);
 
-    // The root build copies the browser file out of its own socket.io-client
-    // into the server's `res/`. That file is built already, so what the
+    // The server's `build:res` copies the browser file out of the root's
+    // socket.io-client into `res/`. That file is built already, so what the
     // client loads does not reach it.
     const [client] = lock.packages["socket.io-client"] ?? [];
     if (manifest.name === "@sockethub/server" && client) {
@@ -333,20 +333,34 @@ export function findProblems({ manifests, changes, previousVersion }) {
     const again =
         "This happens when a pull request merges while a release PR is open: run Prepare Release again.";
 
+    /** Whether a package that was in the last release has a new version. */
+    const bumped = (name) => {
+        const previous = previousVersion(name);
+        return (
+            byName.has(name) &&
+            previous !== undefined &&
+            !semver.eq(previous, byName.get(name).version)
+        );
+    };
+
+    // Whether or not anything changed: `prerelease alpha` on a beta does this
+    for (const { name, version } of manifests) {
+        const previous = previousVersion(name);
+        if (previous && semver.lt(version, previous)) {
+            problems.push(
+                `${name} went back from ${previous} to ${version}. A new prerelease label has to sort after the current one, as rc does after beta.`,
+            );
+        }
+    }
+
     for (const [name, level] of changes) {
         const { version } = byName.get(name);
         const previous = previousVersion(name);
-        if (previous === undefined) continue;
+        if (previous === undefined || semver.lt(version, previous)) continue;
         // Not `===`: build metadata after a `+` does not make a new version
         if (semver.eq(previous, version)) {
             problems.push(
                 `${name} changed since the last release but is still ${version}. Publishing now would leave the change unreleased. ${again}`,
-            );
-            continue;
-        }
-        if (semver.lt(version, previous)) {
-            problems.push(
-                `${name} went back from ${previous} to ${version}. A new prerelease label has to sort after the current one, as rc does after beta.`,
             );
             continue;
         }
@@ -364,16 +378,10 @@ export function findProblems({ manifests, changes, previousVersion }) {
         }
     }
 
-    const moved = (name) => {
-        const previous = previousVersion(name);
-        return (
-            byName.has(name) &&
-            !(previous && semver.eq(previous, byName.get(name).version))
-        );
-    };
     for (const [name, embedded] of Object.entries(EMBEDS)) {
-        if (!byName.has(name) || moved(name)) continue;
-        for (const inner of embedded.filter(moved)) {
+        // A package new in this release is published whole
+        if (previousVersion(name) === undefined || bumped(name)) continue;
+        for (const inner of embedded.filter(bumped)) {
             problems.push(
                 `${name} contains ${inner}, which is now ${byName.get(inner).version}, but ${name} is still ${byName.get(name).version}. Bump it too, or it keeps shipping the old ${inner}.`,
             );
@@ -388,6 +396,13 @@ export function findProblems({ manifests, changes, previousVersion }) {
             );
         }
     }
+    for (const name of Object.keys(pins)) {
+        if (!byName.has(name) && previousVersion(name) !== undefined) {
+            problems.push(
+                `${RELEASE_PACKAGE} still pins ${name}, which is no longer a package here. Remove it from the dependencies of ${RELEASE_PACKAGE}.`,
+            );
+        }
+    }
 
     for (const manifest of manifests) {
         if (manifest.name === RELEASE_PACKAGE) continue;
@@ -397,9 +412,21 @@ export function findProblems({ manifests, changes, previousVersion }) {
             )) {
                 const actual = byName.get(dependency)?.version;
                 if (!actual || range.startsWith("workspace:")) continue;
+                const [, operator, base] =
+                    range.match(/^([\^~]?)(\d\S*)$/) ?? [];
                 if (!semver.satisfies(actual, range)) {
                     problems.push(
                         `${manifest.name} asks for ${dependency}@${range}, which ${actual} does not match.`,
+                    );
+                } else if (
+                    semver.valid(base) &&
+                    !semver.eq(base, actual) &&
+                    bumped(manifest.name) &&
+                    bumped(dependency)
+                ) {
+                    // What planRelease writes: built against it, so ask for it
+                    problems.push(
+                        `${manifest.name} and ${dependency} are both in this release, so ${manifest.name} has to ask for ${dependency}@${operator}${actual}, not ${range}.`,
                     );
                 }
             }

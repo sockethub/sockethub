@@ -380,8 +380,8 @@ Every other npm library is copied into the build on purpose, unless a build scri
 with `--external`. A release then ships the library versions in `bun.lock`, which are the ones
 it was tested with. Left to npm, an install picks the newest version each range allows: with
 `sasl-scram-sha-1` that was `1.4.0`, which breaks XMPP sign-in. List every library a package
-imports in its `dependencies`, or the release script does not see it move. `bun test` fails
-when a build contains a library the script does not track.
+imports in its `dependencies`, or the release script does not see it move. After a full
+`bun run build`, `bun test` fails when a build contains a library the script does not track.
 
 ## Troubleshooting
 
@@ -438,6 +438,8 @@ interactive 2FA one-time-pass, even in CI, so it can never work here. Only these
 - `<package> has a breaking change since <version>, which needs <version> or higher`
 - `<package> contains <package>, which is now <version>, but <package> is still <version>`
 - `<package> went back from <version> to <version>`
+- `<package> and <package> are both in this release, so <package> has to ask for ...`
+- `sockethub still pins <package>, which is no longer a package here`
 
 **Cause**: A pull request merged into `master` while the release PR was open. It touched a
 package the release PR did not bump, or it needs a bigger bump than that package got.
@@ -445,7 +447,8 @@ Publishing would tag that change as released without publishing it, or publish a
 change as a patch. The third message also appears when a version was raised by hand without
 raising the packages that contain that package. The fourth appears when the release was
 prepared with a prerelease label that sorts before the current one, such as `alpha` after
-`beta`.
+`beta`. The last two appear after versions or packages were changed by hand: set the range
+or remove the pin as the message says.
 
 **Solution**:
 
@@ -454,6 +457,8 @@ prepared with a prerelease label that sorts before the current one, such as `alp
    unpublished version number.
 2. If the release PR is still open, close it, delete its branch, and run **Prepare Release**
    again.
+3. For `went back`, run **Prepare Release** again with a label that sorts after the current
+   one: `rc` after `beta`, not `alpha`.
 
 **Prevention**: Merge the release PR before merging other pull requests.
 
