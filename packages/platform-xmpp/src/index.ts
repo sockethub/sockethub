@@ -20,6 +20,7 @@ import { randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import { TLSSocket } from "node:tls";
 import type {
+    ActivityObject,
     ActivityStream,
     Logger,
     PersistentPlatformConfig,
@@ -55,6 +56,13 @@ export type {
     XmppMamQueryObject,
     XmppPlatformSession,
 } from "./types.js";
+
+/**
+ * How long a MAM query may stay open before the platform gives up: it removes
+ * the entry and emits an error completion, so a lost query never leaks or
+ * leaves the client waiting. Longer than the client's own timeout (10s).
+ */
+const MAM_QUERY_TIMEOUT_MS = 30000;
 
 /**
  * xmpp.js never sets TLS SNI, and `@xmpp/resolve` connects to raw IPs from
@@ -839,11 +847,28 @@ export default class XMPP implements PersistentPlatformInterface {
                       )
                     : undefined;
 
-            this.__mamQueries.set(queryId, {
+            const entry: XmppMamQuery = {
                 target,
-                archive: to,
+                // Compared case-insensitively against the stanza `from` and a
+                // stanza-id's `by` (RFC 7622: bare JIDs are case-insensitive).
+                archive: to.toLowerCase(),
                 queryId: mam?.queryId,
-            });
+            };
+            entry.timer = setTimeout(() => {
+                // Only time out this query; a stale timer must not remove a
+                // newer entry (ids are unique, so this is just defensive).
+                if (this.__mamQueries.get(queryId) !== entry) {
+                    return;
+                }
+                this.__mamQueries.delete(queryId);
+                const object: ActivityObject = { type: "mam" };
+                if (entry.queryId) {
+                    object.queryId = entry.queryId;
+                }
+                this.log.debug(`MAM query ${queryId} timed out`);
+                this.__emitMamCompletion(entry, object, "MAM query timed out");
+            }, MAM_QUERY_TIMEOUT_MS);
+            this.__mamQueries.set(queryId, entry);
             this.log.debug(
                 `sending MAM query ${queryId} from ${job.actor.id} for ${target?.id}`,
             );
@@ -863,6 +888,7 @@ export default class XMPP implements PersistentPlatformInterface {
                 )
                 .then(() => done())
                 .catch((err: unknown) => {
+                    clearTimeout(entry.timer);
                     this.__mamQueries.delete(queryId);
                     done(toError(err));
                 });
@@ -890,6 +916,34 @@ export default class XMPP implements PersistentPlatformInterface {
     }
 
     /**
+     * Emit a MAM query completion (or error) for a registered query entry.
+     * Used by the per-query timeout; mirrors IncomingHandlers' fin/error shape.
+     */
+    private __emitMamCompletion(
+        entry: XmppMamQuery,
+        object: ActivityObject,
+        error?: string,
+    ): void {
+        const activity: ActivityStream & { error?: string } = {
+            "@context": buildCanonicalContext(this.schema.contextUrl),
+            type: "query",
+            actor: entry.target ?? {
+                id: entry.archive ?? "",
+                type: "person",
+            },
+            target: {
+                id: this.__bareJid ?? entry.archive ?? "",
+                type: "person",
+            },
+            object,
+        };
+        if (error) {
+            activity.error = error;
+        }
+        this.sendToClient(activity);
+    }
+
+    /**
      * Disconnect XMPP client
      * @param _job - activity streams object
      * @param done - callback when done
@@ -908,6 +962,9 @@ export default class XMPP implements PersistentPlatformInterface {
         this.log.debug("cleanup");
         this.__initialized = false;
         this.__knownRooms.clear();
+        for (const query of this.__mamQueries.values()) {
+            clearTimeout(query.timer);
+        }
         this.__mamQueries.clear();
         if (this.__client) {
             if (typeof this.__client.stop === "function") {

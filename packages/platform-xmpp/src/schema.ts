@@ -182,6 +182,16 @@ export const PlatformSchema: PlatformSchemaStruct = {
                             additionalProperties: false,
                             properties: { id: { type: "string" } },
                         },
+                        // Marks an archived (MAM) result, and echoes the client's
+                        // correlation token when one was supplied. Its presence
+                        // distinguishes an archived message from live traffic.
+                        "xmpp:mam": {
+                            type: "object",
+                            additionalProperties: false,
+                            properties: {
+                                queryId: { type: "string" },
+                            },
+                        },
                     },
                 },
                 presence: {

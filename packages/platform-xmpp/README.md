@@ -300,9 +300,12 @@ your own archive with the peer as the `with` filter). Issue the query again with
 ```
 
 Each archived message is delivered as a `send` activity — the same shape as a live
-message, with `published` set from the archive timestamp and `object["xmpp:stanza-id"]`
-carrying the [XEP-0359](https://xmpp.org/extensions/xep-0359.html) id (falling back
-to the MAM archive id when the server omits it):
+message, with `published` set from the archive timestamp, `object["xmpp:stanza-id"]`
+carrying the [XEP-0359](https://xmpp.org/extensions/xep-0359.html) id (the answering
+archive's `<result id>`, or a `<stanza-id>` from that archive), and
+`object["xmpp:mam"]` marking it as an archived result (see below). `target` is the
+room for a room query, or the peer's bare JID for a 1:1 query. Archived entries
+without a `<body>` (chat states, receipts, …) are skipped.
 
 ```javascript
 {
@@ -322,10 +325,18 @@ to the MAM archive id when the server omits it):
     type: "message",
     content: "hello world",
     id: "msg-1",
-    "xmpp:stanza-id": "sid-1"
+    "xmpp:stanza-id": "sid-1",
+    "xmpp:mam": {}
   }
 }
 ```
+
+An archived result carries `object["xmpp:mam"]`; its presence is what distinguishes an
+archived message from live traffic. Sockethub delivers a platform's emissions to every
+session on the instance, and `published` is also set on delayed live messages, so a
+client must rely on this marker. When the query supplied `object.queryId`, it is echoed
+as `xmpp:mam.queryId`, letting a session ignore results for a query it did not issue.
+The same `queryId` is echoed on the completion and the error.
 
 When the query finishes, a `query` activity with `object.type` `mam` reports the
 paging state from the XEP-0059 response set. `complete: false` means more pages are
@@ -358,11 +369,13 @@ Query object fields: `max` (page size), `start` and `end` (ISO 8601 bounds),
 `before` (an RSM id, or `true` for the most recent page), `after` (an RSM id),
 `with` (the peer bare JID for 1:1 history, derived from `target` when omitted, or an
 occupant/publisher filter — `<room>/<nick>` — on a room query), and `queryId` (an
-optional client correlation token). The token is echoed in the completion (and error)
-so a client can match a completion to the request it belongs to — for example to
-ignore a late completion for a request that already timed out. A
-server error — for example when it does not support MAM — is delivered as the same
-completion activity with an `error` field.
+optional client correlation token, echoed on every result and the completion). A
+query with neither `target` nor `with` returns the whole account archive; each result
+then derives its conversation from the archived message (a `groupchat` message belongs
+to its room, a 1:1 message to the peer). A server error — for example when it does not
+support MAM — is delivered as the same completion activity with an `error` field. A
+query the server never answers is closed after 30 seconds with an error completion, so
+it neither leaks nor leaves the client waiting.
 
 ### Disconnect Example
 

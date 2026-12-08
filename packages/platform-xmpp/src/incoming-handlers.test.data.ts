@@ -659,7 +659,8 @@ export const stanzas: Array<
                 type: "message",
                 content: "hello world",
                 id: "msg-1",
-                "xmpp:stanza-id": "sid-1",
+                "xmpp:stanza-id": "arch-1",
+                "xmpp:mam": {},
             },
         },
         {
@@ -690,6 +691,7 @@ export const stanzas: Array<
                 content: "hi there",
                 id: "msg-2",
                 "xmpp:stanza-id": "arch-2",
+                "xmpp:mam": {},
             },
         },
         {
@@ -829,6 +831,7 @@ export const stanzas: Array<
                 content: "no from",
                 id: "msg-7",
                 "xmpp:stanza-id": "arch-7",
+                "xmpp:mam": {},
             },
         },
         {

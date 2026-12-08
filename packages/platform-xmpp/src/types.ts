@@ -66,6 +66,11 @@ export interface XmppMamQuery {
      * timeout.
      */
     queryId?: string;
+    /**
+     * Timer that removes the query and emits an error completion when the
+     * server never answers. Cleared on `<fin>`/error and in `cleanup()`.
+     */
+    timer?: ReturnType<typeof setTimeout>;
 }
 
 /** Inbound `object` of a MAM history query (`query` verb, `object.type: "mam"`). */

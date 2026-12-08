@@ -991,6 +991,43 @@ describe("XMPP", () => {
                 expect(entry?.queryId).toEqual("tok-9");
             });
 
+            test("stores the archive lowercased and keeps the IQ address as given", async () => {
+                const { instance, send } = setup();
+                await runQuery(instance, {
+                    actor,
+                    target: { id: "PartyRoom@Jabber.NET", type: "room" },
+                    object: { type: "mam" },
+                });
+
+                const iq = send.getCall(0).args[0] as FakeElement;
+                expect(iq.attrs?.to).toEqual("PartyRoom@Jabber.NET");
+                const entry = instance.__mamQueries.get(iq.attrs?.id ?? "");
+                expect(entry?.archive).toEqual("partyroom@jabber.net");
+            });
+
+            test("an unanswered query times out, is removed, and emits an error completion", async () => {
+                const clock = sinon.useFakeTimers();
+                try {
+                    const { instance } = setup();
+                    const sent = instance.sendToClient as ReturnType<
+                        typeof sinon.fake
+                    >;
+                    await runQuery(instance, job.queryMam);
+                    expect(instance.__mamQueries.size).toEqual(1);
+
+                    clock.tick(31000);
+
+                    expect(instance.__mamQueries.size).toEqual(0);
+                    const call = sent
+                        .getCalls()
+                        .find((c) => c.args[0]?.object?.type === "mam");
+                    expect(call).toBeDefined();
+                    expect(String(call?.args[0].error)).toContain("timed out");
+                } finally {
+                    clock.restore();
+                }
+            });
+
             test("the latest-page query emits an empty before element", async () => {
                 const { instance, send } = setup();
                 await runQuery(instance, job.queryMamLatest);
