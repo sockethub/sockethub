@@ -458,6 +458,18 @@ export default class XMPP implements PersistentPlatformInterface {
             if (address) {
                 this.__bareJid = String(address).split("/")[0];
             }
+            // Report every successful (re)connection: the initial one is also
+            // acknowledged via the connect job callback, but an automatic
+            // reconnect is otherwise invisible to the client, which needs to
+            // re-join rooms and backfill what it missed.
+            const boundJid = this.__bareJid ?? job.actor.id;
+            this.sendToClient({
+                "@context": buildCanonicalContext(this.schema.contextUrl),
+                type: "connect",
+                actor: { id: boundJid, type: "person" },
+                target: { id: boundJid, type: "person" },
+                object: { type: "connect", status: "online" },
+            });
         });
 
         this.log.debug(`starting XMPP client connection for ${job.actor.id}`);

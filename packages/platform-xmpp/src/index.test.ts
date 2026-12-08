@@ -329,6 +329,25 @@ describe("XMPP", () => {
                 done();
             });
         });
+
+        it("emits a connect activity when the client comes online", (done) => {
+            xp.connect(job.connect, credentials as never, () => {
+                const online = clientObjectFake.on
+                    .getCalls()
+                    .find((c) => c.args[0] === "online")!.args[1];
+                online({ toString: () => "testingham@jabber.net/bound" });
+
+                const sent = xp.sendToClient as ReturnType<typeof sinon.fake>;
+                const call = sent
+                    .getCalls()
+                    .find((c) => c.args[0]?.object?.status === "online");
+                expect(call).toBeDefined();
+                expect(call?.args[0].type).toEqual("connect");
+                expect(call?.args[0].object.type).toEqual("connect");
+                expect(call?.args[0].actor.id).toEqual("testingham@jabber.net");
+                done();
+            });
+        });
     });
 
     describe("Encrypted authentication", () => {
