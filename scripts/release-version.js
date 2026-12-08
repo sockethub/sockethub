@@ -380,7 +380,8 @@ export function findProblems({ manifests, changes, previousVersion }) {
 
     for (const [name, embedded] of Object.entries(EMBEDS)) {
         // A package new in this release is published whole
-        if (previousVersion(name) === undefined || bumped(name)) continue;
+        if (!byName.has(name) || previousVersion(name) === undefined) continue;
+        if (bumped(name)) continue;
         for (const inner of embedded.filter(bumped)) {
             problems.push(
                 `${name} contains ${inner}, which is now ${byName.get(inner).version}, but ${name} is still ${byName.get(name).version}. Bump it too, or it keeps shipping the old ${inner}.`,

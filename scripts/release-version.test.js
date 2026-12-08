@@ -777,6 +777,28 @@ describe("findProblems", () => {
         ]);
     });
 
+    it("passes over a containing package that was removed", () => {
+        const manifests = workspace().filter(
+            ({ name }) => name !== "@sockethub/examples",
+        );
+        delete find(manifests, "sockethub").dependencies["@sockethub/examples"];
+        find(manifests, "@sockethub/client").version = "5.0.1";
+        find(manifests, "@sockethub/server").version = "5.0.1";
+        const pins = find(manifests, "sockethub").dependencies;
+        pins["@sockethub/client"] = "5.0.1";
+        pins["@sockethub/server"] = "5.0.1";
+        find(manifests, "@sockethub/server").dependencies["@sockethub/client"] =
+            "^5.0.1";
+
+        expect(
+            findProblems({
+                manifests,
+                changes: new Map(),
+                previousVersion: (name) => before[name],
+            }),
+        ).toEqual([]);
+    });
+
     it("reports a version that went back even when nothing changed", () => {
         const manifests = workspace({ sockethub: "5.0.1-alpha.0" });
 
