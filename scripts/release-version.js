@@ -337,7 +337,8 @@ export function findProblems({ manifests, changes, previousVersion }) {
         const { version } = byName.get(name);
         const previous = previousVersion(name);
         if (previous === undefined) continue;
-        if (previous === version) {
+        // Not `===`: build metadata after a `+` does not make a new version
+        if (semver.eq(previous, version)) {
             problems.push(
                 `${name} changed since the last release but is still ${version}. Publishing now would leave the change unreleased. ${again}`,
             );
@@ -363,8 +364,13 @@ export function findProblems({ manifests, changes, previousVersion }) {
         }
     }
 
-    const moved = (name) =>
-        byName.has(name) && previousVersion(name) !== byName.get(name).version;
+    const moved = (name) => {
+        const previous = previousVersion(name);
+        return (
+            byName.has(name) &&
+            !(previous && semver.eq(previous, byName.get(name).version))
+        );
+    };
     for (const [name, embedded] of Object.entries(EMBEDS)) {
         if (!byName.has(name) || moved(name)) continue;
         for (const inner of embedded.filter(moved)) {
@@ -512,9 +518,21 @@ function check() {
     const manifests = packages.map(({ manifest }) => manifest);
     const release = manifests.find(({ name }) => name === RELEASE_PACKAGE);
     const tag = previousTag(`v${release.version}`);
-    const dirs = new Map(
-        packages.map(({ dir, manifest }) => [manifest.name, dir]),
-    );
+    // By name, not by directory: a package may have moved since, or another
+    // one may have lived where it is now
+    const previous = new Map();
+    for (const dir of tag
+        ? git("ls-tree", "--name-only", tag, "packages/").split("\n")
+        : []) {
+        try {
+            const { name, version } = JSON.parse(
+                git("show", `${tag}:${dir}/package.json`),
+            );
+            previous.set(name, version);
+        } catch {
+            // Not a package
+        }
+    }
 
     const problems = findProblems({
         manifests,
@@ -529,17 +547,7 @@ function check() {
                   ]
                 : [],
         ),
-        previousVersion(name) {
-            try {
-                const manifest = JSON.parse(
-                    git("show", `${tag}:${dirs.get(name)}/package.json`),
-                );
-                // Another package may have lived in this directory then
-                return manifest.name === name ? manifest.version : undefined;
-            } catch {
-                return undefined;
-            }
-        },
+        previousVersion: (name) => previous.get(name),
     });
 
     if (problems.length > 0) {
@@ -582,6 +590,13 @@ if (import.meta.main) {
     if (bump === "--check") {
         check();
     } else if (semver.RELEASE_TYPES.includes(bump)) {
+        // semver cannot count on from a label with a dot in it, like beta.7
+        if (preid && !/^[a-z][0-9a-z-]*$/i.test(preid)) {
+            console.error(
+                `"${preid}" cannot be a prerelease label: use letters, digits and hyphens, starting with a letter, as in alpha, beta or rc.`,
+            );
+            process.exit(1);
+        }
         bumpVersions(bump, preid);
     } else {
         console.error(

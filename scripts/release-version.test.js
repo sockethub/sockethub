@@ -685,8 +685,25 @@ describe("findProblems", () => {
         expect(check("2.3.0-beta.0", "minor")).toEqual([]);
         // A version raised by hand is more than enough
         expect(check("3.0.0-beta.0", "minor")).toEqual([]);
-        // A label with a dot in it counts on as 2.2.1-beta.3.0
-        expect(check("2.2.1-beta.3.0", "patch")).toEqual([]);
+        // Whatever the label and number, as long as the version moved on
+        expect(check("2.2.1-rc.0", "patch")).toEqual([]);
+    });
+
+    it("does not take build metadata for a new version", () => {
+        const manifests = released();
+        find(manifests, "@sockethub/util").version = "2.2.0+rebuild.1";
+        find(manifests, "sockethub").dependencies["@sockethub/util"] =
+            "2.2.0+rebuild.1";
+
+        expect(
+            findProblems({
+                manifests,
+                changes: new Map([["@sockethub/util", "patch"]]),
+                previousVersion: (name) => before[name],
+            })[0],
+        ).toStartWith(
+            "@sockethub/util changed since the last release but is still 2.2.0+rebuild.1.",
+        );
     });
 
     it("reports a version that went back, as a label before the current one does", () => {
@@ -768,7 +785,6 @@ describe("findProblems", () => {
 describe("planRelease and findProblems together", () => {
     const BUMPS = [
         ["prerelease", "beta"],
-        ["prerelease", "beta.7"],
         ["prepatch", "rc"],
         ["preminor", "beta"],
         ["premajor", "rc"],
