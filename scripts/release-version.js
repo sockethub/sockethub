@@ -15,8 +15,8 @@
  * and is not published again:
  *   - a package whose files changed since the last `vX.Y.Z` tag, apart from
  *     Markdown and tests,
- *   - a package whose build copies in an npm library that `bun.lock` has moved
- *     to another version since then (BUNDLES),
+ *   - a package that contains an npm library which `bun.lock` has moved to
+ *     another version since then,
  *   - a package that contains the build output of a bumped package (EMBEDS),
  *   - a package whose range on a bumped package no longer matches,
  *   - a package still on a prerelease version, when the release is stable,
@@ -43,16 +43,14 @@ export const EMBEDS = {
     "@sockethub/server": ["@sockethub/client"],
 };
 
-// Node loads npm libraries from node_modules, so the Node builds leave them
-// out and a new version of one reaches users without a release. A browser
-// cannot, so these packages copy their libraries into the files they publish
-// and have to be published again when one moves. The value is the manifest
-// field that lists the libraries.
-export const BUNDLES = {
-    "@sockethub/client": "dependencies",
-    "@sockethub/examples": "devDependencies",
-    "@sockethub/schemas": "dependencies",
-};
+// The builds copy npm libraries into the published files, so a release ships
+// the versions in bun.lock, which are the ones it was tested with. Left to
+// npm, an install picks the newest version each range allows, and that has
+// broken XMPP sign-in before (sasl-scram-sha-1 1.4.0). A package therefore
+// has to be published again when bun.lock moves one of its libraries.
+// Libraries come from `dependencies`, except for the examples site, which is
+// built from its devDependencies.
+const LIBRARY_FIELD = { "@sockethub/examples": "devDependencies" };
 
 // Files that do not reach the published package
 const IGNORED = ["**/*.md", "**/*.test.*", "**/test/**", "**/tests/**"];
@@ -82,21 +80,31 @@ export function commitLevel(subject, body = "") {
 }
 
 /**
- * The npm libraries a workspace package's build can copy in: everything
- * bun.lock installs for one field of its manifest, as sorted `name@version`.
- * Workspace packages are left out; EMBEDS covers those.
+ * The npm libraries a package's build copies in: everything bun.lock installs
+ * for its manifest, as sorted `name@version`. Workspace packages are left out;
+ * EMBEDS and the ranges cover those. So is a library the build script keeps
+ * out with `--external`, which npm installs instead.
  *
- * @param lock  bun.lock, parsed
- * @param dir   the package's directory, as bun.lock names its workspace
- * @param field the manifest field to start from
+ * @param lock     bun.lock, parsed
+ * @param dir      the package's directory, as bun.lock names its workspace
+ * @param manifest the package.json
  */
-export function bundledLibraries(lock, dir, field) {
+export function bundledLibraries(lock, dir, manifest) {
     const workspace = lock.workspaces?.[dir] ?? {};
+    const field = LIBRARY_FIELD[manifest.name] ?? "dependencies";
+    const external = new Set(
+        Object.values(manifest.scripts ?? {}).flatMap((script) =>
+            [...script.matchAll(/--external[ =]'?([^'\s]+)/g)].map(
+                ([, name]) => name,
+            ),
+        ),
+    );
     const visited = new Set();
     const found = new Set();
 
     function visit(path, names) {
         for (const name of names) {
+            if (external.has(name)) continue;
             // bun.lock keys a nested copy by the packages that lead to it, so
             // look beside the dependent first and then further out
             let at = path;
@@ -396,7 +404,7 @@ function changesSince(tag, packages) {
     return changes;
 }
 
-/** Names of the packages whose bundled npm libraries moved since the tag. */
+/** Names of the packages that contain an npm library moved since the tag. */
 function librariesMovedSince(tag, packages) {
     if (!tag) return [];
     const now = Bun.JSONC.parse(readFileSync("bun.lock", "utf8"));
@@ -408,10 +416,9 @@ function librariesMovedSince(tag, packages) {
     }
     return packages
         .filter(({ dir, manifest }) => {
-            const field = BUNDLES[manifest.name];
             const libraries = (lock) =>
-                bundledLibraries(lock, dir, field).join("\n");
-            return field && libraries(now) !== libraries(then);
+                bundledLibraries(lock, dir, manifest).join("\n");
+            return libraries(now) !== libraries(then);
         })
         .map(({ manifest }) => manifest.name);
 }

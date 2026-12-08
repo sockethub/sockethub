@@ -188,7 +188,7 @@ describe("planRelease", () => {
         });
     });
 
-    it("bumps a package whose bundled library moved, and what contains it", () => {
+    it("bumps a package whose library moved, and what contains it", () => {
         const manifests = workspace();
         const plan = planRelease({
             manifests,
@@ -364,10 +364,11 @@ describe("bundledLibraries", () => {
             sinon: ["sinon@21.0.0", "", {}, "sha512-e"],
         },
     });
-    const libraries = (from) =>
-        bundledLibraries(from, "packages/client", "dependencies");
+    const client = { name: "@sockethub/client" };
+    const libraries = (from, manifest = client) =>
+        bundledLibraries(from, "packages/client", manifest);
 
-    it("lists what one manifest field installs, nested copies included", () => {
+    it("lists what the dependencies install, nested copies included", () => {
         expect(libraries(lock())).toEqual([
             "ajv@8.18.0",
             "fast-uri@3.1.0",
@@ -382,10 +383,16 @@ describe("bundledLibraries", () => {
         );
     });
 
-    it("is empty for a package bun.lock does not know", () => {
-        expect(bundledLibraries(lock(), "packages/new", "dependencies")).toEqual(
+    it("leaves out a library the build keeps external", () => {
+        const build =
+            "bun build src/index.ts --external '@sockethub/*' --external ajv";
+        expect(libraries(lock(), { ...client, scripts: { build } })).toEqual(
             [],
         );
+    });
+
+    it("is empty for a package bun.lock does not know", () => {
+        expect(bundledLibraries(lock(), "packages/new", client)).toEqual([]);
     });
 });
 
