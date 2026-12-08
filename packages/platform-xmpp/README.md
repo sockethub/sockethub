@@ -407,6 +407,10 @@ it neither leaks nor leaves the client waiting.
 }
 ```
 
+Pass `object: { type: "join", history: false }` to skip the room's discussion
+history (XEP-0045 §7.2.14, sent as `<history maxchars="0"/>`) — useful when the
+client backfills history from MAM and its own cache.
+
 ### Request Friend Example
 
 ```javascript

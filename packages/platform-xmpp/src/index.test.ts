@@ -655,6 +655,25 @@ describe("XMPP", () => {
                     done();
                 });
             });
+
+            test("suppresses discussion history when object.history is false", (done) => {
+                xp.join(
+                    { ...job.join, object: { type: "join", history: false } } as never,
+                    () => {
+                        sinon.assert.calledWith(xmlFake, "history", {
+                            maxchars: "0",
+                        });
+                        done();
+                    },
+                );
+            });
+
+            test("does not request history by default", (done) => {
+                xp.join({ ...job.join, object: { type: "join" } } as never, () => {
+                    sinon.assert.neverCalledWith(xmlFake, "history");
+                    done();
+                });
+            });
         });
 
         describe("#leave", () => {

@@ -80,4 +80,26 @@ describe("PlatformSchema.messages", () => {
             }),
         ).toBe(true);
     });
+
+    test("accepts a join with a history option", () => {
+        expect(
+            validateMessages({
+                type: "join",
+                object: { type: "join", history: false },
+            }),
+        ).toBe(true);
+    });
+
+    test("accepts a join without options", () => {
+        expect(validateMessages({ type: "join" })).toBe(true);
+    });
+
+    test("rejects a join with an unknown field", () => {
+        expect(
+            validateMessages({
+                type: "join",
+                object: { type: "join", bogus: 1 },
+            }),
+        ).toBe(false);
+    });
 });

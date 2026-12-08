@@ -34,6 +34,7 @@ export const PlatformSchema: PlatformSchemaStruct = {
                     { $ref: "#/definitions/objectTypes/attendance" },
                     { $ref: "#/definitions/objectTypes/room-info" },
                     { $ref: "#/definitions/objectTypes/mam" },
+                    { $ref: "#/definitions/objectTypes/join" },
                 ],
             },
         },
@@ -112,6 +113,18 @@ export const PlatformSchema: PlatformSchemaStruct = {
                         // Client correlation token, echoed in the completion so a
                         // late completion can be matched to its request.
                         queryId: { type: "string" },
+                    },
+                },
+                // MUC join options (only used when the client supplies them).
+                join: {
+                    type: "object",
+                    required: ["type"],
+                    additionalProperties: false,
+                    properties: {
+                        type: { enum: ["join"] },
+                        // `false` requests no MUC discussion history by
+                        // emitting <history maxchars='0'/> (XEP-0045 §7.2.14).
+                        history: { type: "boolean" },
                     },
                 },
             },

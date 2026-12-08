@@ -509,13 +509,25 @@ export default class XMPP implements PersistentPlatformInterface {
             `sending join from ${job.actor.id} to ` +
                 `${roomJid}/${job.actor.name}`,
         );
+        // `object.history === false` suppresses the room's discussion history
+        // (XEP-0045 §7.2.14: `maxchars=0`). The client asks for this only when
+        // it has another history source (e.g. MAM plus its private cache).
+        const joinObject = job.object as { history?: boolean } | undefined;
+        const mucChildren: XmppElement[] =
+            joinObject?.history === false
+                ? [this.__xml("history", { maxchars: "0" })]
+                : [];
         const presence = this.__xml(
             "presence",
             {
                 from: job.actor.id,
                 to: `${roomJid}/${job.actor.name || roomJid}`,
             },
-            this.__xml("x", { xmlns: "http://jabber.org/protocol/muc" }),
+            this.__xml(
+                "x",
+                { xmlns: "http://jabber.org/protocol/muc" },
+                ...mucChildren,
+            ),
         );
 
         return this.__client
