@@ -343,17 +343,22 @@ export function findProblems({ manifests, changes, previousVersion }) {
             );
             continue;
         }
+        if (semver.lt(version, previous)) {
+            problems.push(
+                `${name} went back from ${previous} to ${version}. A new prerelease label has to sort after the current one, as rc does after beta.`,
+            );
+            continue;
+        }
         // `sockethub` takes the bump chosen for the release, not its commits'
         if (name === RELEASE_PACKAGE) continue;
-        const needed = nextVersion(
-            previous,
-            level,
-            isPrerelease(version),
-            semver.prerelease(version)?.[0],
-        );
-        if (semver.lt(version, needed)) {
+        // Compare the releases the two versions lead to, so that the
+        // prerelease label and number do not matter: 2.3.0-beta.0 leads to
+        // 2.3.0, which is what a new feature since 2.2.1-beta.3 needs
+        const needed = semver.inc(previous, level);
+        const { major, minor, patch } = semver.parse(version);
+        if (semver.lt(`${major}.${minor}.${patch}`, needed)) {
             problems.push(
-                `${name} has a ${KINDS[level]} since ${previous}, which needs ${needed} or higher, but it is ${version}. ${again}`,
+                `${name} has a ${KINDS[level]} since ${previous}, which needs ${needed} or higher, or a prerelease of that, but it is ${version}. ${again}`,
             );
         }
     }
@@ -526,9 +531,11 @@ function check() {
         ),
         previousVersion(name) {
             try {
-                return JSON.parse(
+                const manifest = JSON.parse(
                     git("show", `${tag}:${dirs.get(name)}/package.json`),
-                ).version;
+                );
+                // Another package may have lived in this directory then
+                return manifest.name === name ? manifest.version : undefined;
             } catch {
                 return undefined;
             }

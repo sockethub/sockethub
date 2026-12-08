@@ -437,12 +437,15 @@ interactive 2FA one-time-pass, even in CI, so it can never work here. Only these
 - `<package> changed since the last release but is still <version>`
 - `<package> has a breaking change since <version>, which needs <version> or higher`
 - `<package> contains <package>, which is now <version>, but <package> is still <version>`
+- `<package> went back from <version> to <version>`
 
 **Cause**: A pull request merged into `master` while the release PR was open. It touched a
 package the release PR did not bump, or it needs a bigger bump than that package got.
 Publishing would tag that change as released without publishing it, or publish a breaking
 change as a patch. The third message also appears when a version was raised by hand without
-raising the packages that contain that package.
+raising the packages that contain that package. The fourth appears when the release was
+prepared with a prerelease label that sorts before the current one, such as `alpha` after
+`beta`.
 
 **Solution**:
 

@@ -655,7 +655,7 @@ describe("findProblems", () => {
 
         expect(problems).toHaveLength(1);
         expect(problems[0]).toStartWith(
-            "@sockethub/util has a breaking change since 2.2.0, which needs 3.0.0 or higher, but it is 2.2.1.",
+            "@sockethub/util has a breaking change since 2.2.0, which needs 3.0.0 or higher, or a prerelease of that, but it is 2.2.1.",
         );
     });
 
@@ -685,6 +685,33 @@ describe("findProblems", () => {
         expect(check("2.3.0-beta.0", "minor")).toEqual([]);
         // A version raised by hand is more than enough
         expect(check("3.0.0-beta.0", "minor")).toEqual([]);
+        // A label with a dot in it counts on as 2.2.1-beta.3.0
+        expect(check("2.2.1-beta.3.0", "patch")).toEqual([]);
+    });
+
+    it("reports a version that went back, as a label before the current one does", () => {
+        // What `prerelease alpha` makes of a beta
+        const manifests = workspace({ "@sockethub/util": "2.2.1-alpha.0" });
+        find(manifests, "sockethub").dependencies["@sockethub/util"] =
+            "2.2.1-alpha.0";
+        for (const manifest of manifests) {
+            for (const type of ["dependencies", "devDependencies"]) {
+                if (manifest.name !== "sockethub" && manifest[type]?.["@sockethub/util"]) {
+                    manifest[type]["@sockethub/util"] = "^2.2.1-alpha.0";
+                }
+            }
+        }
+
+        expect(
+            findProblems({
+                manifests,
+                changes: new Map([["@sockethub/util", "patch"]]),
+                previousVersion: (name) =>
+                    name === "@sockethub/util" ? "2.2.1-beta.3" : before[name],
+            }),
+        ).toEqual([
+            "@sockethub/util went back from 2.2.1-beta.3 to 2.2.1-alpha.0. A new prerelease label has to sort after the current one, as rc does after beta.",
+        ]);
     });
 
     it("accepts a changed package that did not exist at the last release", () => {
@@ -736,6 +763,73 @@ describe("findProblems", () => {
             "@sockethub/client asks for @sockethub/schemas@^4.0.0, which 3.0.0 does not match.",
         ]);
     });
+});
+
+describe("planRelease and findProblems together", () => {
+    const BUMPS = [
+        ["prerelease", "beta"],
+        ["prerelease", "beta.7"],
+        ["prepatch", "rc"],
+        ["preminor", "beta"],
+        ["premajor", "rc"],
+        ["patch"],
+        ["minor"],
+        ["major"],
+    ];
+    const STARTS = {
+        stable: {},
+        prerelease: {
+            sockethub: "5.0.0-beta.7",
+            "@sockethub/server": "5.0.0-beta.7",
+            "@sockethub/client": "5.0.0-beta.7",
+            "@sockethub/examples": "1.0.0-beta.7",
+            "@sockethub/platform-irc": "4.0.1-beta.7",
+            "@sockethub/schemas": "3.1.0-beta.7",
+            "@sockethub/util": "1.0.0-beta.7",
+        },
+    };
+
+    for (const [start, startVersions] of Object.entries(STARTS)) {
+        for (const [bump, preid] of BUMPS) {
+            it(`accepts a ${bump} ${preid ?? ""} release from ${start} versions`, () => {
+                for (const level of ["patch", "minor", "major"]) {
+                    const manifests = workspace(startVersions);
+                    // Make every range match the starting versions
+                    for (const manifest of manifests) {
+                        for (const type of [
+                            "dependencies",
+                            "devDependencies",
+                            "peerDependencies",
+                            "optionalDependencies",
+                        ]) {
+                            for (const name of Object.keys(manifest[type] ?? {})) {
+                                const target = find(manifests, name);
+                                if (!target) continue;
+                                manifest[type][name] =
+                                    manifest.name === "sockethub"
+                                        ? target.version
+                                        : `^${target.version}`;
+                            }
+                        }
+                    }
+                    const before = versions(manifests);
+                    const changes = new Map([
+                        ["@sockethub/util", level],
+                        ["@sockethub/schemas", "patch"],
+                    ]);
+                    planRelease({ manifests, changes, bump, preid });
+
+                    expect(
+                        findProblems({
+                            manifests,
+                            changes,
+                            previousVersion: (name) => before[name],
+                        }),
+                    ).toEqual([]);
+                }
+            });
+        }
+    }
 });
 
 describe("summarize", () => {
