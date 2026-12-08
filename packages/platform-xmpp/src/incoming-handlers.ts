@@ -532,7 +532,8 @@ export class IncomingHandlers {
         }
         // Mark the result as archived (its presence separates it from live
         // traffic) and echo the client's correlation token.
-        object["xmpp:mam"] = entry.queryId ? { queryId: entry.queryId } : {};
+        object["xmpp:mam"] =
+            entry.queryId !== undefined ? { queryId: entry.queryId } : {};
         const messageReplaceId = getMessageReplaceId(inner);
         if (messageReplaceId) {
             object["xmpp:replace"] = { id: messageReplaceId };
@@ -590,7 +591,7 @@ export class IncomingHandlers {
                 fin?.attrs.complete === "true" || fin?.attrs.complete === "1",
         };
         // Echo the client's correlation token so it can match this completion.
-        if (entry.queryId) {
+        if (entry.queryId !== undefined) {
             object.queryId = entry.queryId;
         }
         const set = fin?.getChild("set");
@@ -600,7 +601,7 @@ export class IncomingHandlers {
                 // A non-numeric count must not fail the responses schema, which
                 // would drop the whole completion.
                 const parsedCount = Number(count);
-                if (Number.isInteger(parsedCount)) {
+                if (Number.isInteger(parsedCount) && parsedCount >= 0) {
                     object.count = parsedCount;
                 }
             }
@@ -651,7 +652,7 @@ export class IncomingHandlers {
 
         const error = stanza.getChild("error");
         const object: ActivityObject = { type: "mam" };
-        if (entry.queryId) {
+        if (entry.queryId !== undefined) {
             object.queryId = entry.queryId;
         }
         this.session?.log.debug(`MAM query ${queryId} failed`);

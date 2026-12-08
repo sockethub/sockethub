@@ -813,5 +813,55 @@ describe("Incoming handlers", () => {
             expect(activity.object.content).toEqual("ohai");
             expect(activity.object["xmpp:mam"]).toBeUndefined();
         });
+
+        const roomQueryEntry = (queryId?: string) => ({
+            target: { id: "room@conference.example.org", type: "room" },
+            archive: "room@conference.example.org",
+            queryId,
+        });
+
+        test("echoes an empty correlation token on the completion", () => {
+            ih.session?.__mamQueries.set("mam_empty_fin", roomQueryEntry(""));
+            ih.stanza(
+                parse(
+                    `<iq from="room@conference.example.org" to="user@example.org" type="result" id="mam_empty_fin"><fin xmlns="urn:xmpp:mam:2" complete="true"/></iq>`,
+                ),
+            );
+            expect(sendToClient.getCall(0).args[0].object.queryId).toEqual("");
+        });
+
+        test("echoes an empty correlation token on the error", () => {
+            ih.session?.__mamQueries.set("mam_empty_err", roomQueryEntry(""));
+            ih.stanza(
+                parse(
+                    `<iq from="room@conference.example.org" to="user@example.org" type="error" id="mam_empty_err"><error type="cancel"><service-unavailable xmlns="urn:ietf:params:xml:ns:xmpp-stanzas"/></error></iq>`,
+                ),
+            );
+            expect(sendToClient.getCall(0).args[0].object.queryId).toEqual("");
+        });
+
+        test("echoes an empty correlation token on an archived result", () => {
+            ih.session?.__mamQueries.set("mam_empty_res", roomQueryEntry(""));
+            ih.stanza(
+                parse(
+                    `<message to="user@example.org" from="room@conference.example.org"><result xmlns="urn:xmpp:mam:2" queryid="mam_empty_res" id="a1"><forwarded xmlns="urn:xmpp:forward:0"><message from="room@conference.example.org/alice" type="groupchat" id="m1"><body>hi</body></message></forwarded></result></message>`,
+                ),
+            );
+            expect(sendToClient.getCall(0).args[0].object["xmpp:mam"]).toEqual({
+                queryId: "",
+            });
+        });
+
+        test("omits a negative count from the completion", () => {
+            ih.session?.__mamQueries.set("mam_negcount", roomQueryEntry());
+            ih.stanza(
+                parse(
+                    `<iq from="room@conference.example.org" to="user@example.org" type="result" id="mam_negcount"><fin xmlns="urn:xmpp:mam:2" complete="true"><set xmlns="http://jabber.org/protocol/rsm"><count>-1</count><first>a</first></set></fin></iq>`,
+                ),
+            );
+            const object = sendToClient.getCall(0).args[0].object;
+            expect(object.count).toBeUndefined();
+            expect(object.first).toEqual("a");
+        });
     });
 });

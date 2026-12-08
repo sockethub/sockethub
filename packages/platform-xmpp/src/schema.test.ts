@@ -72,6 +72,30 @@ describe("PlatformSchema.messages", () => {
         ).toBe(false);
     });
 
+    test("rejects a resource-only MAM with field", () => {
+        expect(
+            validateMessages({
+                type: "query",
+                object: { type: "mam", with: "/res" },
+            }),
+        ).toBe(false);
+    });
+
+    test("accepts a peer JID and a MUC occupant filter as with", () => {
+        expect(
+            validateMessages({
+                type: "query",
+                object: { type: "mam", with: "user@example.org" },
+            }),
+        ).toBe(true);
+        expect(
+            validateMessages({
+                type: "query",
+                object: { type: "mam", with: "partyroom@jabber.net/ms tut" },
+            }),
+        ).toBe(true);
+    });
+
     test("accepts a MAM query with a correlation queryId", () => {
         expect(
             validateMessages({

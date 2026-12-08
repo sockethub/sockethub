@@ -886,7 +886,7 @@ export default class XMPP implements PersistentPlatformInterface {
                 }
                 this.__mamQueries.delete(queryId);
                 const object: ActivityObject = { type: "mam" };
-                if (entry.queryId) {
+                if (entry.queryId !== undefined) {
                     object.queryId = entry.queryId;
                 }
                 this.log.debug(`MAM query ${queryId} timed out`);

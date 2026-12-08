@@ -98,10 +98,18 @@ export const PlatformSchema: PlatformSchemaStruct = {
                         start: { type: "string" },
                         end: { type: "string" },
                         after: { type: "string" },
-                        // 1:1 peer JID, or a MUC occupant/publisher filter. Must
-                        // be non-empty: an empty value would silently drop the
-                        // filter and select the whole archive (XEP-0313 §4.1.1).
-                        with: { type: "string", minLength: 1 },
+                        // 1:1 peer JID (localpart@domain), or a MUC
+                        // occupant/publisher filter (`room@service/nick`). Must
+                        // be non-empty and contain a localpart: a resource-only
+                        // value (e.g. "/nick") would normalize to an empty
+                        // filter and silently select the whole archive
+                        // (XEP-0313 §4.1.1). Unanchored so an occupant filter's
+                        // resource (which may contain "/") stays valid.
+                        with: {
+                            type: "string",
+                            minLength: 1,
+                            pattern: "^[^/@]+@[^/]+",
+                        },
                         // An RSM id, or `true` for the most recent page
                         // (emits an empty <before/> child).
                         before: {
