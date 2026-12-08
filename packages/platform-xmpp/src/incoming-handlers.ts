@@ -773,12 +773,30 @@ export class IncomingHandlers {
         });
     }
 
-    /** A failed `query`/`displayed` catch-up (e.g. the node does not exist). */
+    /**
+     * A failed `query`/`displayed` catch-up. An account that has never published
+     * has no PEP node yet, so the catch-up gets `item-not-found`; that common
+     * case is reported as an empty completion rather than an error, so clients
+     * don't have to parse the error XML to discover there is nothing to sync.
+     */
     notifyDisplayedItemsError(stanza: XmppElement): void {
         if (!this.__isAccountQueryReply(stanza)) {
             return;
         }
         const error = stanza.getChild("error");
+        if (error?.getChild("item-not-found")) {
+            this.session?.log.debug(
+                "displayed catch-up: the node does not exist yet, reporting an empty state",
+            );
+            this.session?.sendToClient({
+                "@context": XMPP_CONTEXT,
+                type: "query",
+                actor: { id: this.session?.__bareJid ?? "", type: "person" },
+                target: { id: this.session?.__bareJid ?? "", type: "person" },
+                object: { type: "displayed", entries: [] },
+            });
+            return;
+        }
         this.session?.sendToClient({
             "@context": XMPP_CONTEXT,
             type: "query",

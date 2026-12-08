@@ -987,7 +987,7 @@ describe("Incoming handlers", () => {
             });
             ih.stanza(
                 parse(
-                    `<iq from="user@example.org" to="user@example.org/res" type="error" id="displayed_query_err"><error type="cancel"><item-not-found xmlns="urn:ietf:params:xml:ns:xmpp-stanzas"/></error></iq>`,
+                    `<iq from="user@example.org" to="user@example.org/res" type="error" id="displayed_query_err"><error type="cancel"><forbidden xmlns="urn:ietf:params:xml:ns:xmpp-stanzas"/></error></iq>`,
                 ),
             );
             sinon.assert.calledOnce(sendToClient);
@@ -995,6 +995,22 @@ describe("Incoming handlers", () => {
             expect(arg.type).toEqual("query");
             expect(arg.object.type).toEqual("displayed");
             expect(arg.error).toBeDefined();
+        });
+
+        test("reports an empty state when the displayed node does not exist yet", () => {
+            session.__accountQueries.set("displayed_query_nonode", {
+                expectedFrom: "user@example.org",
+            });
+            ih.stanza(
+                parse(
+                    `<iq from="user@example.org" to="user@example.org/res" type="error" id="displayed_query_nonode"><error type="cancel"><item-not-found xmlns="urn:ietf:params:xml:ns:xmpp-stanzas"/></error></iq>`,
+                ),
+            );
+            sinon.assert.calledOnce(sendToClient);
+            const arg = sendToClient.getCall(0).args[0];
+            expect(arg.type).toEqual("query");
+            expect(arg.error).toBeUndefined();
+            expect(arg.object).toEqual({ type: "displayed", entries: [] });
         });
 
         test("ignores a catch-up result for an unknown query id", () => {
