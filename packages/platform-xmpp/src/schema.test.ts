@@ -71,4 +71,13 @@ describe("PlatformSchema.messages", () => {
             }),
         ).toBe(false);
     });
+
+    test("accepts a MAM query with a correlation queryId", () => {
+        expect(
+            validateMessages({
+                type: "query",
+                object: { type: "mam", queryId: "tok-1" },
+            }),
+        ).toBe(true);
+    });
 });

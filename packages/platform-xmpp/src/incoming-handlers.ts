@@ -556,6 +556,10 @@ export class IncomingHandlers {
             type: "mam",
             complete: fin?.attrs.complete === "true",
         };
+        // Echo the client's correlation token so it can match this completion.
+        if (entry.queryId) {
+            object.queryId = entry.queryId;
+        }
         const set = fin?.getChild("set");
         if (set) {
             const count = set.getChildText("count");
@@ -601,6 +605,10 @@ export class IncomingHandlers {
         this.session?.__mamQueries.delete(queryId);
 
         const error = stanza.getChild("error");
+        const object: ActivityObject = { type: "mam" };
+        if (entry.queryId) {
+            object.queryId = entry.queryId;
+        }
         this.session?.log.debug(`MAM query ${queryId} failed`);
         this.session?.sendToClient({
             "@context": XMPP_CONTEXT,
@@ -610,7 +618,7 @@ export class IncomingHandlers {
                 type: "person",
             },
             target: { id: stanza.attrs.to ?? "", type: "person" },
-            object: { type: "mam" },
+            object,
             error: error ? error.toString() : stanza.toString(),
         });
     }

@@ -60,6 +60,12 @@ export interface XmppMamQuery {
      * XEP-0313 §4 — a peer cannot forge the server-stamped `from`.
      */
     archive?: string;
+    /**
+     * The client's correlation token (echoed in the completion), if one was
+     * supplied. Lets the client match a completion to its request even after a
+     * timeout.
+     */
+    queryId?: string;
 }
 
 /** Inbound `object` of a MAM history query (`query` verb, `object.type: "mam"`). */
@@ -78,4 +84,6 @@ export interface XmppMamQueryObject {
     /** 1:1 peer bare JID (auto-derived from the target for person queries),
      *  or an optional publisher/occupant filter on a room query. */
     with?: string;
+    /** Optional client correlation token, echoed in the completion. */
+    queryId?: string;
 }
