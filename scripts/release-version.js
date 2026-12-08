@@ -122,9 +122,9 @@ export function bundledLibraries(lock, dir, manifest) {
     const numbers = new Map();
     const copies = [];
 
-    /** `name=number` for the copy that `name` resolves to from `path`. */
+    /** `[name, number]` for the copy that `name` resolves to from `path`. */
     function load(path, name) {
-        if (external.has(name)) return "";
+        if (external.has(name)) return undefined;
         // bun.lock keys a nested copy by the packages that lead to it, so
         // look beside the dependent first and then further out
         let at = path;
@@ -133,7 +133,7 @@ export function bundledLibraries(lock, dir, manifest) {
         }
         const key = [...at, name].join("/");
         const entry = lock.packages[key];
-        if (!entry || entry[0].includes("@workspace:")) return "";
+        if (!entry || entry[0].includes("@workspace:")) return undefined;
         if (!numbers.has(key)) {
             const number = numbers.size;
             numbers.set(key, number);
@@ -150,9 +150,9 @@ export function bundledLibraries(lock, dir, manifest) {
                 .sort()
                 .map((dependency) => load([...at, name], dependency))
                 .filter(Boolean);
-            copies[number] = [number, entry[0], ...loads].join(" ");
+            copies[number] = [entry[0], loads];
         }
-        return `${name}=${numbers.get(key)}`;
+        return [name, numbers.get(key)];
     }
 
     const fingerprint = Object.keys(
@@ -169,12 +169,13 @@ export function bundledLibraries(lock, dir, manifest) {
     const [client] = lock.packages["socket.io-client"] ?? [];
     if (manifest.name === "@sockethub/server" && client) {
         libraries.add(client);
-        fingerprint.push(`res ${client}`);
+        fingerprint.push(["res", client]);
     }
 
     return {
         libraries: [...libraries].sort(),
-        fingerprint: [...fingerprint, ...copies].join("\n"),
+        // JSON keeps a name or version with a space in it from reading as two
+        fingerprint: JSON.stringify([fingerprint, copies]),
     };
 }
 

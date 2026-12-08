@@ -498,6 +498,24 @@ describe("bundledLibraries", () => {
         expect(fingerprint(twice)).not.toBe(fingerprint(tree()));
     });
 
+    it("does not read a path with a space in it as a dependency", () => {
+        // A local library whose folder name ends like a link to fast-uri
+        const tree = (folder, dependencies) => {
+            const local = lock();
+            local.workspaces["packages/client"].dependencies = {
+                "fast-uri": "^3.0.0",
+                local: "*",
+            };
+            local.packages["fast-uri"] = ["fast-uri@3.1.0", "", {}, ""];
+            local.packages.local = [`local@file:${folder}`, { dependencies }];
+            return local;
+        };
+
+        expect(fingerprint(tree("vendor/local fast-uri=0", {}))).not.toBe(
+            fingerprint(tree("vendor/local", { "fast-uri": "*" })),
+        );
+    });
+
     it("ends on libraries that load each other", () => {
         const circular = lock();
         circular.packages.traverse = [
