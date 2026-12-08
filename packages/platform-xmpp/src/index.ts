@@ -143,6 +143,8 @@ export default class XMPP implements PersistentPlatformInterface {
     ) => XmppElement;
     private readonly id: string;
     private __initialized: boolean;
+    /** Whether an initial `online` has already been seen (so a later one is a reconnect). */
+    private __hasConnected: boolean;
     /** @internal Exposed for test access and IncomingHandlers. */
     public __client: XmppClientInstance | undefined;
 
@@ -157,6 +159,7 @@ export default class XMPP implements PersistentPlatformInterface {
         this.sendToClient = session.sendToClient;
         this.credentialsHash = undefined;
         this.__initialized = false;
+        this.__hasConnected = false;
         this.__knownRooms = new Set();
         this.__mamQueries = new Map();
         this.createClient();
@@ -458,18 +461,20 @@ export default class XMPP implements PersistentPlatformInterface {
             if (address) {
                 this.__bareJid = String(address).split("/")[0];
             }
-            // Report every successful (re)connection: the initial one is also
-            // acknowledged via the connect job callback, but an automatic
-            // reconnect is otherwise invisible to the client, which needs to
-            // re-join rooms and backfill what it missed.
-            const boundJid = this.__bareJid ?? job.actor.id;
-            this.sendToClient({
-                "@context": buildCanonicalContext(this.schema.contextUrl),
-                type: "connect",
-                actor: { id: boundJid, type: "person" },
-                target: { id: boundJid, type: "person" },
-                object: { type: "connect", status: "online" },
-            });
+            // The initial connect is reported via the connect job callback; only
+            // a reconnection (a later `online`) is announced here, so a client
+            // can re-join its rooms and backfill what it missed.
+            if (this.__hasConnected) {
+                const boundJid = this.__bareJid ?? job.actor.id;
+                this.sendToClient({
+                    "@context": buildCanonicalContext(this.schema.contextUrl),
+                    type: "connect",
+                    actor: { id: boundJid, type: "person" },
+                    target: { id: boundJid, type: "person" },
+                    object: { type: "connect", status: "online" },
+                });
+            }
+            this.__hasConnected = true;
         });
 
         this.log.debug(`starting XMPP client connection for ${job.actor.id}`);
@@ -985,6 +990,7 @@ export default class XMPP implements PersistentPlatformInterface {
     cleanup(done: PlatformCallback): void {
         this.log.debug("cleanup");
         this.__initialized = false;
+        this.__hasConnected = false;
         this.__knownRooms.clear();
         for (const query of this.__mamQueries.values()) {
             clearTimeout(query.timer);

@@ -330,17 +330,22 @@ describe("XMPP", () => {
             });
         });
 
-        it("emits a connect activity when the client comes online", (done) => {
+        it("emits a connect activity only on a reconnect, not the initial online", (done) => {
             xp.connect(job.connect, credentials as never, () => {
                 const online = clientObjectFake.on
                     .getCalls()
                     .find((c) => c.args[0] === "online")!.args[1];
-                online({ toString: () => "testingham@jabber.net/bound" });
-
                 const sent = xp.sendToClient as ReturnType<typeof sinon.fake>;
-                const call = sent
-                    .getCalls()
-                    .find((c) => c.args[0]?.object?.status === "online");
+                const onlineActivity = () =>
+                    sent
+                        .getCalls()
+                        .find((c) => c.args[0]?.object?.status === "online");
+
+                online({ toString: () => "testingham@jabber.net/one" });
+                expect(onlineActivity()).toBeUndefined();
+
+                online({ toString: () => "testingham@jabber.net/two" });
+                const call = onlineActivity();
                 expect(call).toBeDefined();
                 expect(call?.args[0].type).toEqual("connect");
                 expect(call?.args[0].object.type).toEqual("connect");

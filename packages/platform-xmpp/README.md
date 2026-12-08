@@ -123,11 +123,10 @@ non-recoverable connection error.
 }
 ```
 
-Whenever the client becomes available — the initial connection and every
-automatic reconnection — the platform emits a `connect` activity with
-`object.status` `online`. A client uses it to re-join its rooms and backfill
-what it missed while disconnected (an automatic reconnect drops the room
-membership).
+Whenever the client reconnects after its initial connection — the initial one is
+reported via the `connect` job callback — the platform emits a `connect` activity
+with `object.status` `online`. A client uses it to re-join its rooms and backfill
+what it missed while disconnected (a reconnect drops the room membership).
 
 ### Send Message Example
 
