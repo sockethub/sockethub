@@ -1,4 +1,4 @@
-import { describe, expect, it, test } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import type { ActivityStream } from "./types";
 
 import testCredentialsData from "./index.test.data.credentials";
@@ -185,7 +185,7 @@ describe("schemas/src/index.ts", () => {
                 "platform schema failed to validate:  must have required property 'name'",
             );
         });
-        test("includes the unexpected property for additionalProperties errors", () => {
+        it("includes the unexpected property for additionalProperties errors", () => {
             const err = validatePlatformSchema({
                 ...testPlatformSchemaData,
                 unexpected: true,
@@ -327,7 +327,7 @@ describe("schemas/src/index.ts", () => {
     });
 
     describe("validateActivityStreamResponse", () => {
-        test("is a no-op (passes) when the platform has no responses schema", () => {
+        it("is a no-op (passes) when the platform has no responses schema", () => {
             const msg = {
                 "@context": [NO_RESP_CTX],
                 type: "anything",
@@ -336,7 +336,7 @@ describe("schemas/src/index.ts", () => {
             expect(validateActivityStreamResponse(msg)).toEqual("");
         });
 
-        test("is a no-op when no registered platform context is present", () => {
+        it("is a no-op when no registered platform context is present", () => {
             const msg = {
                 "@context": ["https://example.com/unregistered"],
                 type: "collection",
@@ -345,7 +345,7 @@ describe("schemas/src/index.ts", () => {
             expect(validateActivityStreamResponse(msg)).toEqual("");
         });
 
-        test("passes a response matching the platform's responses schema", () => {
+        it("passes a response matching the platform's responses schema", () => {
             const msg = {
                 "@context": [RESP_CTX],
                 type: "collection",
@@ -354,7 +354,7 @@ describe("schemas/src/index.ts", () => {
             expect(validateActivityStreamResponse(msg)).toEqual("");
         });
 
-        test("fails a response that violates the platform's responses schema", () => {
+        it("fails a response that violates the platform's responses schema", () => {
             const msg = {
                 "@context": [RESP_CTX],
                 type: "page",
