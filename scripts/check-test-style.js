@@ -12,7 +12,7 @@ import { existsSync, readFileSync } from "node:fs";
 const SKIP_DIRS = /(^|\/)(node_modules|dist|build|\.svelte-kit)\//;
 const TEST_FILE = /([._](test|spec)|\.integration)\.[cm]?[jt]sx?$/;
 const RUNNER_IMPORT = /from\s+["'](bun:test|vitest)["']/;
-const PLAYWRIGHT_IMPORT = /from\s+["']@playwright\/test["']/;
+const PLAYWRIGHT_IMPORT = /^import\s[^;]*from\s+["']@playwright\/test["']/m;
 const TEST_IMPORT = /import\s*\{([^}]*)\}\s*from\s*["'](bun:test|vitest)["']/g;
 // A test case is a statement, so only match `test` at the start of a line.
 // This leaves `regex.test(`, `"...test("` and `foo-test.json` alone.
@@ -36,7 +36,11 @@ for (const file of files) {
     checked++;
 
     for (const [, names] of src.matchAll(TEST_IMPORT)) {
-        if (names.split(",").some((n) => n.trim() === "test")) {
+        if (
+            names
+                .split(",")
+                .some((n) => n.trim().split(/\s+as\s+/)[0] === "test")
+        ) {
             problems.push(`${file}: imports \`test\`; import \`it\` instead`);
         }
     }
