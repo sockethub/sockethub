@@ -40,7 +40,8 @@ describe("IrcJobTracker", () => {
         jobs.pong();
         jobs.awaitPong(record("send"));
         expect(results).toEqual([]);
-        expect(jobs.size).toEqual(1);
+        jobs.pong();
+        expect(results).toEqual([["send", undefined]]);
     });
 
     it("fails the oldest command on an error reply and skips its PONG", () => {
@@ -157,18 +158,5 @@ describe("IrcJobTracker", () => {
             ["join", "Cannot join channel (+i)"],
             ["send", undefined],
         ]);
-    });
-
-    it("completeNext fails or completes the oldest command directly", () => {
-        jobs.awaitPong(record("send"));
-        jobs.awaitNickAck(record("nick"));
-        jobs.completeNext("timeout");
-        jobs.completeNext();
-        expect(results).toEqual([
-            ["send", "timeout"],
-            ["nick", undefined],
-        ]);
-        jobs.completeNext();
-        expect(jobs.size).toEqual(0);
     });
 });

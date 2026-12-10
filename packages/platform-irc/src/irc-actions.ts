@@ -72,6 +72,21 @@ export function parseOutgoingMessage(content: string): OutgoingMessage {
     return { content };
 }
 
+/** A copy of `credentials` as they would read after renaming to `nick`. */
+function renamedCredentials(
+    credentials: PlatformIrcCredentialsObject,
+    nick: string,
+): PlatformIrcCredentialsObject {
+    const proposed = structuredClone(credentials);
+    proposed.object.nick = nick;
+    proposed.actor = {
+        ...proposed.actor,
+        id: `${nick}@${credentials.object.server}`,
+        name: nick,
+    };
+    return proposed;
+}
+
 export interface IrcActionsOptions {
     log: Logger;
     session: IrcSession;
@@ -165,7 +180,7 @@ export class IrcActions {
             job.object?.content,
         ]);
         if (lineBreakError) return done(lineBreakError);
-        this.session.getClient(job.actor.id, false, (err, client) => {
+        this.session.getClient(job.actor.id, false, async (err, client) => {
             if (err) {
                 return done(err);
             }
@@ -240,13 +255,16 @@ export class IrcActions {
                 // Without the check, NICK is queued synchronously.
                 const prepareActorUpdate = this.options.prepareActorUpdate();
                 if (prepareActorUpdate) {
-                    const refusal = await this.refuseNickCollision(
-                        prepareActorUpdate,
-                        credentials,
-                        job.target.name,
-                    );
-                    if (refusal !== undefined) {
-                        return done(refusal);
+                    try {
+                        await prepareActorUpdate(
+                            renamedCredentials(credentials, job.target.name),
+                        );
+                    } catch (updateErr) {
+                        const message =
+                            updateErr instanceof Error
+                                ? updateErr.message
+                                : String(updateErr);
+                        return done(message);
                     }
                 }
                 // Do not mark the requested nick as ours until the server
@@ -338,34 +356,6 @@ export class IrcActions {
         }
         // usernames are always OK to send to
         return true;
-    }
-
-    /**
-     * Ask Sockethub whether the renamed actor would overwrite another
-     * account.
-     *
-     * @returns the refusal message, or undefined when the rename may proceed
-     */
-    private async refuseNickCollision(
-        prepareActorUpdate: PlatformPrepareActorUpdate,
-        credentials: PlatformIrcCredentialsObject,
-        newNick: string,
-    ): Promise<string | undefined> {
-        const proposed = structuredClone(credentials);
-        proposed.object.nick = newNick;
-        proposed.actor = {
-            ...proposed.actor,
-            id: `${newNick}@${credentials.object.server}`,
-            name: newNick,
-        };
-        try {
-            await prepareActorUpdate(proposed);
-            return undefined;
-        } catch (updateErr) {
-            return updateErr instanceof Error
-                ? updateErr.message
-                : String(updateErr);
-        }
     }
 
     /** The server accepted the NICK; move the session to the new actor. */
