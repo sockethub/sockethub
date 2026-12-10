@@ -984,6 +984,9 @@ describe("XMPP", () => {
                     updateActor: sinon.fake.resolves(),
                 });
                 instance.__bareJid = actor.id;
+                // The server-bound full JID, as captured from the `online` event:
+                // the MAM timeout completion must address itself with it.
+                instance.__boundJid = `${actor.id}/home`;
                 instance.__client = {
                     send,
                 } as unknown as XmppClientInstance;
@@ -1066,6 +1069,17 @@ describe("XMPP", () => {
                         .find((c) => c.args[0]?.object?.type === "mam");
                     expect(call).toBeDefined();
                     expect(String(call?.args[0].error)).toContain("timed out");
+                    // The timeout completion is addressed exactly like the
+                    // `<fin>`/error completions: the bound full JID, and the
+                    // actor is the queried conversation.
+                    expect(call?.args[0].target).toEqual({
+                        id: `${actor.id}/home`,
+                        type: "person",
+                    });
+                    expect(call?.args[0].actor).toEqual({
+                        id: "partyroom@jabber.net",
+                        type: "room",
+                    });
                 } finally {
                     clock.restore();
                 }

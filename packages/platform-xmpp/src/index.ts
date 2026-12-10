@@ -136,6 +136,12 @@ export default class XMPP implements PersistentPlatformInterface {
     public __mamQueries: Map<string, XmppMamQuery>;
     /** @internal Bare JID of the authenticated account, used by IncomingHandlers. */
     public __bareJid: string | undefined;
+    /**
+     * @internal The server-bound full JID (including resource), captured from the
+     * `online` event. Used to address the MAM timeout completion like the
+     * `<fin>`/error ones (which use the response stanza's `to`).
+     */
+    public __boundJid: string | undefined;
     protected __clientConstructor: (
         options: XmppClientOptions,
     ) => XmppClientInstance;
@@ -462,7 +468,11 @@ export default class XMPP implements PersistentPlatformInterface {
             this.log.debug(`online event received for ${job.actor.id}`);
             // Prefer the server-bound JID; the server may canonicalize it.
             if (address) {
-                this.__bareJid = String(address).split("/")[0];
+                const bound = String(address);
+                // The full JID (with resource) is what the server addresses IQ
+                // responses to, so the MAM timeout completion can match them.
+                this.__boundJid = bound;
+                this.__bareJid = bound.split("/")[0];
             }
             // The initial connect is reported via the connect job callback; only
             // a reconnection (a later `online`) is announced here, so a client
@@ -888,9 +898,10 @@ export default class XMPP implements PersistentPlatformInterface {
                 // stanza-id's `by` (RFC 7622: bare JIDs are case-insensitive).
                 archive: to.toLowerCase(),
                 queryId: mam?.queryId,
-                // The full JID the query is sent from, so the timeout completion
-                // is addressed like the `<fin>`/error completions.
-                respondTo: job.actor.id,
+                // The server-bound full JID (falling back to the account/actor
+                // JID), so the timeout completion is addressed like the
+                // `<fin>`/error completions, which use the response stanza's `to`.
+                respondTo: this.__boundJid ?? this.__bareJid ?? job.actor.id,
             };
             const onTimeout = () => {
                 // Only time out this query; a stale timer must not remove a

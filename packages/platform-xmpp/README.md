@@ -313,7 +313,7 @@ room for a room query, or the peer's bare JID for a 1:1 query. Archived entries
 without a `<body>` (chat states, receipts, …) are skipped.
 
 A live message's `object["xmpp:stanza-id"]` is selected the same way — the
-`<stanza-id>` whose `by` is the room (group chat) or the account's own server (1:1) —
+`<stanza-id>` whose `by` is the room (group chat) or the account's own bare JID (1:1) —
 so a live message and its later archived copy carry the same id and can be
 deduplicated.
 
@@ -384,12 +384,12 @@ component/gateway JID), and `queryId` (an optional client correlation token, ech
 every result and the completion). A query with neither `target` nor `with` returns the
 whole account archive; each result then derives its conversation from the archived
 message (a `groupchat` message belongs to its room, a 1:1 message to the peer). The
-completion also carries `stable` when the server set `<fin stable='true'/>` (XEP-0313
-§4.3.2: the results are safe to cache long-term). A server error — for example when it
-does not support MAM — is delivered as the same completion activity with an `error`
-field. A query the server never answers is closed after 30 seconds *of inactivity* with
-an error completion; the timeout restarts on every matching result, so a slow page that
-keeps streaming is not cut off mid-way.
+completion always carries `stable` (XEP-0313 §4.3.2): `true` unless the server sent
+`<fin stable='false'/>`, which marks the results as not safe to cache long-term. A
+server error — for example when it does not support MAM — is delivered as the same
+completion activity with an `error` field. A query the server never answers is closed
+after 30 seconds *of inactivity* with an error completion; the timeout restarts on every
+matching result, so a slow page that keeps streaming is not cut off mid-way.
 
 ### Disconnect Example
 

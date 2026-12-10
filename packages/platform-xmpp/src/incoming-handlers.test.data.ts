@@ -719,6 +719,7 @@ export const stanzas: Array<
             object: {
                 type: "mam",
                 complete: true,
+                stable: true,
                 count: 11,
                 first: "arch-10",
                 last: "arch-20",
@@ -759,6 +760,30 @@ export const stanzas: Array<
         },
     ],
     [
+        "mam fin with stable=false",
+        `<iq from="room@conference.example.org" to="user@example.org" type="result" id="mam_unstable"><fin xmlns="urn:xmpp:mam:2" complete="true" stable="false"/></iq>`,
+        {
+            "@context": [
+                "https://www.w3.org/ns/activitystreams",
+                "https://sockethub.org/ns/context/v1.jsonld",
+                "https://sockethub.org/ns/context/platform/xmpp/v1.jsonld",
+            ],
+            type: "query",
+            actor: { type: "room", id: "room@conference.example.org" },
+            target: { type: "person", id: "user@example.org" },
+            object: { type: "mam", complete: true, stable: false },
+        },
+        {
+            mam: [
+                {
+                    id: "mam_unstable",
+                    target: { id: "room@conference.example.org", type: "room" },
+                    archive: "room@conference.example.org",
+                },
+            ],
+        },
+    ],
+    [
         "mam fin without complete attribute",
         `<iq from="room@conference.example.org" to="user@example.org" type="result" id="mam_test4"><fin xmlns="urn:xmpp:mam:2"><set xmlns="http://jabber.org/protocol/rsm"><first>arch-1</first><last>arch-5</last><count>5</count></set></fin></iq>`,
         {
@@ -773,6 +798,7 @@ export const stanzas: Array<
             object: {
                 type: "mam",
                 complete: false,
+                stable: true,
                 count: 5,
                 first: "arch-1",
                 last: "arch-5",
@@ -800,7 +826,7 @@ export const stanzas: Array<
             type: "query",
             actor: { type: "room", id: "room@conference.example.org" },
             target: { type: "person", id: "user@example.org" },
-            object: { type: "mam", complete: true },
+            object: { type: "mam", complete: true, stable: true },
         },
         {
             mam: [
@@ -883,6 +909,7 @@ export const stanzas: Array<
             object: {
                 type: "mam",
                 complete: true,
+                stable: true,
                 count: 2,
                 first: "arch-1",
                 last: "arch-2",
@@ -913,6 +940,7 @@ export const stanzas: Array<
             object: {
                 type: "mam",
                 complete: true,
+                stable: true,
                 count: 2,
                 first: "arch-1",
                 last: "arch-2",

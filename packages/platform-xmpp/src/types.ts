@@ -67,9 +67,9 @@ export interface XmppMamQuery {
      */
     queryId?: string;
     /**
-     * The full JID the query was sent from, so the timeout completion is
-     * addressed exactly like the `<fin>`/error completions (which use the
-     * response stanza's `to`).
+     * The server-bound full JID (falling back to the account/actor JID), so the
+     * timeout completion is addressed like the `<fin>`/error completions, which
+     * use the response stanza's `to`.
      */
     respondTo?: string;
     /**

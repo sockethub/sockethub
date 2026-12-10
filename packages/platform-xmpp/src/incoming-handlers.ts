@@ -226,7 +226,7 @@ export class IncomingHandlers {
 
         // XEP-0359: a `<stanza-id>` is only trustworthy when its `by` is the
         // entity the stanza is archived by — the room for group chat, the
-        // account's own server otherwise. Selecting by `by` keeps a live
+        // account's own bare JID otherwise. Selecting by `by` keeps a live
         // message's id equal to the id the archive later reports for it, so
         // clients can dedupe the two.
         const stanzaIdBy =
@@ -602,12 +602,12 @@ export class IncomingHandlers {
             complete:
                 fin?.attrs.complete === "true" || fin?.attrs.complete === "1",
         };
-        // XEP-0313 §4.3.2: `<fin stable='true'/>` marks the results as stable
-        // (safe to cache long-term); forward it so the client can honour that.
-        if (fin?.attrs.stable !== undefined) {
-            object.stable =
-                fin.attrs.stable === "true" || fin.attrs.stable === "1";
-        }
+        // XEP-0313 §4.3.2: a `<fin>` without a `stable` attribute means the
+        // results ARE stable (only `stable='false'` says not to cache them
+        // long-term), so always report it rather than leaving it as "unknown".
+        object.stable = !(
+            fin?.attrs.stable === "false" || fin?.attrs.stable === "0"
+        );
         // Echo the client's correlation token so it can match this completion.
         if (entry.queryId !== undefined) {
             object.queryId = entry.queryId;

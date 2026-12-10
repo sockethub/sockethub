@@ -81,6 +81,17 @@ describe("PlatformSchema.messages", () => {
         ).toBe(false);
     });
 
+    test("rejects a with with a localpart but no domain", () => {
+        for (const value of ["user@", "user@/nick", "@x"]) {
+            expect(
+                validateMessages({
+                    type: "query",
+                    object: { type: "mam", with: value },
+                }),
+            ).toBe(false);
+        }
+    });
+
     test("accepts a peer JID and a MUC occupant filter as with", () => {
         expect(
             validateMessages({
