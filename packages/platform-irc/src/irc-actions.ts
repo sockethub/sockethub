@@ -255,10 +255,12 @@ export class IrcActions {
                 // Without the check, NICK is queued synchronously.
                 const prepareActorUpdate = this.options.prepareActorUpdate();
                 if (prepareActorUpdate) {
+                    const proposed = renamedCredentials(
+                        credentials,
+                        job.target.name,
+                    );
                     try {
-                        await prepareActorUpdate(
-                            renamedCredentials(credentials, job.target.name),
-                        );
+                        await prepareActorUpdate(proposed);
                     } catch (updateErr) {
                         const message =
                             updateErr instanceof Error
