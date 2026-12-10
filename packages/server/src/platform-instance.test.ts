@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as sinon from "sinon";
 import {
     addPlatformContext,
@@ -73,7 +73,7 @@ describe("PlatformInstance", () => {
     });
 
     describe("private instance per-actor", () => {
-        test("is set as non-global when an actor is provided", async () => {
+        it("is set as non-global when an actor is provided", async () => {
             const TestPlatformInstance = getTestPlatformInstanceClass();
             const pi = new TestPlatformInstance({
                 identifier: "id",
@@ -172,7 +172,7 @@ describe("PlatformInstance", () => {
 
         // The worker is forked with an allowlisted environment and no
         // --config, so settings it is not handed are unavailable to it.
-        test("forwards the resolved block when a dsn is configured", async () => {
+        it("forwards the resolved block when a dsn is configured", async () => {
             const pi = newInstance(() => JSON.stringify(SENTRY));
             expect(JSON.parse(forkedEnv().SOCKETHUB_SENTRY_CONFIG)).toEqual(
                 SENTRY,
@@ -182,7 +182,7 @@ describe("PlatformInstance", () => {
 
         // Default resolution against the loaded config, which has no DSN under
         // test: the worker environment stays as small as it was.
-        test("omits it when no dsn is configured", async () => {
+        it("omits it when no dsn is configured", async () => {
             const pi = newInstance();
             expect(config.get("sentry").dsn).toBe("");
             expect(forkedEnv().SOCKETHUB_SENTRY_CONFIG).toBeUndefined();
@@ -213,16 +213,16 @@ describe("PlatformInstance", () => {
             await pi.shutdown();
         });
 
-        test("has expected properties", () => {
+        it("has expected properties", () => {
             const TestPlatformInstance = getTestPlatformInstanceClass();
             expect(typeof TestPlatformInstance).toEqual("function");
         });
 
-        test("should have a platformInstances Map", () => {
+        it("should have a platformInstances Map", () => {
             expect(platformInstances instanceof Map).toEqual(true);
         });
 
-        test("has certain accessible properties", () => {
+        it("has certain accessible properties", () => {
             expect(pi.id).toEqual("platform identifier");
             expect(pi.name).toEqual("a platform name");
             expect(pi.parentId).toEqual("the parentId");
@@ -238,14 +238,14 @@ describe("PlatformInstance", () => {
         });
 
         describe("registerSession", () => {
-            test("tracks the session without adding process listeners", () => {
+            it("tracks the session without adding process listeners", () => {
                 pi.registerSession("my session id");
                 expect(pi.sessions.has("my session id")).toEqual(true);
                 // sessions no longer register per-session process listeners
                 sandbox.assert.notCalled(pi.process.on);
             });
 
-            test("is able to generate failure reports", async () => {
+            it("is able to generate failure reports", async () => {
                 pi.registerSession("my session id");
                 expect(pi.sessions.has("my session id")).toEqual(true);
                 pi.sendToClient = sandbox.stub();
@@ -260,13 +260,13 @@ describe("PlatformInstance", () => {
             });
         });
 
-        test("initializes the job queue", () => {
+        it("initializes the job queue", () => {
             expect(pi.queue).toBeUndefined();
             pi.initQueue("a secret");
             expect(pi.queue).toBeDefined();
         });
 
-        test("binds the queue to an immutable id separate from the routing identifier", () => {
+        it("binds the queue to an immutable id separate from the routing identifier", () => {
             const TestPlatformInstance = getTestPlatformInstanceClass();
             let queueInstanceId: string | undefined;
             class QueueCapturingInstance extends TestPlatformInstance {
@@ -295,7 +295,7 @@ describe("PlatformInstance", () => {
             void instance.shutdown();
         });
 
-        test("forwards the immutable queue id to the platform child", async () => {
+        it("forwards the immutable queue id to the platform child", async () => {
             const TestPlatformInstance = getTestPlatformInstanceClass();
             const instance = new TestPlatformInstance({
                 identifier: "routing identifier",
@@ -308,7 +308,7 @@ describe("PlatformInstance", () => {
             await instance.shutdown();
         });
 
-        test("cleans up its references when shutdown", async () => {
+        it("cleans up its references when shutdown", async () => {
             pi.initQueue("a secret");
             expect(pi.queue).toBeDefined();
             expect(platformInstances.has("platform identifier")).toBeTrue();
@@ -368,7 +368,7 @@ describe("PlatformInstance", () => {
             expect(pi.completedJobHandlers.size).toBe(0);
         });
 
-        test("shutdown is single-flight: repeated calls share one teardown", async () => {
+        it("shutdown is single-flight: repeated calls share one teardown", async () => {
             pi.initQueue("a secret");
             const queue = pi.queue;
             const first = pi.shutdown();
@@ -383,7 +383,7 @@ describe("PlatformInstance", () => {
             sandbox.assert.calledOnce(queue.shutdown);
         });
 
-        test("shutdown of a replaced instance keeps the queue and the slot for the caller", async () => {
+        it("shutdown of a replaced instance keeps the queue and the slot for the caller", async () => {
             pi.initQueue("a secret");
             const queue = pi.queue;
             pi.markReplaced();
@@ -401,7 +401,7 @@ describe("PlatformInstance", () => {
             expect(pi.queue).toBeUndefined();
         });
 
-        test("abandoning a replacement answers pending jobs and removes the queue", async () => {
+        it("abandoning a replacement answers pending jobs and removes the queue", async () => {
             pi.initQueue("a secret");
             const queue = pi.queue;
             const pending = sandbox.spy();
@@ -422,7 +422,7 @@ describe("PlatformInstance", () => {
             expect(pi.completedJobHandlers.size).toBe(0);
         });
 
-        test("shutdown does not evict a replacement instance from the map", async () => {
+        it("shutdown does not evict a replacement instance from the map", async () => {
             const TestPlatformInstance = getTestPlatformInstanceClass();
             const replacement = new TestPlatformInstance({
                 identifier: "platform identifier",
@@ -444,14 +444,14 @@ describe("PlatformInstance", () => {
             await replacement.shutdown();
         });
 
-        test("updates its identifier when changed", () => {
+        it("updates its identifier when changed", () => {
             pi.updateIdentifier("foo bar");
             expect(pi.id).toEqual("foo bar");
             expect(platformInstances.has("platform identifier")).toBeFalse();
             expect(platformInstances.has("foo bar")).toBeTrue();
         });
 
-        test("actor rename keeps the job queue the process was forked with", () => {
+        it("actor rename keeps the job queue the process was forked with", () => {
             pi.initQueue("a secret");
             const queue = pi.queue;
             const queueId = pi.queueId;
@@ -461,13 +461,13 @@ describe("PlatformInstance", () => {
             expect(pi.queueId).toEqual(queueId);
         });
 
-        test("ignores an actor change with no identifier", () => {
+        it("ignores an actor change with no identifier", () => {
             pi.updateIdentifier("");
             expect(pi.id).toEqual("platform identifier");
             expect(platformInstances.has("platform identifier")).toBeTrue();
         });
 
-        test("nick change keeps the credential scope on the new actor", async () => {
+        it("nick change keeps the credential scope on the new actor", async () => {
             resetConnectionScopes();
             const TestPlatformInstance = getTestPlatformInstanceClass();
             const instance = new TestPlatformInstance({
@@ -524,7 +524,7 @@ describe("PlatformInstance", () => {
             }
         });
 
-        test("sends messages to client using socket session id", async () => {
+        it("sends messages to client using socket session id", async () => {
             await pi.sendToClient("my session id", {
                 foo: "this is a message object",
                 sessionSecret: "private data",
@@ -541,7 +541,7 @@ describe("PlatformInstance", () => {
             });
         });
 
-        test("injects platform-specific @context when contextUrl is set", async () => {
+        it("injects platform-specific @context when contextUrl is set", async () => {
             const testContextUrl =
                 "https://sockethub.org/ns/context/platform/dummy/v1.jsonld";
             pi.contextUrl = testContextUrl;
@@ -556,7 +556,7 @@ describe("PlatformInstance", () => {
             );
         });
 
-        test("strips legacy context field from outbound payloads", async () => {
+        it("strips legacy context field from outbound payloads", async () => {
             await pi.sendToClient("my session id", {
                 type: "echo",
                 context: "dummy",
@@ -567,7 +567,7 @@ describe("PlatformInstance", () => {
             expect(emittedMsg["@context"]).toBeDefined();
         });
 
-        test("broadcasts to peers", async () => {
+        it("broadcasts to peers", async () => {
             pi.sessions.add("other peer");
             pi.sessions.add("another peer");
             await pi.broadcastToSharedPeers("myself", { foo: "bar" });
@@ -575,7 +575,7 @@ describe("PlatformInstance", () => {
             sandbox.assert.calledWith(getSocketFake, "other peer");
         });
 
-        test("skips delivery (no emit, no error) when the socket is not connected", () => {
+        it("skips delivery (no emit, no error) when the socket is not connected", () => {
             // Simulate a disconnected session in the janitor grace window.
             getSocketFake = sinon.fake.returns(undefined);
             pi.getSocket = getSocketFake;
@@ -588,7 +588,7 @@ describe("PlatformInstance", () => {
             sandbox.assert.notCalled(errorSpy);
         });
 
-        test("broadcastToSharedPeers delivers only to connected peers", async () => {
+        it("broadcastToSharedPeers delivers only to connected peers", async () => {
             // "live peer" is connected; "stale peer" is not (returns undefined).
             const liveSocket = { emit: sandbox.spy() };
             getSocketFake = sinon.fake((id) =>
@@ -608,7 +608,7 @@ describe("PlatformInstance", () => {
             sandbox.assert.notCalled(errorSpy);
         });
 
-        test("drops (no emit) an outbound message that violates the responses schema", () => {
+        it("drops (no emit) an outbound message that violates the responses schema", () => {
             pi.contextUrl = RESPONSES_CTX;
             const errorSpy = sandbox.spy(pi.log, "error");
             pi.sendToClient("my session id", {
@@ -619,7 +619,7 @@ describe("PlatformInstance", () => {
             sandbox.assert.notCalled(socketMock.emit); // enforced: dropped
         });
 
-        test("delivers an outbound message that matches the responses schema", () => {
+        it("delivers an outbound message that matches the responses schema", () => {
             pi.contextUrl = RESPONSES_CTX;
             const errorSpy = sandbox.spy(pi.log, "error");
             pi.sendToClient("my session id", {
@@ -630,7 +630,7 @@ describe("PlatformInstance", () => {
             sandbox.assert.calledOnce(socketMock.emit);
         });
 
-        test("exempts error envelopes from responses-schema validation", () => {
+        it("exempts error envelopes from responses-schema validation", () => {
             pi.contextUrl = RESPONSES_CTX;
             const errorSpy = sandbox.spy(pi.log, "error");
             // `error` is not in respplat's responses enum, but error envelopes
@@ -644,7 +644,7 @@ describe("PlatformInstance", () => {
             sandbox.assert.calledOnce(socketMock.emit);
         });
 
-        test("injects a valid actor on actorless errors (global platform)", () => {
+        it("injects a valid actor on actorless errors (global platform)", () => {
             // pi is constructed without an `actor` (global), so the fallback is
             // the platform name — never an undefined id.
             pi.sendToClient("my session id", { type: "error", error: "boom" });
@@ -655,7 +655,7 @@ describe("PlatformInstance", () => {
             });
         });
 
-        test("exempts failure notifications (request echo + error) from validation", () => {
+        it("exempts failure notifications (request echo + error) from validation", () => {
             pi.contextUrl = RESPONSES_CTX;
             const errorSpy = sandbox.spy(pi.log, "error");
             // A failed job echoes the original request (an inbound type, not in
@@ -669,7 +669,7 @@ describe("PlatformInstance", () => {
             sandbox.assert.calledOnce(socketMock.emit);
         });
 
-        test("broadcastFatalError emits a valid service actor for a global platform", async () => {
+        it("broadcastFatalError emits a valid service actor for a global platform", async () => {
             pi.sessions.add("my session id");
             await pi.broadcastFatalError("boom");
             sandbox.assert.calledOnce(socketMock.emit);
@@ -689,7 +689,7 @@ describe("PlatformInstance", () => {
                 pi.config = { persist: false };
             });
 
-            test("broadcasts to peers when handling a completed job", async () => {
+            it("broadcasts to peers when handling a completed job", async () => {
                 pi.sessions.add("other peer");
                 await pi.handleJobResult(
                     "completed",
@@ -700,7 +700,7 @@ describe("PlatformInstance", () => {
                 expect(pi.broadcastToSharedPeers.callCount).toEqual(1);
             });
 
-            test("appends completed result message when present", async () => {
+            it("appends completed result message when present", async () => {
                 await pi.handleJobResult(
                     "completed",
                     { sessionId: "a session id", msg: { foo: "bar" } },
@@ -715,7 +715,7 @@ describe("PlatformInstance", () => {
                 });
             });
 
-            test("appends failed result message when present", async () => {
+            it("appends failed result message when present", async () => {
                 await pi.handleJobResult(
                     "failed",
                     { sessionId: "a session id", msg: { foo: "bar" } },
@@ -740,7 +740,7 @@ describe("PlatformInstance", () => {
                 pi.process.send = sandbox.spy();
             });
 
-            test("unexpected close events are reported, regardless of process.connected", async () => {
+            it("unexpected close events are reported, regardless of process.connected", async () => {
                 // `connected` is already false by the time `close` fires in real
                 // usage (see the comment on handleProcessClose); the handler must
                 // rely on flaggedForTermination alone, not on `connected`.
@@ -756,7 +756,7 @@ describe("PlatformInstance", () => {
                 sandbox.assert.called(pi.shutdown);
             });
 
-            test("an unexpected close answers jobs still waiting for a result", async () => {
+            it("an unexpected close answers jobs still waiting for a result", async () => {
                 // The real broadcast: it is what answers pending jobs.
                 delete pi.broadcastFatalError;
                 pi.flaggedForTermination = false;
@@ -773,7 +773,7 @@ describe("PlatformInstance", () => {
                 expect(pi.completedJobHandlers.size).toBe(0);
             });
 
-            test("a fatal error from the platform answers jobs still waiting", async () => {
+            it("a fatal error from the platform answers jobs still waiting", async () => {
                 delete pi.broadcastFatalError;
                 const running = sandbox.spy();
                 pi.registerCompletedJobHandler("running", running);
@@ -786,7 +786,7 @@ describe("PlatformInstance", () => {
                 );
             });
 
-            test("a heartbeat timeout answers jobs still waiting", async () => {
+            it("a heartbeat timeout answers jobs still waiting", async () => {
                 const clock = sandbox.useFakeTimers({ now: Date.now() });
                 pi.process.on = sandbox.stub();
                 pi.process.removeListener = sandbox.stub();
@@ -807,7 +807,7 @@ describe("PlatformInstance", () => {
                 );
             });
 
-            test("close events skip error reporting when flagged for termination", async () => {
+            it("close events skip error reporting when flagged for termination", async () => {
                 pi.process.connected = false;
                 pi.flaggedForTermination = true;
                 pi.shutdown = sandbox.stub();
@@ -820,7 +820,7 @@ describe("PlatformInstance", () => {
                 sandbox.assert.called(pi.shutdown);
             });
 
-            test("message events from platform thread are routed based on command: error", async () => {
+            it("message events from platform thread are routed based on command: error", async () => {
                 await pi.handleProcessMessage(["error", "error message"]);
                 sandbox.assert.calledWith(
                     pi.broadcastFatalError,
@@ -828,7 +828,7 @@ describe("PlatformInstance", () => {
                 );
             });
 
-            test("message events from platform thread are routed based on command: updateActor", async () => {
+            it("message events from platform thread are routed based on command: updateActor", async () => {
                 await pi.handleProcessMessage([
                     "updateActor",
                     "alice_away@irc.example.org",
@@ -842,7 +842,7 @@ describe("PlatformInstance", () => {
                 sandbox.assert.calledWith(pi.process.send, ["updateActorAck"]);
             });
 
-            test("updateActor failure is reported to the platform child", async () => {
+            it("updateActor failure is reported to the platform child", async () => {
                 (
                     pi as unknown as { actor?: string }
                 ).actor = "alice@irc.example.org";
@@ -883,7 +883,7 @@ describe("PlatformInstance", () => {
                 );
             });
 
-            test("updateActor with dryRun checks peer credentials and does not re-key", async () => {
+            it("updateActor with dryRun checks peer credentials and does not re-key", async () => {
                 (
                     pi as unknown as { actor?: string }
                 ).actor = "alice@irc.example.org";
@@ -938,7 +938,7 @@ describe("PlatformInstance", () => {
                 sandbox.assert.notCalled(pi.updateIdentifier);
             });
 
-            test("updateActor with dryRun reports a peer collision without re-keying", async () => {
+            it("updateActor with dryRun reports a peer collision without re-keying", async () => {
                 (
                     pi as unknown as { actor?: string }
                 ).actor = "alice@irc.example.org";
@@ -1074,7 +1074,7 @@ describe("PlatformInstance", () => {
                 expect(pi.sessions.has("stays")).toEqual(true);
             });
 
-            test("message events from platform thread are delivered to every registered session", async () => {
+            it("message events from platform thread are delivered to every registered session", async () => {
                 pi.sessions.add("session one");
                 pi.sessions.add("session two");
                 await pi.handleProcessMessage(["blah", { foo: "bar" }]);
@@ -1111,7 +1111,7 @@ describe("PlatformInstance", () => {
         });
 
         describe("POSITIVE: Platform initialized - credential failure should NOT terminate", () => {
-            test("should keep platform alive when credential job fails on initialized platform", async () => {
+            it("should keep platform alive when credential job fails on initialized platform", async () => {
                 const TestPlatformInstance = getTestPlatformInstanceClass();
                 pi = new TestPlatformInstance({
                     identifier: "test-platform-id",
@@ -1163,7 +1163,7 @@ describe("PlatformInstance", () => {
                 sinon.assert.called(pi.sendToClient);
             });
 
-            test("should allow subsequent jobs after non-fatal credential error", async () => {
+            it("should allow subsequent jobs after non-fatal credential error", async () => {
                 const TestPlatformInstance = getTestPlatformInstanceClass();
                 pi = new TestPlatformInstance({
                     identifier: "test-platform-id",
@@ -1220,7 +1220,7 @@ describe("PlatformInstance", () => {
         });
 
         describe("NEGATIVE: Platform NOT initialized - credential failure SHOULD terminate", () => {
-            test("should terminate platform when credential job fails on uninitialized platform", async () => {
+            it("should terminate platform when credential job fails on uninitialized platform", async () => {
                 const TestPlatformInstance = getTestPlatformInstanceClass();
                 pi = new TestPlatformInstance({
                     identifier: "test-platform-id",
@@ -1270,7 +1270,7 @@ describe("PlatformInstance", () => {
                 sinon.assert.called(pi.sendToClient);
             });
 
-            test("should pause queue when credential initialization fails", async () => {
+            it("should pause queue when credential initialization fails", async () => {
                 const TestPlatformInstance = getTestPlatformInstanceClass();
                 pi = new TestPlatformInstance({
                     identifier: "test-platform-id",
@@ -1305,7 +1305,7 @@ describe("PlatformInstance", () => {
                 sinon.assert.calledOnce(queueMock.pause);
             });
 
-            test("a replaced worker's late credential failure leaves the shared queue running", async () => {
+            it("a replaced worker's late credential failure leaves the shared queue running", async () => {
                 const TestPlatformInstance = getTestPlatformInstanceClass();
                 pi = new TestPlatformInstance({
                     identifier: "test-platform-id",

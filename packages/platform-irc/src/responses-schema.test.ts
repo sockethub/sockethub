@@ -1,4 +1,4 @@
-import { describe, expect, it, test } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import {
     addPlatformContext,
     addPlatformSchema,
@@ -25,13 +25,13 @@ describe("irc responses schema", () => {
         if (!stream || typeof stream.type !== "string") {
             continue;
         }
-        test(`accepts irc2as output #${index} (${stream.type})`, () => {
+        it(`accepts irc2as output #${index} (${stream.type})`, () => {
             // biome-ignore lint/suspicious/noExplicitAny: fixture
             expect(validateActivityStreamResponse(stream as any)).toEqual("");
         });
     }
 
-    test("rejects an unknown message type", () => {
+    it("rejects an unknown message type", () => {
         expect(
             validateActivityStreamResponse({
                 "@context": CTX,
@@ -106,7 +106,7 @@ describe("irc responses schema", () => {
         ).not.toEqual("");
     });
 
-    test("rejects an unknown field on a message object", () => {
+    it("rejects an unknown field on a message object", () => {
         expect(
             validateActivityStreamResponse({
                 "@context": CTX,
@@ -121,7 +121,7 @@ describe("irc responses schema", () => {
 });
 
 describe("irc messages (inbound) object validation", () => {
-    test("accepts a real inbound send (message object)", () => {
+    it("accepts a real inbound send (message object)", () => {
         expect(
             validateActivityStream({
                 "@context": FULL_CTX,
@@ -134,7 +134,7 @@ describe("irc messages (inbound) object validation", () => {
         ).toEqual("");
     });
 
-    test("accepts an inbound update (topic object)", () => {
+    it("accepts an inbound update (topic object)", () => {
         expect(
             validateActivityStream({
                 "@context": FULL_CTX,
@@ -147,7 +147,7 @@ describe("irc messages (inbound) object validation", () => {
         ).toEqual("");
     });
 
-    test("rejects an inbound object with an unknown field", () => {
+    it("rejects an inbound object with an unknown field", () => {
         expect(
             validateActivityStream({
                 "@context": FULL_CTX,
@@ -160,7 +160,7 @@ describe("irc messages (inbound) object validation", () => {
         ).not.toEqual("");
     });
 
-    test("rejects a room target that is not server-qualified", () => {
+    it("rejects a room target that is not server-qualified", () => {
         expect(
             validateActivityStream({
                 "@context": FULL_CTX,
@@ -172,7 +172,7 @@ describe("irc messages (inbound) object validation", () => {
         ).not.toEqual("");
     });
 
-    test("rejects a room target without a leading '#' sigil", () => {
+    it("rejects a room target without a leading '#' sigil", () => {
         expect(
             validateActivityStream({
                 "@context": FULL_CTX,
@@ -184,7 +184,7 @@ describe("irc messages (inbound) object validation", () => {
         ).not.toEqual("");
     });
 
-    test("accepts a room target with multiple leading '#' sigils", () => {
+    it("accepts a room target with multiple leading '#' sigils", () => {
         expect(
             validateActivityStream({
                 "@context": FULL_CTX,
@@ -196,7 +196,7 @@ describe("irc messages (inbound) object validation", () => {
         ).toEqual("");
     });
 
-    test("accepts a person (PM) target without room qualification", () => {
+    it("accepts a person (PM) target without room qualification", () => {
         expect(
             validateActivityStream({
                 "@context": FULL_CTX,

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as sinon from "sinon";
 
 import { Janitor } from "./janitor.js";
@@ -54,7 +54,7 @@ describe("Janitor", () => {
         }, janitor.cycleInterval * 2);
     });
 
-    test("runs cycle at every cycleInterval", (done) => {
+    it("runs cycle at every cycleInterval", (done) => {
         const currCycleCount = janitor.cycleCount;
         expect(currCycleCount).not.toEqual(0);
         setTimeout(() => {
@@ -67,7 +67,7 @@ describe("Janitor", () => {
         }, cycleInterval);
     });
 
-    test("survives a clean() failure instead of stopping the cycle", (done) => {
+    it("survives a clean() failure instead of stopping the cycle", (done) => {
         let calls = 0;
         janitor.clean = sandbox.stub().callsFake(async () => {
             calls++;
@@ -86,7 +86,7 @@ describe("Janitor", () => {
     });
 
     describe("socketExists", () => {
-        test("reflects membership in the live connected-socket map", () => {
+        it("reflects membership in the live connected-socket map", () => {
             janitor.connectedSocketIds = sandbox
                 .stub()
                 .returns(new Map([["live session", {}]]));
@@ -96,7 +96,7 @@ describe("Janitor", () => {
     });
 
     describe("removeStaleSocketSessions", () => {
-        test("doesnt do anything if the socket is active and stop is not flagged", async () => {
+        it("doesnt do anything if the socket is active and stop is not flagged", async () => {
             const pi = getPlatformInstanceFake();
             janitor.socketExists = sinon.stub().returns(true);
             expect(janitor.stopTriggered).toBeFalse();
@@ -105,7 +105,7 @@ describe("Janitor", () => {
             expect(pi.sessions.has("session bar")).toBeTrue();
         });
 
-        test("removes session if the socket is active and stop is flagged", async () => {
+        it("removes session if the socket is active and stop is flagged", async () => {
             const pi = getPlatformInstanceFake();
             janitor.socketExists = sinon.stub().returns(true);
             janitor.stop();
@@ -115,7 +115,7 @@ describe("Janitor", () => {
             expect(pi.sessionIps.size).toEqual(0);
         });
 
-        test("removes session if the socket is inactive", async () => {
+        it("removes session if the socket is inactive", async () => {
             const pi = getPlatformInstanceFake();
             janitor.socketExists = sinon
                 .stub()
@@ -131,7 +131,7 @@ describe("Janitor", () => {
     });
 
     describe("performStaleCheck", () => {
-        test("removes flagged and uninitialized platform instances", async () => {
+        it("removes flagged and uninitialized platform instances", async () => {
             const pi = getPlatformInstanceFake();
             pi.flaggedForTermination = true;
             pi.isInitialized.returns(false);
@@ -143,7 +143,7 @@ describe("Janitor", () => {
             expect(pi.flaggedForTermination).toBeTrue();
         });
 
-        test("flags for termination when there are not sockets", async () => {
+        it("flags for termination when there are not sockets", async () => {
             const pi = getPlatformInstanceFake();
             pi.sessions = new Set();
             pi.flaggedForTermination = false;
@@ -157,7 +157,7 @@ describe("Janitor", () => {
     });
 
     describe("removeStalePlatformInstance", () => {
-        test("flags stale platform", async () => {
+        it("flags stale platform", async () => {
             const pi = getPlatformInstanceFake();
             expect(pi.flaggedForTermination).toBeFalse();
             await janitor.removeStalePlatformInstance(pi);
@@ -165,7 +165,7 @@ describe("Janitor", () => {
             expect(pi.flaggedForTermination).toBeTrue();
         });
 
-        test("removes flagged stale platform", async () => {
+        it("removes flagged stale platform", async () => {
             const pi = getPlatformInstanceFake();
             pi.flaggedForTermination = true;
             await janitor.removeStalePlatformInstance(pi);
@@ -173,7 +173,7 @@ describe("Janitor", () => {
         });
     });
 
-    test("closes all connections when stop() is called", (done) => {
+    it("closes all connections when stop() is called", (done) => {
         const prevCycle = janitor.cycleCount;
         janitor.stop();
         setTimeout(() => {

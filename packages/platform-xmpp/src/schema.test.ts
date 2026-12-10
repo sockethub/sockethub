@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import Ajv from "ajv";
 import { validatePlatformSchema } from "@sockethub/schemas";
 
@@ -22,15 +22,15 @@ function withObject(extra: Record<string, unknown>) {
 }
 
 describe("PlatformSchema.credentials", () => {
-    test("is a valid Sockethub platform schema", () => {
+    it("is a valid Sockethub platform schema", () => {
         expect(validatePlatformSchema(PlatformSchema)).toBe("");
     });
 
-    test("accepts password-only credentials", () => {
+    it("accepts password-only credentials", () => {
         expect(validate(withObject({ password: "hunter2" }))).toBe(true);
     });
 
-    test("rejects credentials without a password", () => {
+    it("rejects credentials without a password", () => {
         expect(validate(base)).toBe(false);
     });
 });

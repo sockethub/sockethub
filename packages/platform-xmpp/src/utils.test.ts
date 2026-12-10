@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import parse from "@xmpp/xml/lib/parse.js";
 
 import type { XmppCredentialsObject } from "./types.js";
@@ -6,7 +6,7 @@ import { utils } from "./utils.js";
 
 describe("Utils", () => {
     describe("buildXmppCredentials", () => {
-        test("returns correct credential object used for xmpp.js connect", () => {
+        it("returns correct credential object used for xmpp.js connect", () => {
             expect(
                 utils.buildXmppCredentials({
                     object: {
@@ -25,7 +25,7 @@ describe("Utils", () => {
             });
         });
 
-        test("allows overriding server value", () => {
+        it("allows overriding server value", () => {
             expect(
                 utils.buildXmppCredentials({
                     object: {
@@ -45,7 +45,7 @@ describe("Utils", () => {
             });
         });
 
-        test("throws when userAddress has no @ sign", () => {
+        it("throws when userAddress has no @ sign", () => {
             expect(() =>
                 utils.buildXmppCredentials({
                     object: { type: "credentials", userAddress: "barney", password: "bar", resource: "Home" },
@@ -53,7 +53,7 @@ describe("Utils", () => {
             ).toThrow("JID");
         });
 
-        test("throws when userAddress is an empty string", () => {
+        it("throws when userAddress is an empty string", () => {
             expect(() =>
                 utils.buildXmppCredentials({
                     object: { type: "credentials", userAddress: "", password: "bar", resource: "Home" },
@@ -61,7 +61,7 @@ describe("Utils", () => {
             ).toThrow("JID");
         });
 
-        test("throws when userAddress is null", () => {
+        it("throws when userAddress is null", () => {
             expect(() =>
                 utils.buildXmppCredentials({
                     object: { type: "credentials", userAddress: null, password: "bar", resource: "Home" },
@@ -69,7 +69,7 @@ describe("Utils", () => {
             ).toThrow("JID");
         });
 
-        test("throws when userAddress is undefined", () => {
+        it("throws when userAddress is undefined", () => {
             expect(() =>
                 utils.buildXmppCredentials({
                     object: { type: "credentials", password: "bar", resource: "Home" },
@@ -77,7 +77,7 @@ describe("Utils", () => {
             ).toThrow("JID");
         });
 
-        test("throws when userAddress has no username before @", () => {
+        it("throws when userAddress has no username before @", () => {
             expect(() =>
                 utils.buildXmppCredentials({
                     object: { type: "credentials", userAddress: "@dinosaur.com.au", password: "bar", resource: "Home" },
@@ -85,7 +85,7 @@ describe("Utils", () => {
             ).toThrow("missing the username or server portion");
         });
 
-        test("throws when userAddress has no server after @", () => {
+        it("throws when userAddress has no server after @", () => {
             expect(() =>
                 utils.buildXmppCredentials({
                     object: { type: "credentials", userAddress: "barney@", password: "bar", resource: "Home" },
@@ -93,7 +93,7 @@ describe("Utils", () => {
             ).toThrow("missing the username or server portion");
         });
 
-        test("throws when userAddress is only @", () => {
+        it("throws when userAddress is only @", () => {
             expect(() =>
                 utils.buildXmppCredentials({
                     object: { type: "credentials", userAddress: "@", password: "bar", resource: "Home" },
@@ -101,7 +101,7 @@ describe("Utils", () => {
             ).toThrow("missing the username or server portion");
         });
 
-        test("allows a custom port", () => {
+        it("allows a custom port", () => {
             expect(
                 utils.buildXmppCredentials({
                     object: {
@@ -133,26 +133,26 @@ describe("Utils", () => {
                 },
             } as XmppCredentialsObject).service;
 
-        test("accepts xmpp:// and xmpps:// service URIs", () => {
+        it("accepts xmpp:// and xmpps:// service URIs", () => {
             expect(withServer("xmpp://localhost:5222")).toBe("xmpp://localhost:5222");
             expect(withServer("xmpps://chat.example.org")).toBe("xmpps://chat.example.org");
             expect(withServer("xmpp://chat.example.org/")).toBe("xmpp://chat.example.org");
             expect(withServer("xmpp://[2001:db8::1]:5222")).toBe("xmpp://[2001:db8::1]:5222");
         });
 
-        test("accepts an internationalized host only as a bare host without a port", () => {
+        it("accepts an internationalized host only as a bare host without a port", () => {
             expect(withServer("bücher.example")).toBe("bücher.example");
             expect(() => withServer("bücher.example", 5222)).toThrow("credentials.object.server");
             expect(() => withServer("xmpps://bücher.example:5223")).toThrow("credentials.object.server");
             expect(withServer("xmpps://xn--bcher-kva.example:5223")).toBe("xmpps://xn--bcher-kva.example:5223");
         });
 
-        test("the port field overrides the URI port and pins a bare host", () => {
+        it("the port field overrides the URI port and pins a bare host", () => {
             expect(withServer("xmpp://chat.example.org:5222", 5269)).toBe("xmpp://chat.example.org:5269");
             expect(withServer("chat.example.org", 5223)).toBe("xmpp://chat.example.org:5223");
         });
 
-        test.each([
+        it.each([
             "ws://127.0.0.1:8080/v-verifier/path?x=1",
             "wss://example.org/xmpp-websocket",
             "https://example.org",
@@ -171,7 +171,7 @@ describe("Utils", () => {
             expect(() => withServer(server)).toThrow("credentials.object.server");
         });
 
-        test("rejects a userAddress server portion that is not a host", () => {
+        it("rejects a userAddress server portion that is not a host", () => {
             expect(() =>
                 utils.buildXmppCredentials({
                     object: {
@@ -186,17 +186,17 @@ describe("Utils", () => {
     });
 
     describe("parseXDataField", () => {
-        test("ignores fields without var attribute", () => {
+        it("ignores fields without var attribute", () => {
             const field = parse("<field label='No Var'><value>test</value></field>");
             expect(utils.parseXDataField(field)).toBeNull();
         });
 
-        test("ignores FORM_TYPE fields", () => {
+        it("ignores FORM_TYPE fields", () => {
             const field = parse("<field var='FORM_TYPE'><value>http://jabber.org/protocol/muc#roominfo</value></field>");
             expect(utils.parseXDataField(field)).toBeNull();
         });
 
-        test("parses single text fields with label and option values", () => {
+        it("parses single text fields with label and option values", () => {
             const field = parse(
                 `<field var='muc#roominfo_contact' type='text-single' label='Contact Address'>
                     <value>admin@example.org</value>
@@ -216,14 +216,14 @@ describe("Utils", () => {
             });
         });
 
-        test("coerces boolean true values", () => {
+        it("coerces boolean true values", () => {
             const field1 = parse("<field var='muc#roominfo_membersonly' type='boolean'><value>true</value></field>");
             const field2 = parse("<field var='muc#roominfo_membersonly' type='boolean'><value>1</value></field>");
             expect(utils.parseXDataField(field1)!.field.value).toBe(true);
             expect(utils.parseXDataField(field2)!.field.value).toBe(true);
         });
 
-        test("coerces boolean false values", () => {
+        it("coerces boolean false values", () => {
             const field1 = parse("<field var='muc#roominfo_membersonly' type='boolean'><value>false</value></field>");
             const field2 = parse("<field var='muc#roominfo_membersonly' type='boolean'><value>0</value></field>");
             const field3 = parse("<field var='muc#roominfo_membersonly' type='boolean'></field>");
@@ -232,17 +232,17 @@ describe("Utils", () => {
             expect(utils.parseXDataField(field3)!.field.value).toBe(false);
         });
 
-        test("coerces numeric digit strings to JS numbers", () => {
+        it("coerces numeric digit strings to JS numbers", () => {
             const field = parse("<field var='muc#roominfo_occupants' type='text-single'><value>15</value></field>");
             expect(utils.parseXDataField(field)!.field.value).toBe(15);
         });
 
-        test("does not coerce alphanumeric values to numbers", () => {
+        it("does not coerce alphanumeric values to numbers", () => {
             const field = parse("<field var='muc#roominfo_occupants' type='text-single'><value>15a</value></field>");
             expect(utils.parseXDataField(field)!.field.value).toBe("15a");
         });
 
-        test("parses multi-value fields into array of strings", () => {
+        it("parses multi-value fields into array of strings", () => {
             const field = parse(
                 `<field var='muc#roominfo_changes' type='text-multi'>
                     <value>Added feature X</value>
