@@ -7,12 +7,12 @@
  * `test` API and are skipped.
  */
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
-const ROOTS = ["packages/", "integration/", "scripts/"];
 const SKIP_DIRS = /(^|\/)(node_modules|dist|build|\.svelte-kit)\//;
 const TEST_FILE = /([._](test|spec)|\.integration)\.[cm]?[jt]sx?$/;
 const RUNNER_IMPORT = /from\s+["'](bun:test|vitest)["']/;
+const PLAYWRIGHT_IMPORT = /from\s+["']@playwright\/test["']/;
 const TEST_IMPORT = /import\s*\{([^}]*)\}\s*from\s*["'](bun:test|vitest)["']/g;
 // A test case is a statement, so only match `test` at the start of a line.
 // This leaves `regex.test(`, `"...test("` and `foo-test.json` alone.
@@ -20,7 +20,7 @@ const TEST_CALL = /^\s*test(\.\w+)*\s*[(`]/;
 
 const files = execFileSync(
     "git",
-    ["ls-files", "--cached", "--others", "--exclude-standard", ...ROOTS],
+    ["ls-files", "--cached", "--others", "--exclude-standard"],
     { encoding: "utf8" },
 )
     .split("\n")
@@ -29,10 +29,10 @@ const files = execFileSync(
 const problems = [];
 let checked = 0;
 for (const file of files) {
-    if (!/\.[cm]?[jt]sx?$/.test(file)) continue;
+    if (!/\.[cm]?[jt]sx?$/.test(file) || !existsSync(file)) continue;
     const src = readFileSync(file, "utf8");
     if (!TEST_FILE.test(file) && !RUNNER_IMPORT.test(src)) continue;
-    if (src.includes("@playwright/test")) continue;
+    if (PLAYWRIGHT_IMPORT.test(src)) continue;
     checked++;
 
     for (const [, names] of src.matchAll(TEST_IMPORT)) {
