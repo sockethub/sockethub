@@ -96,6 +96,15 @@ describe("PlatformSchema.messages", () => {
         ).toBe(true);
     });
 
+    test("accepts a localpart-less component/gateway JID as with", () => {
+        expect(
+            validateMessages({
+                type: "query",
+                object: { type: "mam", with: "conference.example.org" },
+            }),
+        ).toBe(true);
+    });
+
     test("accepts a MAM query with a correlation queryId", () => {
         expect(
             validateMessages({

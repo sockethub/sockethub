@@ -98,17 +98,19 @@ export const PlatformSchema: PlatformSchemaStruct = {
                         start: { type: "string" },
                         end: { type: "string" },
                         after: { type: "string" },
-                        // 1:1 peer JID (localpart@domain), or a MUC
-                        // occupant/publisher filter (`room@service/nick`). Must
-                        // be non-empty and contain a localpart: a resource-only
-                        // value (e.g. "/nick") would normalize to an empty
-                        // filter and silently select the whole archive
-                        // (XEP-0313 §4.1.1). Unanchored so an occupant filter's
-                        // resource (which may contain "/") stays valid.
+                        // 1:1 peer JID (localpart@domain), a MUC
+                        // occupant/publisher filter (`room@service/nick`), or a
+                        // localpart-less component/gateway JID (`domain`), all of
+                        // which XEP-0313 §4.1.1 allows as a filter. Must be
+                        // non-empty and not start with `/` or `@`, so a
+                        // resource-only value (e.g. "/nick") is rejected: it
+                        // would normalize to an empty filter and silently select
+                        // the whole archive. Unanchored at the end so an occupant
+                        // filter's resource (which may contain "/") stays valid.
                         with: {
                             type: "string",
                             minLength: 1,
-                            pattern: "^[^/@]+@[^/]+",
+                            pattern: "^[^/@]",
                         },
                         // An RSM id, or `true` for the most recent page
                         // (emits an empty <before/> child).
@@ -264,6 +266,9 @@ export const PlatformSchema: PlatformSchemaStruct = {
                     properties: {
                         type: { enum: ["mam"] },
                         complete: { type: "boolean" },
+                        // XEP-0313 §4.3.2: `<fin stable='true'/>` marks the
+                        // archive's results as stable (safe to cache long-term).
+                        stable: { type: "boolean" },
                         count: { type: "integer", minimum: 0 },
                         first: { type: "string" },
                         last: { type: "string" },

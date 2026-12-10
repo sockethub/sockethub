@@ -52,7 +52,7 @@ export interface XmppHandlerSession {
  * client asked about (the outer `<message>` envelope only carries the archive).
  */
 export interface XmppMamQuery {
-    target?: { id: string; type: string };
+    target?: ActivityActor;
     /**
      * The archive entity the query was addressed to (the room JID for a MUC,
      * or the account's own bare JID for 1:1). Streamed results and the
@@ -63,14 +63,36 @@ export interface XmppMamQuery {
     /**
      * The client's correlation token (echoed in the completion), if one was
      * supplied. Lets the client match a completion to its request even after a
-     * timeout.
+     * timeout. Distinct from the internal `mam_` IQ id that keys the query.
      */
     queryId?: string;
     /**
+     * The full JID the query was sent from, so the timeout completion is
+     * addressed exactly like the `<fin>`/error completions (which use the
+     * response stanza's `to`).
+     */
+    respondTo?: string;
+    /**
      * Timer that removes the query and emits an error completion when the
-     * server never answers. Cleared on `<fin>`/error and in `cleanup()`.
+     * server stops answering. Cleared on `<fin>`/error and in `cleanup()`.
      */
     timer?: ReturnType<typeof setTimeout>;
+    /**
+     * Re-arm the (idle) timeout. Called when a matching result arrives, so a
+     * slow page that keeps streaming is not cut off: the timeout only fires
+     * after `MAM_QUERY_TIMEOUT_MS` without a result.
+     */
+    resetTimer?: () => void;
+}
+
+/** Inbound `object` of a MUC join (`join` verb, `object.type: "join"`). */
+export interface XmppJoinObject {
+    type: "join";
+    /**
+     * `false` requests no MUC discussion history by emitting
+     * `<history maxchars='0'/>` (XEP-0045 §7.2.14).
+     */
+    history?: boolean;
 }
 
 /** Inbound `object` of a MAM history query (`query` verb, `object.type: "mam"`). */

@@ -312,6 +312,11 @@ archive's `<result id>`, or a `<stanza-id>` from that archive), and
 room for a room query, or the peer's bare JID for a 1:1 query. Archived entries
 without a `<body>` (chat states, receipts, …) are skipped.
 
+A live message's `object["xmpp:stanza-id"]` is selected the same way — the
+`<stanza-id>` whose `by` is the room (group chat) or the account's own server (1:1) —
+so a live message and its later archived copy carry the same id and can be
+deduplicated.
+
 ```javascript
 {
   type: "send",
@@ -363,6 +368,7 @@ available; request the next page with `object.before` set to the previous page's
   object: {
     type: "mam",
     complete: true,
+    stable: true,
     count: 120,
     first: "sid-1",
     last: "sid-50"
@@ -373,14 +379,17 @@ available; request the next page with `object.before` set to the previous page's
 Query object fields: `max` (page size), `start` and `end` (ISO 8601 bounds),
 `before` (an RSM id, or `true` for the most recent page), `after` (an RSM id),
 `with` (the peer bare JID for 1:1 history, derived from `target` when omitted, or an
-occupant/publisher filter — `<room>/<nick>` — on a room query), and `queryId` (an
-optional client correlation token, echoed on every result and the completion). A
-query with neither `target` nor `with` returns the whole account archive; each result
-then derives its conversation from the archived message (a `groupchat` message belongs
-to its room, a 1:1 message to the peer). A server error — for example when it does not
-support MAM — is delivered as the same completion activity with an `error` field. A
-query the server never answers is closed after 30 seconds with an error completion, so
-it neither leaks nor leaves the client waiting.
+occupant/publisher filter — `<room>/<nick>` — on a room query, or a localpart-less
+component/gateway JID), and `queryId` (an optional client correlation token, echoed on
+every result and the completion). A query with neither `target` nor `with` returns the
+whole account archive; each result then derives its conversation from the archived
+message (a `groupchat` message belongs to its room, a 1:1 message to the peer). The
+completion also carries `stable` when the server set `<fin stable='true'/>` (XEP-0313
+§4.3.2: the results are safe to cache long-term). A server error — for example when it
+does not support MAM — is delivered as the same completion activity with an `error`
+field. A query the server never answers is closed after 30 seconds *of inactivity* with
+an error completion; the timeout restarts on every matching result, so a slow page that
+keeps streaming is not cut off mid-way.
 
 ### Disconnect Example
 

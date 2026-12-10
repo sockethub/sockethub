@@ -1071,6 +1071,37 @@ describe("XMPP", () => {
                 }
             });
 
+            test("a result re-arms the idle timeout so a slow page is not cut off", async () => {
+                const clock = sinon.useFakeTimers();
+                try {
+                    const { instance, send } = setup();
+                    const sent = instance.sendToClient as ReturnType<
+                        typeof sinon.fake
+                    >;
+                    await runQuery(instance, job.queryMam);
+                    const iq = send.getCall(0).args[0] as FakeElement;
+                    const entry = instance.__mamQueries.get(iq.attrs?.id ?? "");
+                    expect(entry?.resetTimer).toBeDefined();
+
+                    clock.tick(29000);
+                    // A matching result arrives just before the deadline.
+                    entry?.resetTimer?.();
+                    clock.tick(29000);
+                    expect(instance.__mamQueries.size).toEqual(1);
+                    expect(
+                        sent
+                            .getCalls()
+                            .find((c) => c.args[0]?.object?.type === "mam"),
+                    ).toBeUndefined();
+
+                    // Now idle past the (re-armed) timeout.
+                    clock.tick(2000);
+                    expect(instance.__mamQueries.size).toEqual(0);
+                } finally {
+                    clock.restore();
+                }
+            });
+
             test("the latest-page query emits an empty before element", async () => {
                 const { instance, send } = setup();
                 await runQuery(instance, job.queryMamLatest);

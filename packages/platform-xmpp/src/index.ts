@@ -41,9 +41,11 @@ import {
 
 import { guardXmppConnections } from "./guard.js";
 import { IncomingHandlers } from "./incoming-handlers.js";
+import { mamCompletion } from "./mam-completion.js";
 import { PlatformSchema } from "./schema.js";
 import type {
     XmppCredentialsObject,
+    XmppJoinObject,
     XmppMamQuery,
     XmppMamQueryObject,
     XmppPlatformSession,
@@ -52,6 +54,7 @@ import { utils } from "./utils.js";
 
 export type {
     XmppCredentialsObject,
+    XmppJoinObject,
     XmppMamQuery,
     XmppMamQueryObject,
     XmppPlatformSession,
@@ -529,7 +532,7 @@ export default class XMPP implements PersistentPlatformInterface {
         // `object.history === false` suppresses the room's discussion history
         // (XEP-0045 §7.2.14: `maxchars=0`). The client asks for this only when
         // it has another history source (e.g. MAM plus its private cache).
-        const joinObject = job.object as { history?: boolean } | undefined;
+        const joinObject = job.object as XmppJoinObject | undefined;
         const mucChildren: XmppElement[] =
             joinObject?.history === false
                 ? [this.__xml("history", { maxchars: "0" })]
@@ -774,7 +777,10 @@ export default class XMPP implements PersistentPlatformInterface {
                 .catch(done);
         } else if (queryType === "mam") {
             // XEP-0313 MAM history query. See the platform README.
-            const queryId = `mam_${randomUUID()}`;
+            // `iqId` is the internal `mam_` IQ id that correlates the
+            // streamed results and the completion; it is distinct from the
+            // client's own correlation token (`mam.queryId`).
+            const iqId = `mam_${randomUUID()}`;
             const mam = job.object as XmppMamQueryObject | undefined;
 
             // A user may only query their own archive or a MUC room's archive
@@ -882,34 +888,51 @@ export default class XMPP implements PersistentPlatformInterface {
                 // stanza-id's `by` (RFC 7622: bare JIDs are case-insensitive).
                 archive: to.toLowerCase(),
                 queryId: mam?.queryId,
+                // The full JID the query is sent from, so the timeout completion
+                // is addressed like the `<fin>`/error completions.
+                respondTo: job.actor.id,
             };
-            entry.timer = setTimeout(() => {
+            const onTimeout = () => {
                 // Only time out this query; a stale timer must not remove a
                 // newer entry (ids are unique, so this is just defensive).
-                if (this.__mamQueries.get(queryId) !== entry) {
+                if (this.__mamQueries.get(iqId) !== entry) {
                     return;
                 }
-                this.__mamQueries.delete(queryId);
+                this.__mamQueries.delete(iqId);
                 const object: ActivityObject = { type: "mam" };
                 if (entry.queryId !== undefined) {
                     object.queryId = entry.queryId;
                 }
-                this.log.debug(`MAM query ${queryId} timed out`);
-                this.__emitMamCompletion(entry, object, "MAM query timed out");
-            }, MAM_QUERY_TIMEOUT_MS);
-            this.__mamQueries.set(queryId, entry);
+                this.log.warn(
+                    `MAM query ${iqId} timed out after ${MAM_QUERY_TIMEOUT_MS}ms for ${target?.id ?? entry.archive ?? "(unknown archive)"}`,
+                );
+                this.sendToClient(
+                    mamCompletion(entry, object, {
+                        error: "MAM query timed out",
+                    }),
+                );
+            };
+            // An idle timeout: `notifyMamMessage` re-arms it on every matching
+            // result, so a slow page that keeps streaming is not cut off mid-way
+            // (which would drop the real `<fin>` and its paging cursor).
+            entry.timer = setTimeout(onTimeout, MAM_QUERY_TIMEOUT_MS);
+            entry.resetTimer = () => {
+                clearTimeout(entry.timer);
+                entry.timer = setTimeout(onTimeout, MAM_QUERY_TIMEOUT_MS);
+            };
+            this.__mamQueries.set(iqId, entry);
             this.log.debug(
-                `sending MAM query ${queryId} from ${job.actor.id} for ${target?.id}`,
+                `sending MAM query ${iqId} from ${job.actor.id} for ${target?.id}`,
             );
 
             this.__client
                 .send(
                     this.__xml(
                         "iq",
-                        { id: queryId, type: "set", from: job.actor.id, to },
+                        { id: iqId, type: "set", from: job.actor.id, to },
                         this.__xml(
                             "query",
-                            { xmlns: "urn:xmpp:mam:2", queryid: queryId },
+                            { xmlns: "urn:xmpp:mam:2", queryid: iqId },
                             form,
                             rsm,
                         ),
@@ -918,7 +941,7 @@ export default class XMPP implements PersistentPlatformInterface {
                 .then(() => done())
                 .catch((err: unknown) => {
                     clearTimeout(entry.timer);
-                    this.__mamQueries.delete(queryId);
+                    this.__mamQueries.delete(iqId);
                     done(toError(err));
                 });
         } else {
@@ -942,34 +965,6 @@ export default class XMPP implements PersistentPlatformInterface {
                 .then(() => done())
                 .catch(done);
         }
-    }
-
-    /**
-     * Emit a MAM query completion (or error) for a registered query entry.
-     * Used by the per-query timeout; mirrors IncomingHandlers' fin/error shape.
-     */
-    private __emitMamCompletion(
-        entry: XmppMamQuery,
-        object: ActivityObject,
-        error?: string,
-    ): void {
-        const activity: ActivityStream & { error?: string } = {
-            "@context": buildCanonicalContext(this.schema.contextUrl),
-            type: "query",
-            actor: entry.target ?? {
-                id: entry.archive ?? "",
-                type: "person",
-            },
-            target: {
-                id: this.__bareJid ?? entry.archive ?? "",
-                type: "person",
-            },
-            object,
-        };
-        if (error) {
-            activity.error = error;
-        }
-        this.sendToClient(activity);
     }
 
     /**

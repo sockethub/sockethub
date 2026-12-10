@@ -130,9 +130,9 @@ export const stanzas: Array<
     ],
     [
         "message",
-        `<message from="radical@example.org/thinkpad" to="user@jabber.org" type="chat" id="purple9840c15f" xmlns:stream="http://etherx.jabber.org/streams">
+        `<message from="radical@example.org/thinkpad" to="user@example.org" type="chat" id="purple9840c15f" xmlns:stream="http://etherx.jabber.org/streams">
        <active xmlns="http://jabber.org/protocol/chatstates" />
-       <stanza-id xmlns="urn:xmpp:sid:0" id="123456789" />
+       <stanza-id xmlns="urn:xmpp:sid:0" id="123456789" by="user@example.org" />
        <body>ohai</body>
      </message>`,
         {
@@ -143,7 +143,7 @@ export const stanzas: Array<
             ],
             type: "send",
             actor: { type: "person", id: "radical@example.org/thinkpad" },
-            target: { type: "person", id: "user@jabber.org" },
+            target: { type: "person", id: "user@example.org" },
             object: {
                 type: "message",
                 content: "ohai",
@@ -154,9 +154,9 @@ export const stanzas: Array<
     ],
     [
         "message with delay (e.g. offline message)",
-        `<message from="radical@example.org/thinkpad" to="user@jabber.org" type="chat" id="purple9840c15f" xmlns:stream="http://etherx.jabber.org/streams">
+        `<message from="radical@example.org/thinkpad" to="user@example.org" type="chat" id="purple9840c15f" xmlns:stream="http://etherx.jabber.org/streams">
        <active xmlns="http://jabber.org/protocol/chatstates" />
-       <stanza-id xmlns="urn:xmpp:sid:0" id="123456789" />
+       <stanza-id xmlns="urn:xmpp:sid:0" id="123456789" by="user@example.org" />
        <delay xmlns="urn:xmpp:delay" from="jabber.org" stamp="2021-04-17T18:50:25Z">Offline Storage</delay>
        <body>ohai</body>
      </message>`,
@@ -169,7 +169,7 @@ export const stanzas: Array<
             type: "send",
             published: "2021-04-17T18:50:25.000Z",
             actor: { type: "person", id: "radical@example.org/thinkpad" },
-            target: { type: "person", id: "user@jabber.org" },
+            target: { type: "person", id: "user@example.org" },
             object: {
                 type: "message",
                 content: "ohai",
@@ -180,9 +180,9 @@ export const stanzas: Array<
     ],
     [
         "message correction (XEP-0308)",
-        `<message from="radical@example.org/thinkpad" to="user@jabber.org" type="chat" id="purple9840c15f" xmlns:stream="http://etherx.jabber.org/streams">
+        `<message from="radical@example.org/thinkpad" to="user@example.org" type="chat" id="purple9840c15f" xmlns:stream="http://etherx.jabber.org/streams">
        <active xmlns="http://jabber.org/protocol/chatstates" />
-       <stanza-id xmlns="urn:xmpp:sid:0" id="123456789" />
+       <stanza-id xmlns="urn:xmpp:sid:0" id="123456789" by="user@example.org" />
        <replace id="purple1234c15f" />
        <body>oh hey</body>
      </message>`,
@@ -194,7 +194,7 @@ export const stanzas: Array<
             ],
             type: "send",
             actor: { type: "person", id: "radical@example.org/thinkpad" },
-            target: { type: "person", id: "user@jabber.org" },
+            target: { type: "person", id: "user@example.org" },
             object: {
                 type: "message",
                 content: "oh hey",
@@ -207,7 +207,7 @@ export const stanzas: Array<
     [
         "group message",
         `<message from='coven@chat.shakespeare.lit/thirdwitch' id='hysf1v37' to='crone1@shakespeare.lit/desktop' type='groupchat'>
-       <stanza-id id="123456789" />
+       <stanza-id id="123456789" by="coven@chat.shakespeare.lit" />
        <body>Thrice the brinded cat hath mew'd.</body>
      </message>`,
         {
@@ -728,6 +728,30 @@ export const stanzas: Array<
             mam: [
                 {
                     id: "mam_test3",
+                    target: { id: "room@conference.example.org", type: "room" },
+                    archive: "room@conference.example.org",
+                },
+            ],
+        },
+    ],
+    [
+        "mam fin with stable results",
+        `<iq from="room@conference.example.org" to="user@example.org" type="result" id="mam_stable"><fin xmlns="urn:xmpp:mam:2" complete="true" stable="true"/></iq>`,
+        {
+            "@context": [
+                "https://www.w3.org/ns/activitystreams",
+                "https://sockethub.org/ns/context/v1.jsonld",
+                "https://sockethub.org/ns/context/platform/xmpp/v1.jsonld",
+            ],
+            type: "query",
+            actor: { type: "room", id: "room@conference.example.org" },
+            target: { type: "person", id: "user@example.org" },
+            object: { type: "mam", complete: true, stable: true },
+        },
+        {
+            mam: [
+                {
+                    id: "mam_stable",
                     target: { id: "room@conference.example.org", type: "room" },
                     archive: "room@conference.example.org",
                 },

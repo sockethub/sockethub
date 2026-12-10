@@ -5,7 +5,7 @@ import type {
 } from "@sockethub/schemas";
 import { buildCanonicalContext } from "@sockethub/schemas";
 import type { XmppElement } from "@xmpp/client";
-
+import { mamCompletion } from "./mam-completion.js";
 import { PlatformSchema } from "./schema.js";
 import type { XmppHandlerSession, XmppMamQuery } from "./types.js";
 import { utils } from "./utils.js";
@@ -224,7 +224,14 @@ export class IncomingHandlers {
             content: message,
         };
 
-        const messageStanzaId = getMessageStanzaId(stanza);
+        // XEP-0359: a `<stanza-id>` is only trustworthy when its `by` is the
+        // entity the stanza is archived by — the room for group chat, the
+        // account's own server otherwise. Selecting by `by` keeps a live
+        // message's id equal to the id the archive later reports for it, so
+        // clients can dedupe the two.
+        const stanzaIdBy =
+            type === "room" ? from.split("/")[0] : this.session?.__bareJid;
+        const messageStanzaId = getMessageStanzaId(stanza, stanzaIdBy);
         if (messageStanzaId) {
             object["xmpp:stanza-id"] = messageStanzaId;
         }
@@ -480,6 +487,11 @@ export class IncomingHandlers {
             return;
         }
 
+        // A matching result proves the server is still streaming this page, so
+        // re-arm the idle timeout: a slow page must not be cut off mid-stream
+        // (which would drop the real `<fin>` and its paging cursor).
+        entry.resetTimer?.();
+
         const forwarded = result.getChild("forwarded");
         const inner = forwarded?.getChild("message");
         if (!forwarded || !inner) {
@@ -496,7 +508,7 @@ export class IncomingHandlers {
         // queried target; for a whole-archive query, derive it from the archived
         // message — a groupchat message belongs to its room, a 1:1 message to
         // the peer (the inner `to` when we sent it, otherwise the sender).
-        let target: { id: string; type: string };
+        let target: ActivityActor;
         if (entry.target) {
             target = entry.target;
         } else if (inner.attrs.type === "groupchat") {
@@ -590,6 +602,12 @@ export class IncomingHandlers {
             complete:
                 fin?.attrs.complete === "true" || fin?.attrs.complete === "1",
         };
+        // XEP-0313 §4.3.2: `<fin stable='true'/>` marks the results as stable
+        // (safe to cache long-term); forward it so the client can honour that.
+        if (fin?.attrs.stable !== undefined) {
+            object.stable =
+                fin.attrs.stable === "true" || fin.attrs.stable === "1";
+        }
         // Echo the client's correlation token so it can match this completion.
         if (entry.queryId !== undefined) {
             object.queryId = entry.queryId;
@@ -616,16 +634,9 @@ export class IncomingHandlers {
         }
 
         this.session?.log.debug(`MAM query ${queryId} finished`);
-        this.session?.sendToClient({
-            "@context": XMPP_CONTEXT,
-            type: "query",
-            actor: entry.target ?? {
-                id: entry.archive ?? "",
-                type: "person",
-            },
-            target: { id: stanza.attrs.to ?? "", type: "person" },
-            object,
-        });
+        this.session?.sendToClient(
+            mamCompletion(entry, object, { targetId: stanza.attrs.to }),
+        );
     }
 
     /**
@@ -655,18 +666,18 @@ export class IncomingHandlers {
         if (entry.queryId !== undefined) {
             object.queryId = entry.queryId;
         }
-        this.session?.log.debug(`MAM query ${queryId} failed`);
-        this.session?.sendToClient({
-            "@context": XMPP_CONTEXT,
-            type: "query",
-            actor: entry.target ?? {
-                id: entry.archive ?? "",
-                type: "person",
-            },
-            target: { id: stanza.attrs.to ?? "", type: "person" },
-            object,
-            error: error ? error.toString() : stanza.toString(),
-        });
+        const condition =
+            error?.children.find((c): c is XmppElement => typeof c !== "string")
+                ?.name ?? "unknown";
+        this.session?.log.warn(
+            `MAM query ${queryId} failed for ${entry.target?.id ?? entry.archive ?? "(unknown archive)"}: ${condition}`,
+        );
+        this.session?.sendToClient(
+            mamCompletion(entry, object, {
+                targetId: stanza.attrs.to,
+                error: error ? error.toString() : stanza.toString(),
+            }),
+        );
     }
 
     online(): void {

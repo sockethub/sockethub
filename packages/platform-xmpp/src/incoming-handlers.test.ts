@@ -713,6 +713,28 @@ describe("Incoming handlers", () => {
         const register = (id: string, entry: Record<string, unknown>) =>
             ih.session?.__mamQueries.set(id, entry as never);
 
+        test("re-arms the idle timeout on each matching result", () => {
+            const resetTimer = sinon.fake();
+            register("mam_idle", { ...roomEntry(), resetTimer });
+            ih.stanza(
+                parse(
+                    `<message to="user@example.org" from="room@conference.example.org"><result xmlns="urn:xmpp:mam:2" queryid="mam_idle" id="arch-1"><forwarded xmlns="urn:xmpp:forward:0"><message from="room@conference.example.org/alice" type="groupchat" id="m1"><body>hi</body></message></forwarded></result></message>`,
+                ),
+            );
+            sinon.assert.calledOnce(resetTimer);
+        });
+
+        test("does not re-arm the timeout for a result from another archive", () => {
+            const resetTimer = sinon.fake();
+            register("mam_idle_bad", { ...roomEntry(), resetTimer });
+            ih.stanza(
+                parse(
+                    `<message to="user@example.org" from="mallory@example.org"><result xmlns="urn:xmpp:mam:2" queryid="mam_idle_bad" id="arch-1"><forwarded xmlns="urn:xmpp:forward:0"><message from="room@conference.example.org/alice" type="groupchat" id="m1"><body>hi</body></message></forwarded></result></message>`,
+                ),
+            );
+            sinon.assert.notCalled(resetTimer);
+        });
+
         test("accepts a result whose archive differs only in case", () => {
             register("mam_case", roomEntry());
             ih.stanza(
@@ -862,6 +884,49 @@ describe("Incoming handlers", () => {
             const object = sendToClient.getCall(0).args[0].object;
             expect(object.count).toBeUndefined();
             expect(object.first).toEqual("a");
+        });
+    });
+
+    describe("Live stanza-id selection (XEP-0359)", () => {
+        let ih: IncomingHandlers;
+        let sendToClient: ReturnType<typeof sinon.fake>;
+
+        beforeEach(() => {
+            sendToClient = sinon.fake();
+            ih = new IncomingHandlers(makeSession({ sendToClient }));
+        });
+
+        test("selects the account's own stanza-id for a 1:1 message", () => {
+            ih.stanza(
+                parse(
+                    `<message from="radical@example.org/thinkpad" to="user@example.org" type="chat" id="m1"><stanza-id xmlns="urn:xmpp:sid:0" id="foreign" by="elsewhere.example"/><stanza-id xmlns="urn:xmpp:sid:0" id="own" by="user@example.org"/><body>hi</body></message>`,
+                ),
+            );
+            expect(
+                sendToClient.getCall(0).args[0].object["xmpp:stanza-id"],
+            ).toEqual("own");
+        });
+
+        test("selects the room's stanza-id for a groupchat message", () => {
+            ih.stanza(
+                parse(
+                    `<message from="room@conference.example.org/alice" to="user@example.org/desktop" type="groupchat" id="m1"><stanza-id xmlns="urn:xmpp:sid:0" id="foreign" by="elsewhere.example"/><stanza-id xmlns="urn:xmpp:sid:0" id="room" by="room@conference.example.org"/><body>hi</body></message>`,
+                ),
+            );
+            expect(
+                sendToClient.getCall(0).args[0].object["xmpp:stanza-id"],
+            ).toEqual("room");
+        });
+
+        test("omits a stanza-id whose by matches neither the room nor the account", () => {
+            ih.stanza(
+                parse(
+                    `<message from="radical@example.org/thinkpad" to="user@example.org" type="chat" id="m1"><stanza-id xmlns="urn:xmpp:sid:0" id="foreign" by="elsewhere.example"/><body>hi</body></message>`,
+                ),
+            );
+            expect(
+                sendToClient.getCall(0).args[0].object["xmpp:stanza-id"],
+            ).toBeUndefined();
         });
     });
 });
