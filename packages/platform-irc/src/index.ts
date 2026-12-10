@@ -88,7 +88,7 @@ export class IRC implements PersistentPlatformInterface {
             session: this.session,
             jobs: this.jobs,
             updateActor: (credentials) => this.updateActor(credentials),
-            prepareActorUpdate: () => this.prepareActorUpdate,
+            prepareActorUpdate: () => this.prepareActorUpdate?.bind(this),
         });
         this.incoming = new IrcIncoming({
             log: this.log,
