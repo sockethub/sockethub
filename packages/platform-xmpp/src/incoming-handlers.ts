@@ -5,9 +5,9 @@ import type {
 } from "@sockethub/schemas";
 import { buildCanonicalContext } from "@sockethub/schemas";
 import type { XmppElement } from "@xmpp/client";
-
+import { mamCompletion } from "./mam-completion.js";
 import { PlatformSchema } from "./schema.js";
-import type { XmppHandlerSession } from "./types.js";
+import type { XmppHandlerSession, XmppMamQuery } from "./types.js";
 import { utils } from "./utils.js";
 
 const XMPP_CONTEXT = buildCanonicalContext(PlatformSchema.contextUrl);
@@ -40,13 +40,20 @@ function getMessageId(stanza: XmppElement): string | null {
     }
 }
 
-function getMessageStanzaId(stanza: XmppElement): string | null {
+function getMessageStanzaId(stanza: XmppElement, by?: string): string | null {
     try {
-        const stanzaId = stanza.children.find(
+        const stanzaIds = stanza.children.filter(
             (c): c is XmppElement =>
                 typeof c !== "string" && c.name === "stanza-id",
         );
-        return stanzaId?.attrs.id ?? null;
+        if (by) {
+            // Prefer a stanza-id the queried archive itself assigned.
+            const match = stanzaIds.find(
+                (c) => (c.attrs.by ?? "").toLowerCase() === by.toLowerCase(),
+            );
+            return match?.attrs.id ?? null;
+        }
+        return stanzaIds[0]?.attrs.id ?? null;
     } catch (_e) {
         return null;
     }
@@ -62,6 +69,17 @@ function getMessageReplaceId(stanza: XmppElement): string | null {
     } catch (_e) {
         return null;
     }
+}
+
+/**
+ * Whether a `<message>` stanza is an XEP-0313 MAM result envelope. The real
+ * message is nested in a `<result><forwarded>` child; the outer envelope only
+ * carries the archive id and the `queryid` used to correlate it.
+ */
+function isMamResult(stanza: XmppElement): boolean {
+    const result = stanza.getChild("result");
+    const xmlns = result?.attrs.xmlns;
+    return typeof xmlns === "string" && xmlns.startsWith("urn:xmpp:mam");
 }
 
 function getPresence(stanza: XmppElement): string {
@@ -206,7 +224,14 @@ export class IncomingHandlers {
             content: message,
         };
 
-        const messageStanzaId = getMessageStanzaId(stanza);
+        // XEP-0359: a `<stanza-id>` is only trustworthy when its `by` is the
+        // entity the stanza is archived by — the room for group chat, the
+        // account's own bare JID otherwise. Selecting by `by` keeps a live
+        // message's id equal to the id the archive later reports for it, so
+        // clients can dedupe the two.
+        const stanzaIdBy =
+            type === "room" ? from.split("/")[0] : this.session?.__bareJid;
+        const messageStanzaId = getMessageStanzaId(stanza, stanzaIdBy);
         if (messageStanzaId) {
             object["xmpp:stanza-id"] = messageStanzaId;
         }
@@ -407,6 +432,254 @@ export class IncomingHandlers {
         });
     }
 
+    /**
+     * Whether a stanza comes from the archive entity a MAM query was addressed
+     * to (see `XmppMamQuery.archive`). XEP-0313 results and completions are only
+     * trusted when this holds, so a peer who messages the connected account
+     * cannot inject forged historical messages (the server stamps `from`).
+     *
+     * A user's own archive may legitimately omit `from` (RFC 6120 §8.1.2.1 rule
+     * 3, as shown in the XEP-0313 examples); rule 4 means an omitted `from` can
+     * only come from the account's own server, never a peer or a room occupant.
+     */
+    private __isFromArchive(stanza: XmppElement, entry: XmppMamQuery): boolean {
+        if (!entry.archive) {
+            return false;
+        }
+        // `entry.archive` is stored lowercased; compare case-insensitively
+        // (RFC 7622: bare JIDs are case-insensitive) so a server that replies
+        // with different casing does not drop every result.
+        if (stanza.attrs.from === undefined) {
+            return entry.archive === this.session?.__bareJid?.toLowerCase();
+        }
+        return stanza.attrs.from.toLowerCase() === entry.archive;
+    }
+
+    /**
+     * A streamed XEP-0313 MAM result: one archived message wrapped in a
+     * `<result><forwarded>` envelope. Emitted as a `send` activity so it maps
+     * onto the same shape as the live message path.
+     */
+    notifyMamMessage(stanza: XmppElement): void {
+        const result = stanza.getChild("result");
+        if (!result) {
+            return;
+        }
+        // XEP-0313 §8.2: a result must carry a `queryid` matching an open query;
+        // anything else is unsolicited and disregarded. Conformant servers MUST
+        // echo the queryid the client sent (we always send one).
+        const queryId = result.attrs.queryid ?? "";
+        const entry = this.session?.__mamQueries.get(queryId);
+        if (!entry) {
+            this.session?.log.debug(
+                `ignoring MAM result for unknown query ${queryId}`,
+            );
+            return;
+        }
+        // XEP-0313 §4/§8.2: only accept results from the queried archive. A peer
+        // who messages the account cannot forge the server-stamped outer `from`,
+        // so this blocks injected/forged historical messages (and room
+        // occupants, whose `from` is `<room>/<nick>` rather than the room JID).
+        if (!this.__isFromArchive(stanza, entry)) {
+            this.session?.log.warn(
+                `ignoring MAM result from ${stanza.attrs.from ?? "unknown sender"}; expected the queried archive ${entry.archive ?? "(unknown)"}`,
+            );
+            return;
+        }
+
+        // A matching result proves the server is still streaming this page, so
+        // re-arm the idle timeout: a slow page must not be cut off mid-stream
+        // (which would drop the real `<fin>` and its paging cursor).
+        entry.resetTimer?.();
+
+        const forwarded = result.getChild("forwarded");
+        const inner = forwarded?.getChild("message");
+        if (!forwarded || !inner) {
+            return;
+        }
+        const body = getMessageBody(inner);
+        if (!body) {
+            return;
+        }
+
+        const from = inner.attrs.from ?? "";
+
+        // The conversation the result belongs to: for a recorded query it is the
+        // queried target; for a whole-archive query, derive it from the archived
+        // message — a groupchat message belongs to its room, a 1:1 message to
+        // the peer (the inner `to` when we sent it, otherwise the sender).
+        let target: ActivityActor;
+        if (entry.target) {
+            target = entry.target;
+        } else if (inner.attrs.type === "groupchat") {
+            target = { id: from.split("/")[0], type: "room" };
+        } else {
+            const selfSent =
+                from.toLowerCase().split("/")[0] ===
+                this.session?.__bareJid?.toLowerCase();
+            target = {
+                id: (selfSent ? (inner.attrs.to ?? "") : from).split("/")[0],
+                type: "person",
+            };
+        }
+
+        const actor: ActivityActor = { type: "person", id: from };
+        if (target.type === "room") {
+            actor.name = from.split("/")[1];
+        }
+
+        const messageId = getMessageId(inner);
+        const object: ActivityObject = {
+            type: "message",
+            ...(messageId !== null && { id: messageId }),
+            content: body,
+        };
+        // XEP-0359 stanza-id: prefer the id assigned by the answering archive
+        // (the `<result id>`, which the completion's first/last refer to), then a
+        // `<stanza-id>` from that archive.
+        const messageStanzaId =
+            result.attrs.id ?? getMessageStanzaId(inner, entry.archive);
+        if (messageStanzaId) {
+            object["xmpp:stanza-id"] = messageStanzaId;
+        }
+        // Mark the result as archived (its presence separates it from live
+        // traffic) and echo the client's correlation token.
+        object["xmpp:mam"] =
+            entry.queryId !== undefined ? { queryId: entry.queryId } : {};
+        const messageReplaceId = getMessageReplaceId(inner);
+        if (messageReplaceId) {
+            object["xmpp:replace"] = { id: messageReplaceId };
+        }
+
+        const activity: ActivityStream & { published?: string } = {
+            "@context": XMPP_CONTEXT,
+            type: "send",
+            actor,
+            target,
+            object,
+        };
+
+        // XEP-0313 §4.2: the <forwarded><delay> stamp is the archive receipt
+        // time and the authoritative MAM timestamp; the archived message's own
+        // delay (if any) is only a fallback.
+        const stamp =
+            getMessageTimestamp(forwarded) ?? getMessageTimestamp(inner);
+        if (stamp) {
+            const parsedTimestamp = new Date(stamp);
+            if (!Number.isNaN(parsedTimestamp.getTime())) {
+                activity.published = parsedTimestamp.toISOString();
+            }
+        }
+
+        this.session?.sendToClient(activity);
+    }
+
+    /**
+     * The `<fin>` completion of a MAM query, carrying XEP-0059 RSM paging data.
+     */
+    notifyMamFin(stanza: XmppElement): void {
+        const queryId = stanza.attrs.id ?? "";
+        const entry = this.session?.__mamQueries.get(queryId);
+        if (!entry) {
+            this.session?.log.debug(
+                `ignoring MAM completion for unknown query ${queryId}`,
+            );
+            return;
+        }
+        if (!this.__isFromArchive(stanza, entry)) {
+            this.session?.log.warn(
+                `ignoring MAM completion for query ${queryId} from ${stanza.attrs.from ?? "unknown sender"}; expected the queried archive ${entry.archive ?? "(unknown)"}`,
+            );
+            return;
+        }
+        clearTimeout(entry.timer);
+        this.session?.__mamQueries.delete(queryId);
+
+        const fin = stanza.getChild("fin");
+        const object: ActivityObject = {
+            type: "mam",
+            // XML booleans: "true" or "1".
+            complete:
+                fin?.attrs.complete === "true" || fin?.attrs.complete === "1",
+        };
+        // XEP-0313 §4.3.2: a `<fin>` without a `stable` attribute means the
+        // results ARE stable (only `stable='false'` says not to cache them
+        // long-term), so always report it rather than leaving it as "unknown".
+        object.stable = !(
+            fin?.attrs.stable === "false" || fin?.attrs.stable === "0"
+        );
+        // Echo the client's correlation token so it can match this completion.
+        if (entry.queryId !== undefined) {
+            object.queryId = entry.queryId;
+        }
+        const set = fin?.getChild("set");
+        if (set) {
+            const count = set.getChildText("count");
+            if (count != null && count !== "") {
+                // A non-numeric count must not fail the responses schema, which
+                // would drop the whole completion.
+                const parsedCount = Number(count);
+                if (Number.isInteger(parsedCount) && parsedCount >= 0) {
+                    object.count = parsedCount;
+                }
+            }
+            const first = set.getChildText("first");
+            if (first) {
+                object.first = first;
+            }
+            const last = set.getChildText("last");
+            if (last) {
+                object.last = last;
+            }
+        }
+
+        this.session?.log.debug(`MAM query ${queryId} finished`);
+        this.session?.sendToClient(
+            mamCompletion(entry, object, { targetId: stanza.attrs.to }),
+        );
+    }
+
+    /**
+     * A MAM IQ error (e.g. the server does not support MAM, or RSM paging with
+     * an empty `<before/>` is unsupported).
+     */
+    notifyMamError(stanza: XmppElement): void {
+        const queryId = stanza.attrs.id ?? "";
+        const entry = this.session?.__mamQueries.get(queryId);
+        if (!entry) {
+            this.session?.log.debug(
+                `ignoring MAM error for unknown query ${queryId}`,
+            );
+            return;
+        }
+        if (!this.__isFromArchive(stanza, entry)) {
+            this.session?.log.warn(
+                `ignoring MAM error for query ${queryId} from ${stanza.attrs.from ?? "unknown sender"}; expected the queried archive ${entry.archive ?? "(unknown)"}`,
+            );
+            return;
+        }
+        clearTimeout(entry.timer);
+        this.session?.__mamQueries.delete(queryId);
+
+        const error = stanza.getChild("error");
+        const object: ActivityObject = { type: "mam" };
+        if (entry.queryId !== undefined) {
+            object.queryId = entry.queryId;
+        }
+        const condition =
+            error?.children.find((c): c is XmppElement => typeof c !== "string")
+                ?.name ?? "unknown";
+        this.session?.log.warn(
+            `MAM query ${queryId} failed for ${entry.target?.id ?? entry.archive ?? "(unknown archive)"}: ${condition}`,
+        );
+        this.session?.sendToClient(
+            mamCompletion(entry, object, {
+                targetId: stanza.attrs.to,
+                error: error ? error.toString() : stanza.toString(),
+            }),
+        );
+    }
+
     online(): void {
         this.session?.log.debug("online");
     }
@@ -417,9 +690,27 @@ export class IncomingHandlers {
                 this.notifyRoomInfoError(stanza);
                 return;
             }
+            if (stanza.is("iq") && stanza.attrs.id?.startsWith("mam_")) {
+                this.notifyMamError(stanza);
+                return;
+            }
             this.notifyError(stanza);
         } else if (stanza.is("message")) {
-            this.notifyChatMessage(stanza);
+            // Only route to the MAM path when the result envelope names an open
+            // query, so a live message carrying a stray MAM `<result>` child is
+            // still delivered (routing must not depend on sender-controlled
+            // children).
+            const result = stanza.getChild("result");
+            const queryId = result?.attrs.queryid;
+            if (
+                isMamResult(stanza) &&
+                queryId &&
+                this.session?.__mamQueries.has(queryId)
+            ) {
+                this.notifyMamMessage(stanza);
+            } else {
+                this.notifyChatMessage(stanza);
+            }
         } else if (stanza.is("presence") && stanza.attrs.type === "subscribe") {
             this.subscribe(
                 { id: this.session?.__bareJid ?? "", type: "person" },
@@ -453,6 +744,15 @@ export class IncomingHandlers {
             ) {
                 this.session?.log.debug("got room info response");
                 this.notifyRoomInfo(stanza);
+                return;
+            }
+
+            if (
+                stanza.attrs.type === "result" &&
+                stanza.attrs.id?.startsWith("mam_")
+            ) {
+                this.session?.log.debug("got MAM fin response");
+                this.notifyMamFin(stanza);
                 return;
             }
 

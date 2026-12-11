@@ -19,7 +19,8 @@ updates through ActivityStreams messages.
 * **request-friend** - Send a contact/buddy request
 * **remove-friend** - Remove a contact from the roster
 * **make-friend** - Accept a contact request
-* **query** - Query room attendance and room information via service discovery
+* **query** - Query room attendance and room information (service discovery),
+  and fetch server-side chat history (MAM)
 
 ## Authentication
 
@@ -121,6 +122,11 @@ non-recoverable connection error.
   }
 }
 ```
+
+Whenever the client reconnects after its initial connection — the initial one is
+reported via the `connect` job callback — the platform emits a `connect` activity
+with `object.status` `online`. A client uses it to re-join its rooms and backfill
+what it missed while disconnected (a reconnect drops the room membership).
 
 ### Send Message Example
 
@@ -270,6 +276,122 @@ non-recoverable connection error.
 }
 ```
 
+### Query Chat History (MAM)
+
+Requests server-side chat history with
+[XEP-0313 Message Archive Management](https://xmpp.org/extensions/xep-0313.html).
+`target` is the room, or the peer JID for a 1:1 conversation (the query is sent to
+your own archive with the peer as the `with` filter). Issue the query again with
+`before` to page backwards through history.
+
+```javascript
+{
+  type: "query",
+  "@context": sc.contextFor("xmpp"),
+  actor: {
+    id: "user@example.org/web",
+    type: "person"
+  },
+  target: {
+    id: "room@conference.example.org",
+    type: "room"
+  },
+  object: {
+    type: "mam",
+    max: 50,
+    before: true
+  }
+}
+```
+
+Each archived message is delivered as a `send` activity — the same shape as a live
+message, with `published` set from the archive timestamp, `object["xmpp:stanza-id"]`
+carrying the [XEP-0359](https://xmpp.org/extensions/xep-0359.html) id (the answering
+archive's `<result id>`, or a `<stanza-id>` from that archive), and
+`object["xmpp:mam"]` marking it as an archived result (see below). `target` is the
+room for a room query, or the peer's bare JID for a 1:1 query. Archived entries
+without a `<body>` (chat states, receipts, …) are skipped.
+
+A live message's `object["xmpp:stanza-id"]` is selected the same way — the
+`<stanza-id>` whose `by` is the room (group chat) or the account's own bare JID (1:1) —
+so a live message and its later archived copy carry the same id and can be
+deduplicated.
+
+```javascript
+{
+  type: "send",
+  "@context": sc.contextFor("xmpp"),
+  actor: {
+    id: "room@conference.example.org/alice",
+    type: "person",
+    name: "alice"
+  },
+  target: {
+    id: "room@conference.example.org",
+    type: "room"
+  },
+  published: "2023-01-02T03:04:05.000Z",
+  object: {
+    type: "message",
+    content: "hello world",
+    id: "msg-1",
+    "xmpp:stanza-id": "sid-1",
+    "xmpp:mam": {}
+  }
+}
+```
+
+An archived result carries `object["xmpp:mam"]`; its presence is what distinguishes an
+archived message from live traffic. Sockethub delivers a platform's emissions to every
+session on the instance, and `published` is also set on delayed live messages, so a
+client must rely on this marker. When the query supplied `object.queryId`, it is echoed
+as `xmpp:mam.queryId`, letting a session ignore results for a query it did not issue.
+The same `queryId` is echoed on the completion and the error.
+
+When the query finishes, a `query` activity with `object.type` `mam` reports the
+paging state from the XEP-0059 response set. `complete: false` means more pages are
+available; request the next page with `object.before` set to the previous page's
+`first` id.
+
+```javascript
+{
+  type: "query",
+  "@context": sc.contextFor("xmpp"),
+  actor: {
+    id: "room@conference.example.org",
+    type: "room"
+  },
+  target: {
+    id: "user@example.org/web",
+    type: "person"
+  },
+  object: {
+    type: "mam",
+    complete: true,
+    stable: true,
+    count: 120,
+    first: "sid-1",
+    last: "sid-50"
+  }
+}
+```
+
+Query object fields: `max` (page size), `start` and `end` (ISO 8601 bounds),
+`before` (an RSM id, or `true` for the most recent page), `after` (an RSM id),
+`with` (the peer bare JID for 1:1 history, derived from `target` when omitted, or an
+occupant/publisher filter — `<room>/<nick>` — on a room query, or a localpart-less
+component/gateway JID), and `queryId` (an optional client correlation token, echoed on
+every result and the completion). A query with neither `target` nor `with` returns the
+whole account archive; each result then derives its conversation from the archived
+message (a `groupchat` message belongs to its room, a 1:1 message to the peer). The
+`<fin>` completion always carries `stable` (XEP-0313 §4.3.2): `true` unless the server
+sent `<fin stable='false'/>`, which marks the results as not safe to cache long-term
+(error and timeout completions have no `stable`). A server error — for example when it
+does not support MAM — is delivered as the same completion activity with an `error`
+field. A query the server never answers is closed after 30 seconds *of inactivity* with
+an error completion; the timeout restarts on every matching result, so a slow page that
+keeps streaming is not cut off mid-way.
+
 ### Disconnect Example
 
 ```javascript
@@ -299,6 +421,10 @@ non-recoverable connection error.
   }
 }
 ```
+
+Pass `object: { type: "join", history: false }` to skip the room's discussion
+history (XEP-0045 §7.2.14, sent as `<history maxchars="0"/>`) — useful when the
+client backfills history from MAM and its own cache.
 
 ### Request Friend Example
 
@@ -346,6 +472,7 @@ activity carries this account's bare JID in `target.id`.
 
 * **Instant messaging**: Send and receive one-on-one messages
 * **Multi-user chat**: Join and participate in chat rooms (MUCs)
+* **Chat history**: Fetch server-side message archives (XEP-0313 MAM)
 * **Contact management**: Add, remove, and manage contact lists
 * **Presence**: Handle online/offline status and presence updates
 * **Authentication**: Support for various XMPP authentication methods

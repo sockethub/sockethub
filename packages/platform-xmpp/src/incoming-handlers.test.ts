@@ -16,6 +16,7 @@ function makeSession(overrides: Partial<XmppHandlerSession> = {}): XmppHandlerSe
         sendToClient: sinon.fake(),
         log: { debug: sinon.fake(), error: sinon.fake(), warn: sinon.fake(), info: sinon.fake() },
         __knownRooms: new Set(),
+        __mamQueries: new Map(),
         __bareJid: "user@example.org",
         actor: undefined,
         connection: undefined,
@@ -40,7 +41,7 @@ describe("Incoming handlers", () => {
             ih = new IncomingHandlers(makeSession({ sendToClient }));
         });
 
-        stanzas.forEach(([name, stanza, asobject]) => {
+        stanzas.forEach(([name, stanza, asobject, setup]) => {
             test(name, () => {
                 const xmlObj = parse(
                     name === "attendance"
@@ -50,6 +51,14 @@ describe("Incoming handlers", () => {
                         )
                         : stanza,
                 );
+                // MAM results are correlated against an in-flight query.
+                for (const query of setup?.mam ?? []) {
+                    ih.session?.__mamQueries.set(query.id, {
+                        target: query.target,
+                        archive: query.archive,
+                        queryId: query.queryId,
+                    });
+                }
                 ih.stanza(xmlObj);
                 sinon.assert.calledWith(sendToClient, asobject);
             });
@@ -512,6 +521,412 @@ describe("Incoming handlers", () => {
                 }),
             );
             expect(() => ih.close()).not.toThrow();
+        });
+    });
+
+    describe("MAM history queries", () => {
+        let ih: IncomingHandlers;
+        let sendToClient: ReturnType<typeof sinon.fake>;
+
+        beforeEach(() => {
+            sendToClient = sinon.fake();
+            ih = new IncomingHandlers(makeSession({ sendToClient }));
+        });
+
+        test("ignores a streamed result for an unknown query", () => {
+            ih.stanza(
+                parse(
+                    `<message to="user@example.org"><result xmlns="urn:xmpp:mam:2" queryid="mam_unknown" id="a"><forwarded xmlns="urn:xmpp:forward:0"><message from="friend@example.org/phone" type="chat" id="m"><body>hi</body></message></forwarded></result></message>`,
+                ),
+            );
+            sinon.assert.notCalled(sendToClient);
+        });
+
+        test("ignores a streamed result without a queryid", () => {
+            // Conformant servers MUST echo the queryid the client sent; a result
+            // without one is unsolicited (XEP-0313 §8.2), even with a single
+            // query in flight.
+            ih.session?.__mamQueries.set("mam_only", {
+                target: { id: "friend@example.org", type: "person" },
+                archive: "user@example.org",
+            });
+            ih.stanza(
+                parse(
+                    `<message to="user@example.org" from="user@example.org"><result xmlns="urn:xmpp:mam:0" id="a"><forwarded xmlns="urn:xmpp:forward:0"><message from="friend@example.org/phone" type="chat" id="m"><body>hi</body></message></forwarded></result></message>`,
+                ),
+            );
+            sinon.assert.notCalled(sendToClient);
+        });
+
+        test("rejects a streamed result not sent by the queried archive", () => {
+            ih.session?.__mamQueries.set("mam_guard", {
+                target: { id: "room@conference.example.org", type: "room" },
+                archive: "room@conference.example.org",
+            });
+            const forged = (from: string) =>
+                parse(
+                    `<message to="user@example.org" from="${from}"><result xmlns="urn:xmpp:mam:2" queryid="mam_guard" id="a"><forwarded xmlns="urn:xmpp:forward:0"><delay xmlns="urn:xmpp:delay" stamp="2020-01-01T00:00:00Z"/><message xmlns="jabber:client" from="room@conference.example.org/alice" type="groupchat" id="m"><body>forged</body></message></forwarded></result></message>`,
+                );
+
+            // A room occupant's from is `<room>/<nick>`, not the archive entity.
+            ih.stanza(forged("room@conference.example.org/mallory"));
+            // An unrelated peer.
+            ih.stanza(forged("mallory@example.org"));
+
+            sinon.assert.notCalled(sendToClient);
+        });
+
+        test("rejects a streamed result when the query archive is unknown", () => {
+            ih.session?.__mamQueries.set("mam_noarchive", {
+                target: { id: "room@conference.example.org", type: "room" },
+            });
+            ih.stanza(
+                parse(
+                    `<message to="user@example.org" from="room@conference.example.org"><result xmlns="urn:xmpp:mam:2" queryid="mam_noarchive" id="a"><forwarded xmlns="urn:xmpp:forward:0"><message from="room@conference.example.org/alice" type="groupchat" id="m"><body>hi</body></message></forwarded></result></message>`,
+                ),
+            );
+            sinon.assert.notCalled(sendToClient);
+        });
+
+        test("drops the query from the registry once fin arrives", () => {
+            ih.session?.__mamQueries.set("mam_done", {
+                target: { id: "room@conference.example.org", type: "room" },
+                archive: "room@conference.example.org",
+            });
+            ih.stanza(
+                parse(
+                    `<iq from="room@conference.example.org" to="user@example.org" type="result" id="mam_done"><fin xmlns="urn:xmpp:mam:2" complete="true"/></iq>`,
+                ),
+            );
+            expect(ih.session?.__mamQueries.has("mam_done")).toBe(false);
+        });
+
+        test("ignores a MAM completion from a sender that is not the archive", () => {
+            ih.session?.__mamQueries.set("mam_spoof", {
+                target: { id: "room@conference.example.org", type: "room" },
+                archive: "room@conference.example.org",
+            });
+            ih.stanza(
+                parse(
+                    `<iq from="mallory@example.org" to="user@example.org" type="result" id="mam_spoof"><fin xmlns="urn:xmpp:mam:2" complete="true"/></iq>`,
+                ),
+            );
+            sinon.assert.notCalled(sendToClient);
+            expect(ih.session?.__mamQueries.has("mam_spoof")).toBe(true);
+        });
+
+        test("accepts a 1:1 fin whose from attribute is omitted", () => {
+            ih.session?.__mamQueries.set("mam_ownfin", {
+                target: { id: "friend@example.org", type: "person" },
+                archive: "user@example.org",
+            });
+            ih.stanza(
+                parse(
+                    `<iq to="user@example.org" type="result" id="mam_ownfin"><fin xmlns="urn:xmpp:mam:2" complete="true"/></iq>`,
+                ),
+            );
+            sinon.assert.calledOnce(sendToClient);
+            const arg = sendToClient.getCall(0).args[0];
+            expect(arg.type).toEqual("query");
+            expect(arg.object.type).toEqual("mam");
+            expect(ih.session?.__mamQueries.has("mam_ownfin")).toBe(false);
+        });
+
+        test("rejects a room result whose from attribute is omitted", () => {
+            ih.session?.__mamQueries.set("mam_room_nofrom", {
+                target: { id: "room@conference.example.org", type: "room" },
+                archive: "room@conference.example.org",
+            });
+            ih.stanza(
+                parse(
+                    `<message to="user@example.org"><result xmlns="urn:xmpp:mam:2" queryid="mam_room_nofrom" id="a"><forwarded xmlns="urn:xmpp:forward:0"><message from="room@conference.example.org/alice" type="groupchat" id="m"><body>hi</body></message></forwarded></result></message>`,
+                ),
+            );
+            sinon.assert.notCalled(sendToClient);
+        });
+
+        test("rejects a room fin whose from attribute is omitted", () => {
+            ih.session?.__mamQueries.set("mam_room_nofrom_fin", {
+                target: { id: "room@conference.example.org", type: "room" },
+                archive: "room@conference.example.org",
+            });
+            ih.stanza(
+                parse(
+                    `<iq to="user@example.org" type="result" id="mam_room_nofrom_fin"><fin xmlns="urn:xmpp:mam:2" complete="true"/></iq>`,
+                ),
+            );
+            sinon.assert.notCalled(sendToClient);
+            expect(ih.session?.__mamQueries.has("mam_room_nofrom_fin")).toBe(
+                true,
+            );
+        });
+
+        test("attributes a result to the sender when the query recorded no target", () => {
+            ih.session?.__mamQueries.set("mam_notarget_peer", {
+                archive: "user@example.org",
+            });
+            ih.stanza(
+                parse(
+                    `<message to="user@example.org" from="user@example.org"><result xmlns="urn:xmpp:mam:2" queryid="mam_notarget_peer" id="a"><forwarded xmlns="urn:xmpp:forward:0"><message from="friend@example.org/phone" to="user@example.org" type="chat" id="m"><body>hi</body></message></forwarded></result></message>`,
+                ),
+            );
+            sinon.assert.calledOnce(sendToClient);
+            expect(sendToClient.getCall(0).args[0].target).toEqual({
+                id: "friend@example.org",
+                type: "person",
+            });
+        });
+
+        test("attributes our own archived message to the peer (inner to)", () => {
+            ih.session?.__mamQueries.set("mam_notarget_own", {
+                archive: "user@example.org",
+            });
+            ih.stanza(
+                parse(
+                    `<message to="user@example.org" from="user@example.org"><result xmlns="urn:xmpp:mam:2" queryid="mam_notarget_own" id="a"><forwarded xmlns="urn:xmpp:forward:0"><message from="user@example.org/phone" to="friend@example.org" type="chat" id="m"><body>hey</body></message></forwarded></result></message>`,
+                ),
+            );
+            sinon.assert.calledOnce(sendToClient);
+            expect(sendToClient.getCall(0).args[0].target).toEqual({
+                id: "friend@example.org",
+                type: "person",
+            });
+        });
+
+        test("still routes a plain (non-MAM) message normally", () => {
+            ih.stanza(
+                parse(
+                    `<message from="radical@example.org/thinkpad" to="user@example.org" type="chat" id="m1"><body>ohai</body></message>`,
+                ),
+            );
+            sinon.assert.calledOnce(sendToClient);
+            expect(sendToClient.getCall(0).args[0].type).toEqual("send");
+            expect(sendToClient.getCall(0).args[0].object.content).toEqual(
+                "ohai",
+            );
+        });
+
+        const roomEntry = () => ({
+            target: { id: "room@conference.example.org", type: "room" },
+            archive: "room@conference.example.org",
+        });
+        const register = (id: string, entry: Record<string, unknown>) =>
+            ih.session?.__mamQueries.set(id, entry as never);
+
+        test("re-arms the idle timeout on each matching result", () => {
+            const resetTimer = sinon.fake();
+            register("mam_idle", { ...roomEntry(), resetTimer });
+            ih.stanza(
+                parse(
+                    `<message to="user@example.org" from="room@conference.example.org"><result xmlns="urn:xmpp:mam:2" queryid="mam_idle" id="arch-1"><forwarded xmlns="urn:xmpp:forward:0"><message from="room@conference.example.org/alice" type="groupchat" id="m1"><body>hi</body></message></forwarded></result></message>`,
+                ),
+            );
+            sinon.assert.calledOnce(resetTimer);
+        });
+
+        test("does not re-arm the timeout for a result from another archive", () => {
+            const resetTimer = sinon.fake();
+            register("mam_idle_bad", { ...roomEntry(), resetTimer });
+            ih.stanza(
+                parse(
+                    `<message to="user@example.org" from="mallory@example.org"><result xmlns="urn:xmpp:mam:2" queryid="mam_idle_bad" id="arch-1"><forwarded xmlns="urn:xmpp:forward:0"><message from="room@conference.example.org/alice" type="groupchat" id="m1"><body>hi</body></message></forwarded></result></message>`,
+                ),
+            );
+            sinon.assert.notCalled(resetTimer);
+        });
+
+        test("accepts a result whose archive differs only in case", () => {
+            register("mam_case", roomEntry());
+            ih.stanza(
+                parse(
+                    `<message to="user@example.org" from="ROOM@CONFERENCE.EXAMPLE.ORG"><result xmlns="urn:xmpp:mam:2" queryid="mam_case" id="arch-case"><forwarded xmlns="urn:xmpp:forward:0"><message from="room@conference.example.org/alice" type="groupchat" id="mc"><body>hi</body></message></forwarded></result></message>`,
+                ),
+            );
+            sinon.assert.calledOnce(sendToClient);
+        });
+
+        test("prefers the result id over an inner stanza-id", () => {
+            register("mam_sid", roomEntry());
+            ih.stanza(
+                parse(
+                    `<message to="user@example.org" from="room@conference.example.org"><result xmlns="urn:xmpp:mam:2" queryid="mam_sid" id="arch-x"><forwarded xmlns="urn:xmpp:forward:0"><message from="room@conference.example.org/alice" type="groupchat" id="m"><body>hi</body><stanza-id xmlns="urn:xmpp:sid:0" id="other" by="someone@else.example"/></message></forwarded></result></message>`,
+                ),
+            );
+            const object = sendToClient.getCall(0).args[0].object;
+            expect(object["xmpp:stanza-id"]).toEqual("arch-x");
+            expect(object["xmpp:mam"]).toEqual({});
+        });
+
+        test("falls back to a stanza-id from the queried archive", () => {
+            register("mam_by", roomEntry());
+            ih.stanza(
+                parse(
+                    `<message to="user@example.org" from="room@conference.example.org"><result xmlns="urn:xmpp:mam:2" queryid="mam_by"><forwarded xmlns="urn:xmpp:forward:0"><message from="room@conference.example.org/alice" type="groupchat" id="m"><body>hi</body><stanza-id xmlns="urn:xmpp:sid:0" id="mine" by="room@conference.example.org"/><stanza-id xmlns="urn:xmpp:sid:0" id="other" by="elsewhere.example"/></message></forwarded></result></message>`,
+                ),
+            );
+            expect(
+                sendToClient.getCall(0).args[0].object["xmpp:stanza-id"],
+            ).toEqual("mine");
+        });
+
+        test("ignores a non-numeric count and treats complete=1 as true", () => {
+            register("mam_badcount", roomEntry());
+            ih.stanza(
+                parse(
+                    `<iq from="room@conference.example.org" to="user@example.org" type="result" id="mam_badcount"><fin xmlns="urn:xmpp:mam:2" complete="1"><set xmlns="http://jabber.org/protocol/rsm"><count>n/a</count><first>a</first></set></fin></iq>`,
+                ),
+            );
+            const object = sendToClient.getCall(0).args[0].object;
+            expect(object.complete).toBeTrue();
+            expect(object.count).toBeUndefined();
+            expect(object.first).toEqual("a");
+        });
+
+        test("labels a whole-archive groupchat result as a room", () => {
+            register("mam_whole", { archive: "user@example.org" });
+            ih.stanza(
+                parse(
+                    `<message to="user@example.org" from="user@example.org"><result xmlns="urn:xmpp:mam:2" queryid="mam_whole" id="a"><forwarded xmlns="urn:xmpp:forward:0"><message from="room@conference.example.org/alice" type="groupchat" id="m"><body>hi</body></message></forwarded></result></message>`,
+                ),
+            );
+            const activity = sendToClient.getCall(0).args[0];
+            expect(activity.target).toEqual({
+                id: "room@conference.example.org",
+                type: "room",
+            });
+            expect(activity.actor.name).toEqual("alice");
+        });
+
+        test("attributes a whole-archive self-sent 1:1 result to the peer", () => {
+            register("mam_self", { archive: "user@example.org" });
+            ih.stanza(
+                parse(
+                    `<message to="user@example.org" from="user@example.org"><result xmlns="urn:xmpp:mam:2" queryid="mam_self" id="a"><forwarded xmlns="urn:xmpp:forward:0"><message from="user@example.org/phone" to="friend@example.org" type="chat" id="m"><body>hi</body></message></forwarded></result></message>`,
+                ),
+            );
+            expect(sendToClient.getCall(0).args[0].target).toEqual({
+                id: "friend@example.org",
+                type: "person",
+            });
+        });
+
+        test("completion falls back to the archive when no target was recorded", () => {
+            register("mam_notarget", { archive: "user@example.org" });
+            ih.stanza(
+                parse(
+                    `<iq to="user@example.org" type="result" id="mam_notarget"><fin xmlns="urn:xmpp:mam:2" complete="true"/></iq>`,
+                ),
+            );
+            expect(sendToClient.getCall(0).args[0].actor).toEqual({
+                id: "user@example.org",
+                type: "person",
+            });
+        });
+
+        test("delivers a live message carrying a stray MAM result child", () => {
+            ih.stanza(
+                parse(
+                    `<message from="radical@example.org/thinkpad" to="user@example.org" type="chat" id="m1"><body>ohai</body><result xmlns="urn:xmpp:mam:2" queryid="mam_not_open"/></message>`,
+                ),
+            );
+            sinon.assert.calledOnce(sendToClient);
+            const activity = sendToClient.getCall(0).args[0];
+            expect(activity.type).toEqual("send");
+            expect(activity.object.content).toEqual("ohai");
+            expect(activity.object["xmpp:mam"]).toBeUndefined();
+        });
+
+        const roomQueryEntry = (queryId?: string) => ({
+            target: { id: "room@conference.example.org", type: "room" },
+            archive: "room@conference.example.org",
+            queryId,
+        });
+
+        test("echoes an empty correlation token on the completion", () => {
+            ih.session?.__mamQueries.set("mam_empty_fin", roomQueryEntry(""));
+            ih.stanza(
+                parse(
+                    `<iq from="room@conference.example.org" to="user@example.org" type="result" id="mam_empty_fin"><fin xmlns="urn:xmpp:mam:2" complete="true"/></iq>`,
+                ),
+            );
+            expect(sendToClient.getCall(0).args[0].object.queryId).toEqual("");
+        });
+
+        test("echoes an empty correlation token on the error", () => {
+            ih.session?.__mamQueries.set("mam_empty_err", roomQueryEntry(""));
+            ih.stanza(
+                parse(
+                    `<iq from="room@conference.example.org" to="user@example.org" type="error" id="mam_empty_err"><error type="cancel"><service-unavailable xmlns="urn:ietf:params:xml:ns:xmpp-stanzas"/></error></iq>`,
+                ),
+            );
+            expect(sendToClient.getCall(0).args[0].object.queryId).toEqual("");
+        });
+
+        test("echoes an empty correlation token on an archived result", () => {
+            ih.session?.__mamQueries.set("mam_empty_res", roomQueryEntry(""));
+            ih.stanza(
+                parse(
+                    `<message to="user@example.org" from="room@conference.example.org"><result xmlns="urn:xmpp:mam:2" queryid="mam_empty_res" id="a1"><forwarded xmlns="urn:xmpp:forward:0"><message from="room@conference.example.org/alice" type="groupchat" id="m1"><body>hi</body></message></forwarded></result></message>`,
+                ),
+            );
+            expect(sendToClient.getCall(0).args[0].object["xmpp:mam"]).toEqual({
+                queryId: "",
+            });
+        });
+
+        test("omits a negative count from the completion", () => {
+            ih.session?.__mamQueries.set("mam_negcount", roomQueryEntry());
+            ih.stanza(
+                parse(
+                    `<iq from="room@conference.example.org" to="user@example.org" type="result" id="mam_negcount"><fin xmlns="urn:xmpp:mam:2" complete="true"><set xmlns="http://jabber.org/protocol/rsm"><count>-1</count><first>a</first></set></fin></iq>`,
+                ),
+            );
+            const object = sendToClient.getCall(0).args[0].object;
+            expect(object.count).toBeUndefined();
+            expect(object.first).toEqual("a");
+        });
+    });
+
+    describe("Live stanza-id selection (XEP-0359)", () => {
+        let ih: IncomingHandlers;
+        let sendToClient: ReturnType<typeof sinon.fake>;
+
+        beforeEach(() => {
+            sendToClient = sinon.fake();
+            ih = new IncomingHandlers(makeSession({ sendToClient }));
+        });
+
+        test("selects the account's own stanza-id for a 1:1 message", () => {
+            ih.stanza(
+                parse(
+                    `<message from="radical@example.org/thinkpad" to="user@example.org" type="chat" id="m1"><stanza-id xmlns="urn:xmpp:sid:0" id="foreign" by="elsewhere.example"/><stanza-id xmlns="urn:xmpp:sid:0" id="own" by="user@example.org"/><body>hi</body></message>`,
+                ),
+            );
+            expect(
+                sendToClient.getCall(0).args[0].object["xmpp:stanza-id"],
+            ).toEqual("own");
+        });
+
+        test("selects the room's stanza-id for a groupchat message", () => {
+            ih.stanza(
+                parse(
+                    `<message from="room@conference.example.org/alice" to="user@example.org/desktop" type="groupchat" id="m1"><stanza-id xmlns="urn:xmpp:sid:0" id="foreign" by="elsewhere.example"/><stanza-id xmlns="urn:xmpp:sid:0" id="room" by="room@conference.example.org"/><body>hi</body></message>`,
+                ),
+            );
+            expect(
+                sendToClient.getCall(0).args[0].object["xmpp:stanza-id"],
+            ).toEqual("room");
+        });
+
+        test("omits a stanza-id whose by matches neither the room nor the account", () => {
+            ih.stanza(
+                parse(
+                    `<message from="radical@example.org/thinkpad" to="user@example.org" type="chat" id="m1"><stanza-id xmlns="urn:xmpp:sid:0" id="foreign" by="elsewhere.example"/><body>hi</body></message>`,
+                ),
+            );
+            expect(
+                sendToClient.getCall(0).args[0].object["xmpp:stanza-id"],
+            ).toBeUndefined();
         });
     });
 });

@@ -20,6 +20,7 @@ import { randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import { TLSSocket } from "node:tls";
 import type {
+    ActivityObject,
     ActivityStream,
     Logger,
     PersistentPlatformConfig,
@@ -40,11 +41,31 @@ import {
 
 import { guardXmppConnections } from "./guard.js";
 import { IncomingHandlers } from "./incoming-handlers.js";
+import { mamCompletion } from "./mam-completion.js";
 import { PlatformSchema } from "./schema.js";
-import type { XmppCredentialsObject, XmppPlatformSession } from "./types.js";
+import type {
+    XmppCredentialsObject,
+    XmppJoinObject,
+    XmppMamQuery,
+    XmppMamQueryObject,
+    XmppPlatformSession,
+} from "./types.js";
 import { utils } from "./utils.js";
 
-export type { XmppCredentialsObject, XmppPlatformSession } from "./types.js";
+export type {
+    XmppCredentialsObject,
+    XmppJoinObject,
+    XmppMamQuery,
+    XmppMamQueryObject,
+    XmppPlatformSession,
+} from "./types.js";
+
+/**
+ * How long a MAM query may stay open before the platform gives up: it removes
+ * the entry and emits an error completion, so a lost query never leaks or
+ * leaves the client waiting. Longer than the client's own timeout (10s).
+ */
+const MAM_QUERY_TIMEOUT_MS = 30000;
 
 /**
  * xmpp.js never sets TLS SNI, and `@xmpp/resolve` connects to raw IPs from
@@ -111,8 +132,16 @@ export default class XMPP implements PersistentPlatformInterface {
     readonly sendToClient: PlatformSendToClient;
     /** @internal Set of bare JIDs for rooms this client has joined. */
     public __knownRooms: Set<string>;
+    /** @internal In-flight MAM queries, keyed by their `mam_` id. */
+    public __mamQueries: Map<string, XmppMamQuery>;
     /** @internal Bare JID of the authenticated account, used by IncomingHandlers. */
     public __bareJid: string | undefined;
+    /**
+     * @internal The server-bound full JID (including resource), captured from the
+     * `online` event. Used to address the MAM timeout completion like the
+     * `<fin>`/error ones (which use the response stanza's `to`).
+     */
+    public __boundJid: string | undefined;
     protected __clientConstructor: (
         options: XmppClientOptions,
     ) => XmppClientInstance;
@@ -123,6 +152,8 @@ export default class XMPP implements PersistentPlatformInterface {
     ) => XmppElement;
     private readonly id: string;
     private __initialized: boolean;
+    /** Whether an initial `online` has already been seen (so a later one is a reconnect). */
+    private __hasConnected: boolean;
     /** @internal Exposed for test access and IncomingHandlers. */
     public __client: XmppClientInstance | undefined;
 
@@ -137,7 +168,9 @@ export default class XMPP implements PersistentPlatformInterface {
         this.sendToClient = session.sendToClient;
         this.credentialsHash = undefined;
         this.__initialized = false;
+        this.__hasConnected = false;
         this.__knownRooms = new Set();
+        this.__mamQueries = new Map();
         this.createClient();
         this.createXml();
     }
@@ -435,8 +468,26 @@ export default class XMPP implements PersistentPlatformInterface {
             this.log.debug(`online event received for ${job.actor.id}`);
             // Prefer the server-bound JID; the server may canonicalize it.
             if (address) {
-                this.__bareJid = String(address).split("/")[0];
+                const bound = String(address);
+                // The full JID (with resource) is what the server addresses IQ
+                // responses to, so the MAM timeout completion can match them.
+                this.__boundJid = bound;
+                this.__bareJid = bound.split("/")[0];
             }
+            // The initial connect is reported via the connect job callback; only
+            // a reconnection (a later `online`) is announced here, so a client
+            // can re-join its rooms and backfill what it missed.
+            if (this.__hasConnected) {
+                const boundJid = this.__bareJid ?? job.actor.id;
+                this.sendToClient({
+                    "@context": buildCanonicalContext(this.schema.contextUrl),
+                    type: "connect",
+                    actor: { id: boundJid, type: "person" },
+                    target: { id: boundJid, type: "person" },
+                    object: { type: "connect", status: "online" },
+                });
+            }
+            this.__hasConnected = true;
         });
 
         this.log.debug(`starting XMPP client connection for ${job.actor.id}`);
@@ -488,13 +539,25 @@ export default class XMPP implements PersistentPlatformInterface {
             `sending join from ${job.actor.id} to ` +
                 `${roomJid}/${job.actor.name}`,
         );
+        // `object.history === false` suppresses the room's discussion history
+        // (XEP-0045 §7.2.14: `maxchars=0`). The client asks for this only when
+        // it has another history source (e.g. MAM plus its private cache).
+        const joinObject = job.object as XmppJoinObject | undefined;
+        const mucChildren: XmppElement[] =
+            joinObject?.history === false
+                ? [this.__xml("history", { maxchars: "0" })]
+                : [];
         const presence = this.__xml(
             "presence",
             {
                 from: job.actor.id,
                 to: `${roomJid}/${job.actor.name || roomJid}`,
             },
-            this.__xml("x", { xmlns: "http://jabber.org/protocol/muc" }),
+            this.__xml(
+                "x",
+                { xmlns: "http://jabber.org/protocol/muc" },
+                ...mucChildren,
+            ),
         );
 
         return this.__client
@@ -722,6 +785,176 @@ export default class XMPP implements PersistentPlatformInterface {
                 )
                 .then(() => done())
                 .catch(done);
+        } else if (queryType === "mam") {
+            // XEP-0313 MAM history query. See the platform README.
+            // `iqId` is the internal `mam_` IQ id that correlates the
+            // streamed results and the completion; it is distinct from the
+            // client's own correlation token (`mam.queryId`).
+            const iqId = `mam_${randomUUID()}`;
+            const mam = job.object as XmppMamQueryObject | undefined;
+
+            // A user may only query their own archive or a MUC room's archive
+            const isRoom = job.target?.type === "room";
+            const roomJid = (job.target?.id ?? "").split("/")[0];
+
+            // Reject a query with no usable archive/target: it would produce a
+            // malformed IQ and a registry entry we could never validate (so the
+            // query would hang and leak).
+            if (isRoom && !roomJid) {
+                done("MAM query target is missing a room JID");
+                return;
+            }
+            if (!isRoom && !this.__bareJid) {
+                done("MAM query has no archive to address");
+                return;
+            }
+
+            // Rooms are addressed at the bare room JID (a resource would target
+            // an occupant, not the archive); a 1:1 query goes to the account's
+            // own bare JID (means "my archive").
+            const to = isRoom ? roomJid : this.__bareJid;
+
+            // The conversation the results belong to: the room itself for a MUC
+            // (an explicit `with` there is an occupant/publisher filter), or the
+            // peer selected by `with` for 1:1 (falling back to the target). Left
+            // undefined when there is no peer, so results are attributed to the
+            // archived sender instead of an empty id.
+            const peer = (mam?.with ?? job.target?.id ?? "").split("/")[0];
+            const target = isRoom
+                ? { id: roomJid, type: "room" }
+                : peer
+                  ? { id: peer, type: "person" }
+                  : undefined;
+            // A MUC `with` matches the publisher (occupant JID), so pass it
+            // through unchanged; a 1:1 `with` is the peer, normalized to bare.
+            const withJid = isRoom ? mam?.with : peer;
+
+            const fields: XmppElement[] = [
+                this.__xml(
+                    "field",
+                    { var: "FORM_TYPE", type: "hidden" },
+                    this.__xml("value", {}, "urn:xmpp:mam:2"),
+                ),
+            ];
+            if (withJid) {
+                fields.push(
+                    this.__xml(
+                        "field",
+                        { var: "with" },
+                        this.__xml("value", {}, withJid),
+                    ),
+                );
+            }
+            if (mam?.start) {
+                fields.push(
+                    this.__xml(
+                        "field",
+                        { var: "start" },
+                        this.__xml("value", {}, mam.start),
+                    ),
+                );
+            }
+            if (mam?.end) {
+                fields.push(
+                    this.__xml(
+                        "field",
+                        { var: "end" },
+                        this.__xml("value", {}, mam.end),
+                    ),
+                );
+            }
+
+            const form = this.__xml(
+                "x",
+                { xmlns: "jabber:x:data", type: "submit" },
+                ...fields,
+            );
+
+            const rsmChildren: XmppElement[] = [];
+            if (typeof mam?.max === "number") {
+                rsmChildren.push(this.__xml("max", {}, String(mam.max)));
+            }
+            if (mam?.before === true) {
+                // Empty <before/> = "from the most recent page" (XEP-0059 §2.5).
+                rsmChildren.push(this.__xml("before"));
+            } else if (typeof mam?.before === "string") {
+                rsmChildren.push(this.__xml("before", {}, mam.before));
+            }
+            if (mam?.after) {
+                rsmChildren.push(this.__xml("after", {}, mam.after));
+            }
+            const rsm =
+                rsmChildren.length > 0
+                    ? this.__xml(
+                          "set",
+                          { xmlns: "http://jabber.org/protocol/rsm" },
+                          ...rsmChildren,
+                      )
+                    : undefined;
+
+            const entry: XmppMamQuery = {
+                target,
+                // Compared case-insensitively against the stanza `from` and a
+                // stanza-id's `by` (RFC 7622: bare JIDs are case-insensitive).
+                archive: to.toLowerCase(),
+                queryId: mam?.queryId,
+                // The server-bound full JID (falling back to the account/actor
+                // JID), so the timeout completion is addressed like the
+                // `<fin>`/error completions, which use the response stanza's `to`.
+                respondTo: this.__boundJid ?? this.__bareJid ?? job.actor.id,
+            };
+            const onTimeout = () => {
+                // Only time out this query; a stale timer must not remove a
+                // newer entry (ids are unique, so this is just defensive).
+                if (this.__mamQueries.get(iqId) !== entry) {
+                    return;
+                }
+                this.__mamQueries.delete(iqId);
+                const object: ActivityObject = { type: "mam" };
+                if (entry.queryId !== undefined) {
+                    object.queryId = entry.queryId;
+                }
+                this.log.warn(
+                    `MAM query ${iqId} timed out after ${MAM_QUERY_TIMEOUT_MS}ms for ${target?.id ?? entry.archive ?? "(unknown archive)"}`,
+                );
+                this.sendToClient(
+                    mamCompletion(entry, object, {
+                        error: "MAM query timed out",
+                    }),
+                );
+            };
+            // An idle timeout: `notifyMamMessage` re-arms it on every matching
+            // result, so a slow page that keeps streaming is not cut off mid-way
+            // (which would drop the real `<fin>` and its paging cursor).
+            entry.timer = setTimeout(onTimeout, MAM_QUERY_TIMEOUT_MS);
+            entry.resetTimer = () => {
+                clearTimeout(entry.timer);
+                entry.timer = setTimeout(onTimeout, MAM_QUERY_TIMEOUT_MS);
+            };
+            this.__mamQueries.set(iqId, entry);
+            this.log.debug(
+                `sending MAM query ${iqId} from ${job.actor.id} for ${target?.id}`,
+            );
+
+            this.__client
+                .send(
+                    this.__xml(
+                        "iq",
+                        { id: iqId, type: "set", from: job.actor.id, to },
+                        this.__xml(
+                            "query",
+                            { xmlns: "urn:xmpp:mam:2", queryid: iqId },
+                            form,
+                            rsm,
+                        ),
+                    ),
+                )
+                .then(() => done())
+                .catch((err: unknown) => {
+                    clearTimeout(entry.timer);
+                    this.__mamQueries.delete(iqId);
+                    done(toError(err));
+                });
         } else {
             const queryId = `attendance_${randomUUID()}`;
 
@@ -763,7 +996,16 @@ export default class XMPP implements PersistentPlatformInterface {
     cleanup(done: PlatformCallback): void {
         this.log.debug("cleanup");
         this.__initialized = false;
+        this.__hasConnected = false;
+        // Clear the account identity so a stale bound resource can't outlive the
+        // session if a query were ever sent before the next `online`.
+        this.__bareJid = undefined;
+        this.__boundJid = undefined;
         this.__knownRooms.clear();
+        for (const query of this.__mamQueries.values()) {
+            clearTimeout(query.timer);
+        }
+        this.__mamQueries.clear();
         if (this.__client) {
             if (typeof this.__client.stop === "function") {
                 this.__client.stop();

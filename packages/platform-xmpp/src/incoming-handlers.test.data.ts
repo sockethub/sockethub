@@ -1,4 +1,18 @@
-export const stanzas: Array<[string, string, Record<string, unknown>]> = [
+export interface StanzaMamQuery {
+    id: string;
+    target?: { id: string; type: string };
+    archive?: string;
+    queryId?: string;
+}
+
+export interface StanzaSetup {
+    /** In-flight MAM queries to register before feeding the stanza. */
+    mam?: StanzaMamQuery[];
+}
+
+export const stanzas: Array<
+    [string, string, Record<string, unknown>, StanzaSetup?]
+> = [
     [
         "presence error 1",
         `<presence type="error" to="hermes@5apps.com/hyperchannel" from="xmpp.5apps.com/#watercooler" xmlns:stream="http://etherx.jabber.org/streams"><error type="cancel"> <remote-server-not-found xmlns="urn:ietf:params:xml:ns:xmpp-stanzas"/></error></presence>`,
@@ -116,9 +130,9 @@ export const stanzas: Array<[string, string, Record<string, unknown>]> = [
     ],
     [
         "message",
-        `<message from="radical@example.org/thinkpad" to="user@jabber.org" type="chat" id="purple9840c15f" xmlns:stream="http://etherx.jabber.org/streams">
+        `<message from="radical@example.org/thinkpad" to="user@example.org" type="chat" id="purple9840c15f" xmlns:stream="http://etherx.jabber.org/streams">
        <active xmlns="http://jabber.org/protocol/chatstates" />
-       <stanza-id xmlns="urn:xmpp:sid:0" id="123456789" />
+       <stanza-id xmlns="urn:xmpp:sid:0" id="123456789" by="user@example.org" />
        <body>ohai</body>
      </message>`,
         {
@@ -129,7 +143,7 @@ export const stanzas: Array<[string, string, Record<string, unknown>]> = [
             ],
             type: "send",
             actor: { type: "person", id: "radical@example.org/thinkpad" },
-            target: { type: "person", id: "user@jabber.org" },
+            target: { type: "person", id: "user@example.org" },
             object: {
                 type: "message",
                 content: "ohai",
@@ -140,9 +154,9 @@ export const stanzas: Array<[string, string, Record<string, unknown>]> = [
     ],
     [
         "message with delay (e.g. offline message)",
-        `<message from="radical@example.org/thinkpad" to="user@jabber.org" type="chat" id="purple9840c15f" xmlns:stream="http://etherx.jabber.org/streams">
+        `<message from="radical@example.org/thinkpad" to="user@example.org" type="chat" id="purple9840c15f" xmlns:stream="http://etherx.jabber.org/streams">
        <active xmlns="http://jabber.org/protocol/chatstates" />
-       <stanza-id xmlns="urn:xmpp:sid:0" id="123456789" />
+       <stanza-id xmlns="urn:xmpp:sid:0" id="123456789" by="user@example.org" />
        <delay xmlns="urn:xmpp:delay" from="jabber.org" stamp="2021-04-17T18:50:25Z">Offline Storage</delay>
        <body>ohai</body>
      </message>`,
@@ -155,7 +169,7 @@ export const stanzas: Array<[string, string, Record<string, unknown>]> = [
             type: "send",
             published: "2021-04-17T18:50:25.000Z",
             actor: { type: "person", id: "radical@example.org/thinkpad" },
-            target: { type: "person", id: "user@jabber.org" },
+            target: { type: "person", id: "user@example.org" },
             object: {
                 type: "message",
                 content: "ohai",
@@ -166,9 +180,9 @@ export const stanzas: Array<[string, string, Record<string, unknown>]> = [
     ],
     [
         "message correction (XEP-0308)",
-        `<message from="radical@example.org/thinkpad" to="user@jabber.org" type="chat" id="purple9840c15f" xmlns:stream="http://etherx.jabber.org/streams">
+        `<message from="radical@example.org/thinkpad" to="user@example.org" type="chat" id="purple9840c15f" xmlns:stream="http://etherx.jabber.org/streams">
        <active xmlns="http://jabber.org/protocol/chatstates" />
-       <stanza-id xmlns="urn:xmpp:sid:0" id="123456789" />
+       <stanza-id xmlns="urn:xmpp:sid:0" id="123456789" by="user@example.org" />
        <replace id="purple1234c15f" />
        <body>oh hey</body>
      </message>`,
@@ -180,7 +194,7 @@ export const stanzas: Array<[string, string, Record<string, unknown>]> = [
             ],
             type: "send",
             actor: { type: "person", id: "radical@example.org/thinkpad" },
-            target: { type: "person", id: "user@jabber.org" },
+            target: { type: "person", id: "user@example.org" },
             object: {
                 type: "message",
                 content: "oh hey",
@@ -193,7 +207,7 @@ export const stanzas: Array<[string, string, Record<string, unknown>]> = [
     [
         "group message",
         `<message from='coven@chat.shakespeare.lit/thirdwitch' id='hysf1v37' to='crone1@shakespeare.lit/desktop' type='groupchat'>
-       <stanza-id id="123456789" />
+       <stanza-id id="123456789" by="coven@chat.shakespeare.lit" />
        <body>Thrice the brinded cat hath mew'd.</body>
      </message>`,
         {
@@ -622,6 +636,352 @@ export const stanzas: Array<[string, string, Record<string, unknown>]> = [
                     },
                 },
             },
+        },
+    ],
+    [
+        "mam archived room message",
+        `<message to="user@example.org" from="room@conference.example.org" xmlns:stream="http://etherx.jabber.org/streams"><result xmlns="urn:xmpp:mam:2" queryid="mam_test1" id="arch-1"><forwarded xmlns="urn:xmpp:forward:0"><delay xmlns="urn:xmpp:delay" from="conference.example.org" stamp="2023-01-02T03:04:05Z"/><message xmlns="jabber:client" from="room@conference.example.org/alice" type="groupchat" id="msg-1"><body>hello world</body><stanza-id xmlns="urn:xmpp:sid:0" id="sid-1"/></message></forwarded></result></message>`,
+        {
+            "@context": [
+                "https://www.w3.org/ns/activitystreams",
+                "https://sockethub.org/ns/context/v1.jsonld",
+                "https://sockethub.org/ns/context/platform/xmpp/v1.jsonld",
+            ],
+            type: "send",
+            published: "2023-01-02T03:04:05.000Z",
+            actor: {
+                type: "person",
+                id: "room@conference.example.org/alice",
+                name: "alice",
+            },
+            target: { type: "room", id: "room@conference.example.org" },
+            object: {
+                type: "message",
+                content: "hello world",
+                id: "msg-1",
+                "xmpp:stanza-id": "arch-1",
+                "xmpp:mam": {},
+            },
+        },
+        {
+            mam: [
+                {
+                    id: "mam_test1",
+                    target: { id: "room@conference.example.org", type: "room" },
+                    archive: "room@conference.example.org",
+                },
+            ],
+        },
+    ],
+    [
+        "mam archived 1:1 message",
+        `<message to="user@example.org" from="user@example.org" xmlns:stream="http://etherx.jabber.org/streams"><result xmlns="urn:xmpp:mam:2" queryid="mam_test2" id="arch-2"><forwarded xmlns="urn:xmpp:forward:0"><delay xmlns="urn:xmpp:delay" stamp="2023-02-03T04:05:06Z"/><message xmlns="jabber:client" from="friend@example.org/phone" to="user@example.org" type="chat" id="msg-2"><body>hi there</body></message></forwarded></result></message>`,
+        {
+            "@context": [
+                "https://www.w3.org/ns/activitystreams",
+                "https://sockethub.org/ns/context/v1.jsonld",
+                "https://sockethub.org/ns/context/platform/xmpp/v1.jsonld",
+            ],
+            type: "send",
+            published: "2023-02-03T04:05:06.000Z",
+            actor: { type: "person", id: "friend@example.org/phone" },
+            target: { type: "person", id: "friend@example.org" },
+            object: {
+                type: "message",
+                content: "hi there",
+                id: "msg-2",
+                "xmpp:stanza-id": "arch-2",
+                "xmpp:mam": {},
+            },
+        },
+        {
+            mam: [
+                {
+                    id: "mam_test2",
+                    target: { id: "friend@example.org", type: "person" },
+                    archive: "user@example.org",
+                },
+            ],
+        },
+    ],
+    [
+        "mam fin with paging data",
+        `<iq from="room@conference.example.org" to="user@example.org" type="result" id="mam_test3"><fin xmlns="urn:xmpp:mam:2" complete="true"><set xmlns="http://jabber.org/protocol/rsm"><first>arch-10</first><last>arch-20</last><count>11</count></set></fin></iq>`,
+        {
+            "@context": [
+                "https://www.w3.org/ns/activitystreams",
+                "https://sockethub.org/ns/context/v1.jsonld",
+                "https://sockethub.org/ns/context/platform/xmpp/v1.jsonld",
+            ],
+            type: "query",
+            actor: { type: "room", id: "room@conference.example.org" },
+            target: { type: "person", id: "user@example.org" },
+            object: {
+                type: "mam",
+                complete: true,
+                stable: true,
+                count: 11,
+                first: "arch-10",
+                last: "arch-20",
+            },
+        },
+        {
+            mam: [
+                {
+                    id: "mam_test3",
+                    target: { id: "room@conference.example.org", type: "room" },
+                    archive: "room@conference.example.org",
+                },
+            ],
+        },
+    ],
+    [
+        "mam fin with stable results",
+        `<iq from="room@conference.example.org" to="user@example.org" type="result" id="mam_stable"><fin xmlns="urn:xmpp:mam:2" complete="true" stable="true"/></iq>`,
+        {
+            "@context": [
+                "https://www.w3.org/ns/activitystreams",
+                "https://sockethub.org/ns/context/v1.jsonld",
+                "https://sockethub.org/ns/context/platform/xmpp/v1.jsonld",
+            ],
+            type: "query",
+            actor: { type: "room", id: "room@conference.example.org" },
+            target: { type: "person", id: "user@example.org" },
+            object: { type: "mam", complete: true, stable: true },
+        },
+        {
+            mam: [
+                {
+                    id: "mam_stable",
+                    target: { id: "room@conference.example.org", type: "room" },
+                    archive: "room@conference.example.org",
+                },
+            ],
+        },
+    ],
+    [
+        "mam fin with stable=false",
+        `<iq from="room@conference.example.org" to="user@example.org" type="result" id="mam_unstable"><fin xmlns="urn:xmpp:mam:2" complete="true" stable="false"/></iq>`,
+        {
+            "@context": [
+                "https://www.w3.org/ns/activitystreams",
+                "https://sockethub.org/ns/context/v1.jsonld",
+                "https://sockethub.org/ns/context/platform/xmpp/v1.jsonld",
+            ],
+            type: "query",
+            actor: { type: "room", id: "room@conference.example.org" },
+            target: { type: "person", id: "user@example.org" },
+            object: { type: "mam", complete: true, stable: false },
+        },
+        {
+            mam: [
+                {
+                    id: "mam_unstable",
+                    target: { id: "room@conference.example.org", type: "room" },
+                    archive: "room@conference.example.org",
+                },
+            ],
+        },
+    ],
+    [
+        "mam fin without complete attribute",
+        `<iq from="room@conference.example.org" to="user@example.org" type="result" id="mam_test4"><fin xmlns="urn:xmpp:mam:2"><set xmlns="http://jabber.org/protocol/rsm"><first>arch-1</first><last>arch-5</last><count>5</count></set></fin></iq>`,
+        {
+            "@context": [
+                "https://www.w3.org/ns/activitystreams",
+                "https://sockethub.org/ns/context/v1.jsonld",
+                "https://sockethub.org/ns/context/platform/xmpp/v1.jsonld",
+            ],
+            type: "query",
+            actor: { type: "room", id: "room@conference.example.org" },
+            target: { type: "person", id: "user@example.org" },
+            object: {
+                type: "mam",
+                complete: false,
+                stable: true,
+                count: 5,
+                first: "arch-1",
+                last: "arch-5",
+            },
+        },
+        {
+            mam: [
+                {
+                    id: "mam_test4",
+                    target: { id: "room@conference.example.org", type: "room" },
+                    archive: "room@conference.example.org",
+                },
+            ],
+        },
+    ],
+    [
+        "mam fin for an empty result set",
+        `<iq from="room@conference.example.org" to="user@example.org" type="result" id="mam_test5"><fin xmlns="urn:xmpp:mam:2" complete="true"/></iq>`,
+        {
+            "@context": [
+                "https://www.w3.org/ns/activitystreams",
+                "https://sockethub.org/ns/context/v1.jsonld",
+                "https://sockethub.org/ns/context/platform/xmpp/v1.jsonld",
+            ],
+            type: "query",
+            actor: { type: "room", id: "room@conference.example.org" },
+            target: { type: "person", id: "user@example.org" },
+            object: { type: "mam", complete: true, stable: true },
+        },
+        {
+            mam: [
+                {
+                    id: "mam_test5",
+                    target: { id: "room@conference.example.org", type: "room" },
+                    archive: "room@conference.example.org",
+                },
+            ],
+        },
+    ],
+    [
+        "mam query error",
+        `<iq from="room@conference.example.org" to="user@example.org" type="error" id="mam_test6"><error type="cancel"><service-unavailable xmlns="urn:ietf:params:xml:ns:xmpp-stanzas"/></error></iq>`,
+        {
+            "@context": [
+                "https://www.w3.org/ns/activitystreams",
+                "https://sockethub.org/ns/context/v1.jsonld",
+                "https://sockethub.org/ns/context/platform/xmpp/v1.jsonld",
+            ],
+            type: "query",
+            actor: { type: "room", id: "room@conference.example.org" },
+            target: { type: "person", id: "user@example.org" },
+            object: { type: "mam" },
+            error: '<error type="cancel"><service-unavailable xmlns="urn:ietf:params:xml:ns:xmpp-stanzas"/></error>',
+        },
+        {
+            mam: [
+                {
+                    id: "mam_test6",
+                    target: { id: "room@conference.example.org", type: "room" },
+                    archive: "room@conference.example.org",
+                },
+            ],
+        },
+    ],
+    [
+        "mam archived 1:1 message without a from attribute",
+        `<message to="user@example.org" xmlns:stream="http://etherx.jabber.org/streams"><result xmlns="urn:xmpp:mam:2" queryid="mam_test7" id="arch-7"><forwarded xmlns="urn:xmpp:forward:0"><delay xmlns="urn:xmpp:delay" stamp="2023-03-04T05:06:07Z"/><message xmlns="jabber:client" from="friend@example.org/tablet" to="user@example.org" type="chat" id="msg-7"><body>no from</body></message></forwarded></result></message>`,
+        {
+            "@context": [
+                "https://www.w3.org/ns/activitystreams",
+                "https://sockethub.org/ns/context/v1.jsonld",
+                "https://sockethub.org/ns/context/platform/xmpp/v1.jsonld",
+            ],
+            type: "send",
+            published: "2023-03-04T05:06:07.000Z",
+            actor: { type: "person", id: "friend@example.org/tablet" },
+            target: { type: "person", id: "friend@example.org" },
+            object: {
+                type: "message",
+                content: "no from",
+                id: "msg-7",
+                "xmpp:stanza-id": "arch-7",
+                "xmpp:mam": {},
+            },
+        },
+        {
+            mam: [
+                {
+                    id: "mam_test7",
+                    target: { id: "friend@example.org", type: "person" },
+                    archive: "user@example.org",
+                },
+            ],
+        },
+    ],
+    [
+        "mam fin without a from attribute",
+        `<iq to="user@example.org" type="result" id="mam_test8"><fin xmlns="urn:xmpp:mam:2" complete="true"><set xmlns="http://jabber.org/protocol/rsm"><first>arch-1</first><last>arch-2</last><count>2</count></set></fin></iq>`,
+        {
+            "@context": [
+                "https://www.w3.org/ns/activitystreams",
+                "https://sockethub.org/ns/context/v1.jsonld",
+                "https://sockethub.org/ns/context/platform/xmpp/v1.jsonld",
+            ],
+            type: "query",
+            actor: { type: "person", id: "friend@example.org" },
+            target: { type: "person", id: "user@example.org" },
+            object: {
+                type: "mam",
+                complete: true,
+                stable: true,
+                count: 2,
+                first: "arch-1",
+                last: "arch-2",
+            },
+        },
+        {
+            mam: [
+                {
+                    id: "mam_test8",
+                    target: { id: "friend@example.org", type: "person" },
+                    archive: "user@example.org",
+                },
+            ],
+        },
+    ],
+    [
+        "mam fin echoes a client correlation queryId",
+        `<iq to="user@example.org" type="result" id="mam_corr1"><fin xmlns="urn:xmpp:mam:2" complete="true"><set xmlns="http://jabber.org/protocol/rsm"><first>arch-1</first><last>arch-2</last><count>2</count></set></fin></iq>`,
+        {
+            "@context": [
+                "https://www.w3.org/ns/activitystreams",
+                "https://sockethub.org/ns/context/v1.jsonld",
+                "https://sockethub.org/ns/context/platform/xmpp/v1.jsonld",
+            ],
+            type: "query",
+            actor: { type: "person", id: "friend@example.org" },
+            target: { type: "person", id: "user@example.org" },
+            object: {
+                type: "mam",
+                complete: true,
+                stable: true,
+                count: 2,
+                first: "arch-1",
+                last: "arch-2",
+                queryId: "tok-123",
+            },
+        },
+        {
+            mam: [
+                {
+                    id: "mam_corr1",
+                    target: { id: "friend@example.org", type: "person" },
+                    archive: "user@example.org",
+                    queryId: "tok-123",
+                },
+            ],
+        },
+    ],
+    [
+        "mam error echoes a client correlation queryId",
+        `<iq from="room@conference.example.org" to="user@example.org" type="error" id="mam_corr2"><error type="cancel"><service-unavailable xmlns="urn:ietf:params:xml:ns:xmpp-stanzas"/></error></iq>`,
+        {
+            "@context": [
+                "https://www.w3.org/ns/activitystreams",
+                "https://sockethub.org/ns/context/v1.jsonld",
+                "https://sockethub.org/ns/context/platform/xmpp/v1.jsonld",
+            ],
+            type: "query",
+            actor: { type: "room", id: "room@conference.example.org" },
+            target: { type: "person", id: "user@example.org" },
+            object: { type: "mam", queryId: "tok-456" },
+            error: '<error type="cancel"><service-unavailable xmlns="urn:ietf:params:xml:ns:xmpp-stanzas"/></error>',
+        },
+        {
+            mam: [
+                {
+                    id: "mam_corr2",
+                    target: { id: "room@conference.example.org", type: "room" },
+                    archive: "room@conference.example.org",
+                    queryId: "tok-456",
+                },
+            ],
         },
     ],
 ];

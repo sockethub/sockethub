@@ -148,6 +148,30 @@ const job = {
             type: "room-info",
         },
     },
+    queryMam: {
+        actor: actor,
+        target: target.partyroom,
+        object: {
+            type: "mam",
+            max: 20,
+            before: "arch-xyz",
+        },
+    },
+    queryMamPerson: {
+        actor: actor,
+        target: target.mrfoobar,
+        object: {
+            type: "mam",
+        },
+    },
+    queryMamLatest: {
+        actor: actor,
+        target: target.partyroom,
+        object: {
+            type: "mam",
+            before: true,
+        },
+    },
 };
 
 describe("setTlsServername", () => {
@@ -302,6 +326,31 @@ describe("XMPP", () => {
                     .find((c) => c.args[0] === "online")!.args[1];
                 online({ toString: () => "Testingham@jabber.net/bound" });
                 expect(xp.__bareJid).toEqual("Testingham@jabber.net");
+                expect(xp.__boundJid).toEqual("Testingham@jabber.net/bound");
+                done();
+            });
+        });
+
+        it("emits a connect activity only on a reconnect, not the initial online", (done) => {
+            xp.connect(job.connect, credentials as never, () => {
+                const online = clientObjectFake.on
+                    .getCalls()
+                    .find((c) => c.args[0] === "online")!.args[1];
+                const sent = xp.sendToClient as ReturnType<typeof sinon.fake>;
+                const onlineActivity = () =>
+                    sent
+                        .getCalls()
+                        .find((c) => c.args[0]?.object?.status === "online");
+
+                online({ toString: () => "testingham@jabber.net/one" });
+                expect(onlineActivity()).toBeUndefined();
+
+                online({ toString: () => "testingham@jabber.net/two" });
+                const call = onlineActivity();
+                expect(call).toBeDefined();
+                expect(call?.args[0].type).toEqual("connect");
+                expect(call?.args[0].object.type).toEqual("connect");
+                expect(call?.args[0].actor.id).toEqual("testingham@jabber.net");
                 done();
             });
         });
@@ -631,6 +680,25 @@ describe("XMPP", () => {
                     done();
                 });
             });
+
+            test("suppresses discussion history when object.history is false", (done) => {
+                xp.join(
+                    { ...job.join, object: { type: "join", history: false } } as never,
+                    () => {
+                        sinon.assert.calledWith(xmlFake, "history", {
+                            maxchars: "0",
+                        });
+                        done();
+                    },
+                );
+            });
+
+            test("does not request history by default", (done) => {
+                xp.join({ ...job.join, object: { type: "join" } } as never, () => {
+                    sinon.assert.neverCalledWith(xmlFake, "history");
+                    done();
+                });
+            });
         });
 
         describe("#leave", () => {
@@ -872,6 +940,344 @@ describe("XMPP", () => {
             });
         });
 
+        describe("#query (MAM)", () => {
+            interface FakeElement {
+                name: string;
+                attrs?: Record<string, string | undefined>;
+                children: Array<FakeElement | string>;
+            }
+
+            function child(element: FakeElement, name: string): FakeElement {
+                const found = element.children.find(
+                    (c): c is FakeElement =>
+                        typeof c !== "string" && c.name === name,
+                );
+                if (!found) {
+                    throw new Error(`no <${name}> child`);
+                }
+                return found;
+            }
+
+            function setup(send = sinon.fake.resolves()) {
+                const xmlFake = sinon.fake(
+                    (
+                        name: string,
+                        attrs?: Record<string, string | undefined>,
+                        ...children: unknown[]
+                    ) => ({ name, attrs, children }) as unknown as FakeElement,
+                );
+
+                class TestXMPP extends XMPP {
+                    protected createXml(): void {
+                        this.__xml = xmlFake as unknown as typeof this.__xml;
+                    }
+                }
+
+                const instance = new TestXMPP({
+                    id: actor.id,
+                    log: {
+                        debug: sinon.fake(),
+                        error: sinon.fake(),
+                        warn: sinon.fake(),
+                        info: sinon.fake(),
+                    },
+                    sendToClient: sinon.fake(),
+                    updateActor: sinon.fake.resolves(),
+                });
+                instance.__bareJid = actor.id;
+                // The server-bound full JID, as captured from the `online` event:
+                // the MAM timeout completion must address itself with it.
+                instance.__boundJid = `${actor.id}/home`;
+                instance.__client = {
+                    send,
+                } as unknown as XmppClientInstance;
+                return { instance, send };
+            }
+
+            function runQuery(instance: XMPP, j: unknown): Promise<void> {
+                return new Promise<void>((resolve, reject) => {
+                    instance.query(j as never, (err) =>
+                        err ? reject(err) : resolve(),
+                    );
+                });
+            }
+
+            test("a room query is addressed to the room with max and before", async () => {
+                const { instance, send } = setup();
+                await runQuery(instance, job.queryMam);
+
+                const iq = send.getCall(0).args[0] as FakeElement;
+                expect(iq.name).toEqual("iq");
+                expect(iq.attrs?.type).toEqual("set");
+                expect(iq.attrs?.to).toEqual("partyroom@jabber.net");
+                expect(iq.attrs?.from).toEqual(actor.id);
+                expect(iq.attrs?.id).toMatch(/^mam_/);
+
+                const query = child(iq, "query");
+                expect(query.attrs?.xmlns).toEqual("urn:xmpp:mam:2");
+                expect(query.attrs?.queryid).toEqual(iq.attrs?.id);
+
+                const set = child(query, "set");
+                expect(set.attrs?.xmlns).toEqual(
+                    "http://jabber.org/protocol/rsm",
+                );
+                expect(child(set, "max").children).toEqual(["20"]);
+                expect(child(set, "before").children).toEqual(["arch-xyz"]);
+            });
+
+            test("records the client correlation queryId", async () => {
+                const { instance, send } = setup();
+                await runQuery(instance, {
+                    actor,
+                    target: target.mrfoobar,
+                    object: { type: "mam", queryId: "tok-9" },
+                });
+
+                const iq = send.getCall(0).args[0] as FakeElement;
+                const entry = instance.__mamQueries.get(iq.attrs?.id ?? "");
+                expect(entry?.queryId).toEqual("tok-9");
+            });
+
+            test("stores the archive lowercased and keeps the IQ address as given", async () => {
+                const { instance, send } = setup();
+                await runQuery(instance, {
+                    actor,
+                    target: { id: "PartyRoom@Jabber.NET", type: "room" },
+                    object: { type: "mam" },
+                });
+
+                const iq = send.getCall(0).args[0] as FakeElement;
+                expect(iq.attrs?.to).toEqual("PartyRoom@Jabber.NET");
+                const entry = instance.__mamQueries.get(iq.attrs?.id ?? "");
+                expect(entry?.archive).toEqual("partyroom@jabber.net");
+            });
+
+            test("an unanswered query times out, is removed, and emits an error completion", async () => {
+                const clock = sinon.useFakeTimers();
+                try {
+                    const { instance } = setup();
+                    const sent = instance.sendToClient as ReturnType<
+                        typeof sinon.fake
+                    >;
+                    await runQuery(instance, job.queryMam);
+                    expect(instance.__mamQueries.size).toEqual(1);
+
+                    clock.tick(31000);
+
+                    expect(instance.__mamQueries.size).toEqual(0);
+                    const call = sent
+                        .getCalls()
+                        .find((c) => c.args[0]?.object?.type === "mam");
+                    expect(call).toBeDefined();
+                    expect(String(call?.args[0].error)).toContain("timed out");
+                    // The timeout completion is addressed exactly like the
+                    // `<fin>`/error completions: the bound full JID, and the
+                    // actor is the queried conversation.
+                    expect(call?.args[0].target).toEqual({
+                        id: `${actor.id}/home`,
+                        type: "person",
+                    });
+                    expect(call?.args[0].actor).toEqual({
+                        id: "partyroom@jabber.net",
+                        type: "room",
+                    });
+                } finally {
+                    clock.restore();
+                }
+            });
+
+            test("a result re-arms the idle timeout so a slow page is not cut off", async () => {
+                const clock = sinon.useFakeTimers();
+                try {
+                    const { instance, send } = setup();
+                    const sent = instance.sendToClient as ReturnType<
+                        typeof sinon.fake
+                    >;
+                    await runQuery(instance, job.queryMam);
+                    const iq = send.getCall(0).args[0] as FakeElement;
+                    const entry = instance.__mamQueries.get(iq.attrs?.id ?? "");
+                    expect(entry?.resetTimer).toBeDefined();
+
+                    clock.tick(29000);
+                    // A matching result arrives just before the deadline.
+                    entry?.resetTimer?.();
+                    clock.tick(29000);
+                    expect(instance.__mamQueries.size).toEqual(1);
+                    expect(
+                        sent
+                            .getCalls()
+                            .find((c) => c.args[0]?.object?.type === "mam"),
+                    ).toBeUndefined();
+
+                    // Now idle past the (re-armed) timeout.
+                    clock.tick(2000);
+                    expect(instance.__mamQueries.size).toEqual(0);
+                } finally {
+                    clock.restore();
+                }
+            });
+
+            test("the latest-page query emits an empty before element", async () => {
+                const { instance, send } = setup();
+                await runQuery(instance, job.queryMamLatest);
+                const iq = send.getCall(0).args[0] as FakeElement;
+                const set = child(child(iq, "query"), "set");
+                expect(child(set, "before").children).toEqual([]);
+            });
+
+            test("a 1:1 query targets the own archive and filters by with", async () => {
+                const { instance, send } = setup();
+                await runQuery(instance, job.queryMamPerson);
+
+                const iq = send.getCall(0).args[0] as FakeElement;
+                expect(iq.attrs?.to).toEqual(actor.id);
+                expect(iq.attrs?.to).not.toEqual("mrfoobar@jabber.net");
+
+                const form = child(child(iq, "query"), "x");
+                expect(form.attrs?.xmlns).toEqual("jabber:x:data");
+                const fields = form.children.filter(
+                    (c): c is FakeElement =>
+                        typeof c !== "string" && c.name === "field",
+                );
+                const formType = fields.find(
+                    (f) => f.attrs?.var === "FORM_TYPE",
+                );
+                expect(formType).toBeDefined();
+                expect(
+                    child(formType as FakeElement, "value").children,
+                ).toEqual(["urn:xmpp:mam:2"]);
+                const withField = fields.find((f) => f.attrs?.var === "with");
+                expect(withField).toBeDefined();
+                expect(
+                    child(withField as FakeElement, "value").children,
+                ).toEqual(["mrfoobar@jabber.net"]);
+            });
+
+            test("a conflicting `with` selects the peer conversation", async () => {
+                const { instance, send } = setup();
+                await runQuery(instance, {
+                    actor,
+                    target: target.mrfoobar,
+                    object: { type: "mam", with: "bob@jabber.net/phone" },
+                });
+
+                const iq = send.getCall(0).args[0] as FakeElement;
+                expect(iq.attrs?.to).toEqual(actor.id);
+
+                const form = child(child(iq, "query"), "x");
+                const fields = form.children.filter(
+                    (c): c is FakeElement =>
+                        typeof c !== "string" && c.name === "field",
+                );
+                const withField = fields.find((f) => f.attrs?.var === "with");
+                expect(
+                    child(withField as FakeElement, "value").children,
+                ).toEqual(["bob@jabber.net"]);
+
+                // The conversation the results belong to is the peer, not the
+                // (conflicting) target.
+                const entry = instance.__mamQueries.get(iq.attrs?.id ?? "");
+                expect(entry?.target).toEqual({
+                    id: "bob@jabber.net",
+                    type: "person",
+                });
+                expect(entry?.archive).toEqual(actor.id);
+            });
+
+            test("a room target with a resource is addressed to the bare room", async () => {
+                const { instance, send } = setup();
+                await runQuery(instance, {
+                    actor,
+                    target: { id: "partyroom@jabber.net/ms tut", type: "room" },
+                    object: { type: "mam" },
+                });
+
+                const iq = send.getCall(0).args[0] as FakeElement;
+                expect(iq.attrs?.to).toEqual("partyroom@jabber.net");
+
+                const entry = instance.__mamQueries.get(iq.attrs?.id ?? "");
+                expect(entry?.target).toEqual({
+                    id: "partyroom@jabber.net",
+                    type: "room",
+                });
+                expect(entry?.archive).toEqual("partyroom@jabber.net");
+            });
+
+            test("a room occupant `with` is passed through unchanged", async () => {
+                const { instance, send } = setup();
+                await runQuery(instance, {
+                    actor,
+                    target: target.partyroom,
+                    object: {
+                        type: "mam",
+                        with: "partyroom@jabber.net/ms tut",
+                    },
+                });
+
+                const iq = send.getCall(0).args[0] as FakeElement;
+                const form = child(child(iq, "query"), "x");
+                const fields = form.children.filter(
+                    (c): c is FakeElement =>
+                        typeof c !== "string" && c.name === "field",
+                );
+                const withField = fields.find((f) => f.attrs?.var === "with");
+                expect(
+                    child(withField as FakeElement, "value").children,
+                ).toEqual(["partyroom@jabber.net/ms tut"]);
+            });
+
+            test("rejects a MAM query with no room JID", async () => {
+                const { instance, send } = setup();
+
+                let error: unknown;
+                await new Promise<void>((resolve) => {
+                    instance.query(
+                        {
+                            actor,
+                            target: { id: "", type: "room" },
+                            object: { type: "mam" },
+                        } as never,
+                        (err) => {
+                            error = err;
+                            resolve();
+                        },
+                    );
+                });
+
+                expect(String(error)).toContain("room JID");
+                expect(send.called).toBe(false);
+                expect(instance.__mamQueries.size).toEqual(0);
+            });
+
+            test("a query with no target or with records no conversation", async () => {
+                const { instance, send } = setup();
+                await runQuery(instance, { actor, object: { type: "mam" } });
+
+                const iq = send.getCall(0).args[0] as FakeElement;
+                expect(iq.attrs?.to).toEqual(actor.id);
+
+                const entry = instance.__mamQueries.get(iq.attrs?.id ?? "");
+                expect(entry?.target).toBeUndefined();
+                expect(entry?.archive).toEqual(actor.id);
+            });
+
+            test("a rejected send reports the error and clears the query", async () => {
+                const send = sinon.fake.rejects(new Error("socket down"));
+                const { instance } = setup(send);
+
+                let error: unknown;
+                await new Promise<void>((resolve) => {
+                    instance.query(job.queryMam as never, (err) => {
+                        error = err;
+                        resolve();
+                    });
+                });
+
+                expect(String(error)).toContain("socket down");
+                expect(instance.__mamQueries.size).toEqual(0);
+            });
+        });
+
         describe("#disconnect", () => {
             test("calls cleanup", (done) => {
                 let cleanupCalled = false;
@@ -895,6 +1301,8 @@ describe("XMPP", () => {
                     expect(xp.isInitialized()).toEqual(false);
                     expect(xp.__knownRooms.has("partyroom@jabber.net")).toBeFalse();
                     expect(xp.__client).toBeUndefined();
+                    expect(xp.__bareJid).toBeUndefined();
+                    expect(xp.__boundJid).toBeUndefined();
                     sinon.assert.calledOnce(clientBeforeCleanup!.stop as ReturnType<typeof sinon.fake>);
                     sinon.assert.calledOnce(clientBeforeCleanup!.removeAllListeners as ReturnType<typeof sinon.fake>);
                     done();

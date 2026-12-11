@@ -33,6 +33,8 @@ export const PlatformSchema: PlatformSchemaStruct = {
                     { $ref: "#/definitions/objectTypes/presence" },
                     { $ref: "#/definitions/objectTypes/attendance" },
                     { $ref: "#/definitions/objectTypes/room-info" },
+                    { $ref: "#/definitions/objectTypes/mam" },
+                    { $ref: "#/definitions/objectTypes/join" },
                 ],
             },
         },
@@ -85,6 +87,55 @@ export const PlatformSchema: PlatformSchemaStruct = {
                     additionalProperties: false,
                     properties: { type: { enum: ["room-info"] } },
                 },
+                // XEP-0313 MAM history query (see the platform README).
+                mam: {
+                    type: "object",
+                    required: ["type"],
+                    additionalProperties: false,
+                    properties: {
+                        type: { enum: ["mam"] },
+                        max: { type: "integer", minimum: 1 },
+                        start: { type: "string" },
+                        end: { type: "string" },
+                        after: { type: "string" },
+                        // 1:1 peer JID (localpart@domain), a MUC
+                        // occupant/publisher filter (`room@service/nick`), or a
+                        // localpart-less component/gateway JID (`domain`), all of
+                        // which XEP-0313 §4.1.1 allows as a filter. The optional
+                        // localpart and optional `/resource` also reject
+                        // resource-only values (`/nick`) and a missing domain
+                        // (`user@`, `user@/nick`), which would normalize to an
+                        // empty filter and silently select the whole archive.
+                        with: {
+                            type: "string",
+                            minLength: 1,
+                            pattern: "^(?:[^/@]+@)?[^/@]+(?:/.*)?$",
+                        },
+                        // An RSM id, or `true` for the most recent page
+                        // (emits an empty <before/> child).
+                        before: {
+                            oneOf: [
+                                { type: "string" },
+                                { type: "boolean", enum: [true] },
+                            ],
+                        },
+                        // Client correlation token, echoed in the completion so a
+                        // late completion can be matched to its request.
+                        queryId: { type: "string" },
+                    },
+                },
+                // MUC join options (only used when the client supplies them).
+                join: {
+                    type: "object",
+                    required: ["type"],
+                    additionalProperties: false,
+                    properties: {
+                        type: { enum: ["join"] },
+                        // `false` requests no MUC discussion history by
+                        // emitting <history maxchars='0'/> (XEP-0045 §7.2.14).
+                        history: { type: "boolean" },
+                    },
+                },
             },
         },
     },
@@ -122,6 +173,7 @@ export const PlatformSchema: PlatformSchemaStruct = {
                     { $ref: "#/definitions/responses/attendance" },
                     { $ref: "#/definitions/responses/roomInfo" },
                     { $ref: "#/definitions/responses/connect" },
+                    { $ref: "#/definitions/responses/mam" },
                 ],
             },
         },
@@ -151,6 +203,16 @@ export const PlatformSchema: PlatformSchemaStruct = {
                             required: ["id"],
                             additionalProperties: false,
                             properties: { id: { type: "string" } },
+                        },
+                        // Marks an archived (MAM) result, and echoes the client's
+                        // correlation token when one was supplied. Its presence
+                        // distinguishes an archived message from live traffic.
+                        "xmpp:mam": {
+                            type: "object",
+                            additionalProperties: false,
+                            properties: {
+                                queryId: { type: "string" },
+                            },
                         },
                     },
                 },
@@ -191,6 +253,28 @@ export const PlatformSchema: PlatformSchemaStruct = {
                         type: { enum: ["connect"] },
                         status: { type: "string" },
                         condition: { type: "string" },
+                    },
+                },
+                // Completion of a XEP-0313 MAM history query (paging data from
+                // <fin>). Only `type` is required, so an error completion can
+                // carry `{ type: "mam" }` plus a top-level `error`.
+                mam: {
+                    type: "object",
+                    required: ["type"],
+                    additionalProperties: false,
+                    properties: {
+                        type: { enum: ["mam"] },
+                        complete: { type: "boolean" },
+                        // XEP-0313 §4.3.2: whether the archive's results are
+                        // stable (safe to cache long-term). Always emitted on a
+                        // `<fin>` completion (a `<fin>` without the attribute
+                        // means stable); absent on error/timeout completions.
+                        stable: { type: "boolean" },
+                        count: { type: "integer", minimum: 0 },
+                        first: { type: "string" },
+                        last: { type: "string" },
+                        // Echoes the client's correlation token when one was sent.
+                        queryId: { type: "string" },
                     },
                 },
                 roomInfoField: {

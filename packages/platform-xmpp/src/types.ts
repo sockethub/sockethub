@@ -40,6 +40,77 @@ export interface XmppHandlerSession {
     __knownRooms: Set<string>;
     /** Bare JID of the authenticated account, set on connect. */
     __bareJid?: string;
+    /** In-flight MAM queries keyed by their `mam_` id, for result correlation. */
+    __mamQueries: Map<string, XmppMamQuery>;
     actor?: ActivityActor;
     connection?: { disconnect?: () => void };
+}
+
+/**
+ * Context for an in-flight XEP-0313 MAM query, keyed by the query's `mam_` id.
+ * The target lets streamed results be attributed to the room/conversation the
+ * client asked about (the outer `<message>` envelope only carries the archive).
+ */
+export interface XmppMamQuery {
+    target?: ActivityActor;
+    /**
+     * The archive entity the query was addressed to (the room JID for a MUC,
+     * or the account's own bare JID for 1:1). Streamed results and the
+     * completion are only accepted when the stanza `from` matches this, per
+     * XEP-0313 §4 — a peer cannot forge the server-stamped `from`.
+     */
+    archive?: string;
+    /**
+     * The client's correlation token (echoed in the completion), if one was
+     * supplied. Lets the client match a completion to its request even after a
+     * timeout. Distinct from the internal `mam_` IQ id that keys the query.
+     */
+    queryId?: string;
+    /**
+     * The server-bound full JID (falling back to the account/actor JID), so the
+     * timeout completion is addressed like the `<fin>`/error completions, which
+     * use the response stanza's `to`.
+     */
+    respondTo?: string;
+    /**
+     * Timer that removes the query and emits an error completion when the
+     * server stops answering. Cleared on `<fin>`/error and in `cleanup()`.
+     */
+    timer?: ReturnType<typeof setTimeout>;
+    /**
+     * Re-arm the (idle) timeout. Called when a matching result arrives, so a
+     * slow page that keeps streaming is not cut off: the timeout only fires
+     * after `MAM_QUERY_TIMEOUT_MS` without a result.
+     */
+    resetTimer?: () => void;
+}
+
+/** Inbound `object` of a MUC join (`join` verb, `object.type: "join"`). */
+export interface XmppJoinObject {
+    type: "join";
+    /**
+     * `false` requests no MUC discussion history by emitting
+     * `<history maxchars='0'/>` (XEP-0045 §7.2.14).
+     */
+    history?: boolean;
+}
+
+/** Inbound `object` of a MAM history query (`query` verb, `object.type: "mam"`). */
+export interface XmppMamQueryObject {
+    type: "mam";
+    /** Page size (XEP-0059 `<max>`). */
+    max?: number;
+    /** ISO 8601 lower bound for the message archive. */
+    start?: string;
+    /** ISO 8601 upper bound for the message archive. */
+    end?: string;
+    /** RSM id to fetch messages *before*, or `true` for the most recent page. */
+    before?: string | true;
+    /** RSM id to fetch messages *after*. */
+    after?: string;
+    /** 1:1 peer bare JID (auto-derived from the target for person queries),
+     *  or an optional publisher/occupant filter on a room query. */
+    with?: string;
+    /** Optional client correlation token, echoed in the completion. */
+    queryId?: string;
 }
