@@ -8,6 +8,8 @@ export interface StanzaMamQuery {
 export interface StanzaSetup {
     /** In-flight MAM queries to register before feeding the stanza. */
     mam?: StanzaMamQuery[];
+    /** Room JIDs to register in `__knownRooms`, so actor/typing matches. */
+    knownRooms?: string[];
     /**
      * In-flight account-self queries (`displayed_query_`/`server_info_`) to
      * register before feeding the stanza. The expected sender defaults to the
