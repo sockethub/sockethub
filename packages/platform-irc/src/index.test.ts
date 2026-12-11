@@ -51,6 +51,7 @@ mock.module("irc-socket-sasl", () => ({
 }));
 
 const { default: IRC, flattenConnectOptions } = await import("./index");
+const { resolveIrcTarget } = await import("./irc-actions");
 
 const actor = {
     type: "person",
@@ -108,7 +109,7 @@ describe("Initialize IRC Platform", () => {
             },
             sendToClient: () => {},
         });
-        platform.ircConnect = (
+        platform.session.ircConnect = (
             credentials: CredentialsObject,
             cb: GetClientCallback,
         ) => {
@@ -117,10 +118,10 @@ describe("Initialize IRC Platform", () => {
                 on: () => {},
                 raw: () => {},
             };
-            platform.client = client;
-            platform.credentials = credentials;
-            platform.handledActors.add(credentials.actor.id);
-            platform.registerListeners(credentials.object.server);
+            platform.session.client = client;
+            platform.session.credentials = credentials;
+            platform.session.handledActors.add(credentials.actor.id);
+            platform.incoming.attach(client, credentials.object.server);
             cb(null, client);
         };
         if (!getPlatformSchema("irc/credentials")) {
@@ -465,7 +466,7 @@ describe("Initialize IRC Platform", () => {
 
         it("preserves multiple channel sigils when resolving a room target", () => {
             expect(
-                platform.resolveIrcTarget({
+                resolveIrcTarget({
                     type: "room",
                     id: "##a-room@irc.example.com",
                 }),
@@ -488,15 +489,15 @@ describe("Initialize IRC Platform", () => {
             await new Promise((resolve) => setImmediate(resolve));
 
             expect(() => {
-                platform.irc2as.input(
+                platform.incoming.irc2as.input(
                     ":irc.example.com 473 testingham #a-room :Cannot join channel (+i)",
                 );
             }).not.toThrow();
             await new Promise((resolve) => setImmediate(resolve));
 
             expect(failure).toEqual("Cannot join channel (+i)");
-            expect(platform.jobQueue.length).toEqual(0);
-            expect(platform.channels.has("#a-room")).toEqual(false);
+            expect(platform.jobs.size).toEqual(0);
+            expect(platform.actions.channels.has("#a-room")).toEqual(false);
         });
 
         it("does not let the PONG from a failed join complete the next join", () => {
@@ -512,7 +513,7 @@ describe("Initialize IRC Platform", () => {
                     first = err;
                 },
             );
-            platform.irc2as.input(
+            platform.incoming.irc2as.input(
                 ":irc.example.com 473 testingham #a-room :Cannot join channel (+i)",
             );
             expect(first).toEqual("Cannot join channel (+i)");
@@ -539,23 +540,23 @@ describe("Initialize IRC Platform", () => {
             // join is already queued, which is what happens when the client
             // pipelines a second command and Redis starts it before the
             // remote PONG arrives.
-            platform.irc2as.input(
+            platform.incoming.irc2as.input(
                 ":irc.example.com PONG irc.example.com :testingham",
             );
             expect(second).toEqual("pending");
-            expect(platform.channels.has("#other-room")).toEqual(false);
-            expect(platform.jobQueue.length).toEqual(1);
+            expect(platform.actions.channels.has("#other-room")).toEqual(false);
+            expect(platform.jobs.size).toEqual(1);
 
-            platform.irc2as.input(
+            platform.incoming.irc2as.input(
                 ":irc.example.com PONG irc.example.com :testingham",
             );
             expect(second).toEqual(null);
-            expect(platform.channels.has("#other-room")).toEqual(true);
-            expect(platform.jobQueue.length).toEqual(0);
+            expect(platform.actions.channels.has("#other-room")).toEqual(true);
+            expect(platform.jobs.size).toEqual(0);
         });
 
         it("does not skip a join acknowledgement when a numeric error had no command in flight", () => {
-            platform.irc2as.input(
+            platform.incoming.irc2as.input(
                 ":irc.example.com 473 testingham #secret :Cannot join channel (+i)",
             );
 
@@ -571,12 +572,12 @@ describe("Initialize IRC Platform", () => {
                     result = err ?? null;
                 },
             );
-            platform.irc2as.input(
+            platform.incoming.irc2as.input(
                 ":irc.example.com PONG irc.example.com :testingham",
             );
 
             expect(result).toEqual(null);
-            expect(platform.channels.has("#a-room")).toEqual(true);
+            expect(platform.actions.channels.has("#a-room")).toEqual(true);
         });
 
         describe("after join", () => {
@@ -590,11 +591,11 @@ describe("Initialize IRC Platform", () => {
                     },
                     done,
                 );
-                platform.completeJob();
+                platform.jobs.completeNext();
             });
 
             it("has join channel registered", () => {
-                expect(platform.channels.has("#a-room")).toEqual(true);
+                expect(platform.actions.channels.has("#a-room")).toEqual(true);
             });
 
             it("leave()", (done) => {
@@ -607,7 +608,7 @@ describe("Initialize IRC Platform", () => {
                     },
                     done,
                 );
-                platform.completeJob();
+                platform.jobs.completeNext();
             });
 
             it("send()", (done) => {
@@ -621,7 +622,7 @@ describe("Initialize IRC Platform", () => {
                     } as ActivityStream,
                     done,
                 );
-                platform.completeJob();
+                platform.jobs.completeNext();
             });
 
             describe("incoming CTCP", () => {
@@ -630,7 +631,7 @@ describe("Initialize IRC Platform", () => {
                 beforeEach(() => {
                     rawCalls = [];
                     delivered = [];
-                    platform.client.raw = (...args: Array<unknown>) =>
+                    platform.session.client.raw = (...args: Array<unknown>) =>
                         rawCalls.push(args);
                     platform.sendToClient = (msg: ActivityStream) => {
                         delivered.push(msg);
@@ -638,7 +639,7 @@ describe("Initialize IRC Platform", () => {
                 });
 
                 it("answers a VERSION request itself and hides it from the client", () => {
-                    platform.irc2as.input(
+                    platform.incoming.irc2as.input(
                         ":alice!u@h PRIVMSG testingham :\u0001VERSION\u0001",
                     );
                     expect(delivered).toEqual([]);
@@ -650,7 +651,7 @@ describe("Initialize IRC Platform", () => {
                 });
 
                 it("echoes a PING request's argument", () => {
-                    platform.irc2as.input(
+                    platform.incoming.irc2as.input(
                         ":alice!u@h PRIVMSG testingham :\u0001PING 1234567890\u0001",
                     );
                     expect(delivered).toEqual([]);
@@ -660,7 +661,7 @@ describe("Initialize IRC Platform", () => {
                 });
 
                 it("drops an unsupported request without replying or delivering it", () => {
-                    platform.irc2as.input(
+                    platform.incoming.irc2as.input(
                         ":alice!u@h PRIVMSG testingham :\u0001TIME\u0001",
                     );
                     expect(delivered).toEqual([]);
@@ -668,7 +669,7 @@ describe("Initialize IRC Platform", () => {
                 });
 
                 it("drops a CTCP reply without delivering it", () => {
-                    platform.irc2as.input(
+                    platform.incoming.irc2as.input(
                         ":alice!u@h NOTICE testingham :\u0001VERSION WeeChat 4.1.0\u0001",
                     );
                     expect(delivered).toEqual([]);
@@ -676,7 +677,7 @@ describe("Initialize IRC Platform", () => {
                 });
 
                 it("still delivers a CTCP ACTION as a me object", () => {
-                    platform.irc2as.input(
+                    platform.incoming.irc2as.input(
                         ":alice!u@h PRIVMSG #a-room :\u0001ACTION waves\u0001",
                     );
                     expect(rawCalls).toEqual([]);
@@ -690,7 +691,7 @@ describe("Initialize IRC Platform", () => {
 
             it("rejects IRC line injection before writing to the socket", async () => {
                 const rawCalls: Array<unknown> = [];
-                platform.client.raw = (...args) => rawCalls.push(args);
+                platform.session.client.raw = (...args) => rawCalls.push(args);
 
                 const err = await new Promise((resolve) => {
                     platform.send(
@@ -711,7 +712,7 @@ describe("Initialize IRC Platform", () => {
 
             it("rejects IRC line injection in a person target id", async () => {
                 const rawCalls: Array<unknown> = [];
-                platform.client.raw = (...args) => rawCalls.push(args);
+                platform.session.client.raw = (...args) => rawCalls.push(args);
 
                 const err = await new Promise((resolve) => {
                     platform.send(
@@ -741,8 +742,8 @@ describe("Initialize IRC Platform", () => {
             // for the sender's PRIVMSG/CTCP ACTION).
             it("send() /me completes synchronously without queueing", async () => {
                 const rawCalls: Array<unknown> = [];
-                platform.client.raw = (...args) => rawCalls.push(args);
-                expect(platform.jobQueue.length).toEqual(0);
+                platform.session.client.raw = (...args) => rawCalls.push(args);
+                expect(platform.jobs.size).toEqual(0);
                 const meErr = await new Promise((resolve) => {
                     platform.send(
                         {
@@ -756,7 +757,7 @@ describe("Initialize IRC Platform", () => {
                     );
                 });
                 expect(meErr).toBeUndefined();
-                expect(platform.jobQueue.length).toEqual(0);
+                expect(platform.jobs.size).toEqual(0);
                 // CTCP ACTION framing: payload delimited by 0x01 bytes
                 expect(rawCalls).toEqual([
                     [
@@ -782,7 +783,7 @@ describe("Initialize IRC Platform", () => {
                 );
                 // Wait a tick for the async send path to push onto jobQueue.
                 await new Promise((r) => setImmediate(r));
-                expect(platform.jobQueue.length).toEqual(1);
+                expect(platform.jobs.size).toEqual(1);
 
                 // Now issue a /me. Its done callback should fire without
                 // touching the queued handler of the prior send.
@@ -800,12 +801,12 @@ describe("Initialize IRC Platform", () => {
                 });
                 expect(meErr).toBeUndefined();
                 expect(normalDoneCalls).toEqual(0);
-                expect(platform.jobQueue.length).toEqual(1);
+                expect(platform.jobs.size).toEqual(1);
 
                 // Drain the normal send's handler explicitly.
-                platform.completeJob();
+                platform.jobs.completeNext();
                 expect(normalDoneCalls).toEqual(1);
-                expect(platform.jobQueue.length).toEqual(0);
+                expect(platform.jobs.size).toEqual(0);
             });
 
             it("update() topic", (done) => {
@@ -820,7 +821,7 @@ describe("Initialize IRC Platform", () => {
                     validCredentials,
                     done,
                 );
-                platform.completeJob();
+                platform.jobs.completeNext();
             });
 
             it("update() nick change", (done) => {
@@ -835,7 +836,7 @@ describe("Initialize IRC Platform", () => {
                     validCredentials,
                     done,
                 );
-                platform.completeJob();
+                platform.jobs.completeNext();
             });
 
             it("update() nick change reports an actor-update failure", (done) => {
@@ -855,12 +856,12 @@ describe("Initialize IRC Platform", () => {
                         done();
                     },
                 );
-                platform.completeJob();
+                platform.jobs.completeNext();
             });
 
             it("keeps the stored identity when actor update fails after the server accepts", async () => {
                 const rawCalls: Array<unknown> = [];
-                platform.client.raw = (...args: Array<unknown>) => {
+                platform.session.client.raw = (...args: Array<unknown>) => {
                     rawCalls.push(args);
                 };
                 platform.updateActor = () =>
@@ -881,7 +882,7 @@ describe("Initialize IRC Platform", () => {
                     },
                 );
                 await new Promise((resolve) => setImmediate(resolve));
-                platform.completeJob();
+                platform.jobs.completeNext();
                 await new Promise((resolve) => setImmediate(resolve));
 
                 expect(failure).toEqual("redis down");
@@ -896,10 +897,10 @@ describe("Initialize IRC Platform", () => {
                 expect(creds.actor.id).toEqual("testingham@irc.example.com");
                 expect(creds.actor.name).toEqual("testingham");
                 expect(
-                    platform.handledActors.has("testingham@irc.example.com"),
+                    platform.session.handledActors.has("testingham@irc.example.com"),
                 ).toEqual(false);
                 expect(
-                    platform.handledActors.has("testler@irc.example.com"),
+                    platform.session.handledActors.has("testler@irc.example.com"),
                 ).toEqual(true);
             });
 
@@ -921,9 +922,9 @@ describe("Initialize IRC Platform", () => {
                         creds,
                         () => resolve(),
                     );
-                    setImmediate(() => platform.completeJob());
+                    setImmediate(() => platform.jobs.completeNext());
                 });
-                expect(platform.handledActors.has(newActor.id)).toEqual(true);
+                expect(platform.session.handledActors.has(newActor.id)).toEqual(true);
 
                 // Second rename, still addressed as the old actor, succeeds.
                 platform.updateActor = async () => {};
@@ -944,17 +945,17 @@ describe("Initialize IRC Platform", () => {
                         creds,
                         () => resolve(),
                     );
-                    setImmediate(() => platform.completeJob());
+                    setImmediate(() => platform.jobs.completeNext());
                 });
 
                 // Only the nick the socket holds remains. Whoever takes the
                 // released one must not be treated as this connection.
-                expect([...platform.handledActors]).toEqual([third.id]);
+                expect([...platform.session.handledActors]).toEqual([third.id]);
             });
 
             it("does not send NICK when the rename would overwrite another account", async () => {
                 const rawCalls: Array<unknown> = [];
-                platform.client.raw = (...args: Array<unknown>) => {
+                platform.session.client.raw = (...args: Array<unknown>) => {
                     rawCalls.push(args);
                 };
                 platform.prepareActorUpdate = () =>
@@ -984,7 +985,7 @@ describe("Initialize IRC Platform", () => {
                     "cannot rename testingham@irc.example.com to testler@irc.example.com: credentials already stored for testler@irc.example.com",
                 );
                 expect(rawCalls).toEqual([]);
-                expect(platform.jobQueue.length).toEqual(0);
+                expect(platform.jobs.size).toEqual(0);
                 expect(creds.object.nick).toEqual("testingham");
                 expect(creds.actor.id).toEqual(
                     "testingham@irc.example.com",
@@ -1013,8 +1014,8 @@ describe("Initialize IRC Platform", () => {
                 );
                 await new Promise((resolve) => setImmediate(resolve));
 
-                expect(platform.handledActors.has(newActor.id)).toEqual(false);
-                expect(platform.jobQueue.length).toEqual(1);
+                expect(platform.session.handledActors.has(newActor.id)).toEqual(false);
+                expect(platform.jobs.size).toEqual(1);
 
                 const fromRequestedNick = {
                     "@context": IRC_CONTEXT,
@@ -1026,18 +1027,18 @@ describe("Initialize IRC Platform", () => {
                     },
                     object: { type: "message", content: "still my nick" },
                 } as ActivityStream;
-                platform.irc2as.events.emit("incoming", fromRequestedNick);
+                platform.incoming.irc2as.events.emit("incoming", fromRequestedNick);
 
                 expect(finished).toEqual(false);
-                expect(platform.jobQueue.length).toEqual(1);
+                expect(platform.jobs.size).toEqual(1);
                 expect(delivered).toEqual([fromRequestedNick]);
 
-                platform.completeJob();
+                platform.jobs.completeNext();
                 await new Promise((resolve) => setImmediate(resolve));
 
                 expect(finished).toEqual(true);
-                expect(platform.handledActors.has(actor.id)).toEqual(false);
-                expect(platform.handledActors.has(newActor.id)).toEqual(true);
+                expect(platform.session.handledActors.has(actor.id)).toEqual(false);
+                expect(platform.session.handledActors.has(newActor.id)).toEqual(true);
 
                 const fromPreviousNick = {
                     "@context": IRC_CONTEXT,
@@ -1045,7 +1046,7 @@ describe("Initialize IRC Platform", () => {
                     actor: { type: "person", id: actor.id, name: actor.name },
                     object: { type: "message", content: "I took the old nick" },
                 } as ActivityStream;
-                platform.irc2as.events.emit("incoming", fromPreviousNick);
+                platform.incoming.irc2as.events.emit("incoming", fromPreviousNick);
                 expect(delivered).toEqual([
                     fromRequestedNick,
                     fromPreviousNick,
@@ -1070,11 +1071,11 @@ describe("Initialize IRC Platform", () => {
                 );
                 await new Promise((resolve) => setImmediate(resolve));
 
-                platform.completeJob("Nickname is already in use");
+                platform.jobs.completeNext("Nickname is already in use");
 
                 expect(failure).toEqual("Nickname is already in use");
-                expect(platform.handledActors.has(actor.id)).toEqual(true);
-                expect(platform.handledActors.has(newActor.id)).toEqual(false);
+                expect(platform.session.handledActors.has(actor.id)).toEqual(true);
+                expect(platform.session.handledActors.has(newActor.id)).toEqual(false);
             });
 
             it("does not let the PONG from a successful nick change complete the next join", async () => {
@@ -1095,11 +1096,11 @@ describe("Initialize IRC Platform", () => {
                 );
                 await new Promise((resolve) => setImmediate(resolve));
 
-                platform.irc2as.input(":testingham!u@h NICK testler");
+                platform.incoming.irc2as.input(":testingham!u@h NICK testler");
                 await new Promise((resolve) => setImmediate(resolve));
 
                 expect(nickResult).toEqual(null);
-                expect(platform.jobQueue.length).toEqual(0);
+                expect(platform.jobs.size).toEqual(0);
 
                 const otherRoom = {
                     type: "room",
@@ -1123,19 +1124,19 @@ describe("Initialize IRC Platform", () => {
                 // This PONG answers the PING sent with the nick change. The
                 // next join is already queued, which is what happens when
                 // Redis starts it before the remote PONG arrives.
-                platform.irc2as.input(
+                platform.incoming.irc2as.input(
                     ":irc.example.com PONG irc.example.com :testingham",
                 );
                 expect(joinResult).toEqual("pending");
-                expect(platform.channels.has("#other-room")).toEqual(false);
-                expect(platform.jobQueue.length).toEqual(1);
+                expect(platform.actions.channels.has("#other-room")).toEqual(false);
+                expect(platform.jobs.size).toEqual(1);
 
-                platform.irc2as.input(
+                platform.incoming.irc2as.input(
                     ":irc.example.com PONG irc.example.com :testingham",
                 );
                 expect(joinResult).toEqual(null);
-                expect(platform.channels.has("#other-room")).toEqual(true);
-                expect(platform.jobQueue.length).toEqual(0);
+                expect(platform.actions.channels.has("#other-room")).toEqual(true);
+                expect(platform.jobs.size).toEqual(0);
             });
 
             it("still acknowledges a join when the nick change PONG arrived first", async () => {
@@ -1156,8 +1157,8 @@ describe("Initialize IRC Platform", () => {
                 );
                 await new Promise((resolve) => setImmediate(resolve));
 
-                platform.irc2as.input(":testingham!u@h NICK testler");
-                platform.irc2as.input(
+                platform.incoming.irc2as.input(":testingham!u@h NICK testler");
+                platform.incoming.irc2as.input(
                     ":irc.example.com PONG irc.example.com :testingham",
                 );
                 await new Promise((resolve) => setImmediate(resolve));
@@ -1181,13 +1182,13 @@ describe("Initialize IRC Platform", () => {
                     },
                 );
                 await new Promise((resolve) => setImmediate(resolve));
-                platform.irc2as.input(
+                platform.incoming.irc2as.input(
                     ":irc.example.com PONG irc.example.com :testingham",
                 );
 
                 expect(joinResult).toEqual(null);
-                expect(platform.channels.has("#other-room")).toEqual(true);
-                expect(platform.jobQueue.length).toEqual(0);
+                expect(platform.actions.channels.has("#other-room")).toEqual(true);
+                expect(platform.jobs.size).toEqual(0);
             });
 
             it("still acknowledges a join when the nick change PONG arrives before the echo", async () => {
@@ -1210,10 +1211,10 @@ describe("Initialize IRC Platform", () => {
 
                 // A bouncer answers PING locally, before the upstream NICK
                 // echo. That PONG is not this job's completion.
-                platform.irc2as.input(
+                platform.incoming.irc2as.input(
                     ":irc.example.com PONG irc.example.com :testingham",
                 );
-                platform.irc2as.input(":testingham!u@h NICK testler");
+                platform.incoming.irc2as.input(":testingham!u@h NICK testler");
                 await new Promise((resolve) => setImmediate(resolve));
                 expect(nickResult).toEqual(null);
 
@@ -1235,13 +1236,13 @@ describe("Initialize IRC Platform", () => {
                     },
                 );
                 await new Promise((resolve) => setImmediate(resolve));
-                platform.irc2as.input(
+                platform.incoming.irc2as.input(
                     ":irc.example.com PONG irc.example.com :testingham",
                 );
 
                 expect(joinResult).toEqual(null);
-                expect(platform.channels.has("#other-room")).toEqual(true);
-                expect(platform.jobQueue.length).toEqual(0);
+                expect(platform.actions.channels.has("#other-room")).toEqual(true);
+                expect(platform.jobs.size).toEqual(0);
             });
 
             it("fails a nick change when the server replies that the nick is in use", async () => {
@@ -1268,16 +1269,16 @@ describe("Initialize IRC Platform", () => {
                 // because a nick change only completes on nickAck, the PONG
                 // for the trailing PING never unblocked the command.
                 expect(() => {
-                    platform.irc2as.input(
+                    platform.incoming.irc2as.input(
                         ":irc.example.com 433 testingham testler :Nickname is already in use.",
                     );
                 }).not.toThrow();
                 await new Promise((resolve) => setImmediate(resolve));
 
                 expect(failure).toEqual("Nickname is already in use.");
-                expect(platform.jobQueue.length).toEqual(0);
-                expect(platform.handledActors.has(actor.id)).toEqual(true);
-                expect(platform.handledActors.has(newActor.id)).toEqual(false);
+                expect(platform.jobs.size).toEqual(0);
+                expect(platform.session.handledActors.has(actor.id)).toEqual(true);
+                expect(platform.session.handledActors.has(newActor.id)).toEqual(false);
                 expect(creds.object.nick).toEqual("testingham");
                 expect(creds.actor.id).toEqual(actor.id);
             });
@@ -1305,7 +1306,7 @@ describe("Initialize IRC Platform", () => {
                 // and a nick change only completes on nickAck or an error, so
                 // the PONG for the trailing PING never unblocked the command.
                 // Every later join or send then waited behind it.
-                platform.irc2as.input(
+                platform.incoming.irc2as.input(
                     ":irc.example.com 438 testingham testler :Nick change too fast. Please wait 29 seconds.",
                 );
                 await new Promise((resolve) => setImmediate(resolve));
@@ -1313,9 +1314,9 @@ describe("Initialize IRC Platform", () => {
                 expect(failure).toEqual(
                     "Nick change too fast. Please wait 29 seconds.",
                 );
-                expect(platform.jobQueue.length).toEqual(0);
-                expect(platform.handledActors.has(actor.id)).toEqual(true);
-                expect(platform.handledActors.has(newActor.id)).toEqual(false);
+                expect(platform.jobs.size).toEqual(0);
+                expect(platform.session.handledActors.has(actor.id)).toEqual(true);
+                expect(platform.session.handledActors.has(newActor.id)).toEqual(false);
                 expect(creds.object.nick).toEqual("testingham");
             });
 
@@ -1337,10 +1338,10 @@ describe("Initialize IRC Platform", () => {
                 );
                 await new Promise((resolve) => setImmediate(resolve));
 
-                platform.irc2as.input(
+                platform.incoming.irc2as.input(
                     ":irc.example.com PONG irc.example.com :testingham",
                 );
-                platform.irc2as.input(
+                platform.incoming.irc2as.input(
                     ":irc.example.com 433 testingham testler :Nickname is already in use.",
                 );
                 await new Promise((resolve) => setImmediate(resolve));
@@ -1364,23 +1365,23 @@ describe("Initialize IRC Platform", () => {
                     },
                 );
                 await new Promise((resolve) => setImmediate(resolve));
-                platform.irc2as.input(
+                platform.incoming.irc2as.input(
                     ":irc.example.com PONG irc.example.com :testingham",
                 );
 
                 expect(joinResult).toEqual(null);
-                expect(platform.channels.has("#other-room")).toEqual(true);
-                expect(platform.jobQueue.length).toEqual(0);
+                expect(platform.actions.channels.has("#other-room")).toEqual(true);
+                expect(platform.jobs.size).toEqual(0);
             });
 
             it("does not throw when a numeric error arrives with no command in flight", () => {
-                platform.ircConnect(validCredentials, () => {});
+                platform.session.ircConnect(validCredentials, () => {});
                 expect(() => {
-                    platform.irc2as.input(
+                    platform.incoming.irc2as.input(
                         ":irc.example.com 473 testingham #a-room :Cannot join channel (+i)",
                     );
                 }).not.toThrow();
-                expect(platform.jobQueue.length).toEqual(0);
+                expect(platform.jobs.size).toEqual(0);
             });
 
             it("delivers a server-initiated nick change while idle", async () => {
@@ -1404,18 +1405,18 @@ describe("Initialize IRC Platform", () => {
                     object: { type: "address" },
                 } as ActivityStream;
 
-                platform.irc2as.events.emit("incoming", forced);
+                platform.incoming.irc2as.events.emit("incoming", forced);
                 await new Promise((resolve) => setImmediate(resolve));
 
-                expect(platform.jobQueue.length).toEqual(0);
+                expect(platform.jobs.size).toEqual(0);
                 expect(delivered).toEqual([forced]);
                 expect(actorUpdated).toEqual(true);
-                expect(platform.handledActors.has(actor.id)).toEqual(false);
-                expect(platform.handledActors.has(forced.target.id)).toEqual(
+                expect(platform.session.handledActors.has(actor.id)).toEqual(false);
+                expect(platform.session.handledActors.has(forced.target.id)).toEqual(
                     true,
                 );
-                expect(platform.credentials.object.nick).toEqual("Guest12345");
-                expect(platform.credentials.actor.id).toEqual(
+                expect(platform.session.credentials.object.nick).toEqual("Guest12345");
+                expect(platform.session.credentials.actor.id).toEqual(
                     "Guest12345@irc.example.com",
                 );
             });
@@ -1425,8 +1426,8 @@ describe("Initialize IRC Platform", () => {
                 platform.sendToClient = (msg: ActivityStream) => {
                     delivered.push(msg);
                 };
-                const storedNick = platform.credentials.object.nick;
-                const storedActorId = platform.credentials.actor.id;
+                const storedNick = platform.session.credentials.object.nick;
+                const storedActorId = platform.session.credentials.actor.id;
                 const collision =
                     "cannot rename testingham@irc.example.com to Guest12345@irc.example.com: credentials already stored for Guest12345@irc.example.com";
                 platform.updateActor = async () => {
@@ -1444,17 +1445,17 @@ describe("Initialize IRC Platform", () => {
                     object: { type: "address" },
                 } as ActivityStream;
 
-                platform.irc2as.events.emit("incoming", forced);
+                platform.incoming.irc2as.events.emit("incoming", forced);
                 await new Promise((resolve) => setImmediate(resolve));
 
                 // Delivered with the error so the client does not move its
                 // replay state onto an account it would then overwrite.
                 expect(delivered).toEqual([{ ...forced, error: collision }]);
-                expect(platform.credentials.object.nick).toEqual(storedNick);
-                expect(platform.credentials.actor.id).toEqual(storedActorId);
+                expect(platform.session.credentials.object.nick).toEqual(storedNick);
+                expect(platform.session.credentials.actor.id).toEqual(storedActorId);
                 // The socket holds the forced nick regardless.
-                expect(platform.handledActors.has(actor.id)).toEqual(false);
-                expect(platform.handledActors.has(forced.target.id)).toEqual(
+                expect(platform.session.handledActors.has(actor.id)).toEqual(false);
+                expect(platform.session.handledActors.has(forced.target.id)).toEqual(
                     true,
                 );
 
@@ -1470,10 +1471,10 @@ describe("Initialize IRC Platform", () => {
                     },
                     object: { type: "address" },
                 } as ActivityStream;
-                platform.irc2as.events.emit("incoming", stranger);
+                platform.incoming.irc2as.events.emit("incoming", stranger);
                 await new Promise((resolve) => setImmediate(resolve));
                 expect(delivered[1]).toEqual(stranger);
-                expect(platform.credentials.actor.id).toEqual(storedActorId);
+                expect(platform.session.credentials.actor.id).toEqual(storedActorId);
             });
 
             it("does not reclaim a released nick when the next command uses it", async () => {
@@ -1481,8 +1482,8 @@ describe("Initialize IRC Platform", () => {
                 platform.sendToClient = (msg: ActivityStream) => {
                     delivered.push(msg);
                 };
-                const storedNick = platform.credentials.object.nick;
-                const storedActorId = platform.credentials.actor.id;
+                const storedNick = platform.session.credentials.object.nick;
+                const storedActorId = platform.session.credentials.actor.id;
                 let updates = 0;
                 platform.updateActor = async () => {
                     updates += 1;
@@ -1502,9 +1503,9 @@ describe("Initialize IRC Platform", () => {
                     object: { type: "address" },
                 } as ActivityStream;
 
-                platform.irc2as.events.emit("incoming", forced);
+                platform.incoming.irc2as.events.emit("incoming", forced);
                 await new Promise((resolve) => setImmediate(resolve));
-                expect(platform.handledActors.has(actor.id)).toEqual(false);
+                expect(platform.session.handledActors.has(actor.id)).toEqual(false);
 
                 // The client was told the rename failed, so it keeps sending
                 // as the nick the server already released.
@@ -1521,7 +1522,7 @@ describe("Initialize IRC Platform", () => {
                     },
                 );
                 expect(left).toBeUndefined();
-                expect(platform.handledActors.has(actor.id)).toEqual(false);
+                expect(platform.session.handledActors.has(actor.id)).toEqual(false);
 
                 const stranger = {
                     "@context": IRC_CONTEXT,
@@ -1534,17 +1535,17 @@ describe("Initialize IRC Platform", () => {
                     },
                     object: { type: "address" },
                 } as ActivityStream;
-                platform.irc2as.events.emit("incoming", stranger);
+                platform.incoming.irc2as.events.emit("incoming", stranger);
                 await new Promise((resolve) => setImmediate(resolve));
 
                 expect(updates).toEqual(1);
                 expect(delivered[1]).toEqual(stranger);
-                expect(platform.credentials.object.nick).toEqual(storedNick);
-                expect(platform.credentials.actor.id).toEqual(storedActorId);
+                expect(platform.session.credentials.object.nick).toEqual(storedNick);
+                expect(platform.session.credentials.actor.id).toEqual(storedActorId);
                 expect(
-                    platform.handledActors.has("other@irc.example.com"),
+                    platform.session.handledActors.has("other@irc.example.com"),
                 ).toEqual(false);
-                expect(platform.handledActors.has(forced.target.id)).toEqual(
+                expect(platform.session.handledActors.has(forced.target.id)).toEqual(
                     true,
                 );
             });
@@ -1568,7 +1569,7 @@ describe("Initialize IRC Platform", () => {
                     },
                 );
                 await new Promise((resolve) => setImmediate(resolve));
-                expect(platform.jobQueue.length).toEqual(1);
+                expect(platform.jobs.size).toEqual(1);
 
                 const forced = {
                     "@context": IRC_CONTEXT,
@@ -1581,17 +1582,17 @@ describe("Initialize IRC Platform", () => {
                     },
                     object: { type: "address" },
                 } as ActivityStream;
-                platform.irc2as.events.emit("incoming", forced);
+                platform.incoming.irc2as.events.emit("incoming", forced);
                 await new Promise((resolve) => setImmediate(resolve));
 
                 expect(sendFinished).toEqual(false);
-                expect(platform.jobQueue.length).toEqual(1);
+                expect(platform.jobs.size).toEqual(1);
                 expect(delivered).toEqual([forced]);
-                expect(platform.handledActors.has(forced.target.id)).toEqual(
+                expect(platform.session.handledActors.has(forced.target.id)).toEqual(
                     true,
                 );
 
-                platform.completeJob();
+                platform.jobs.completeNext();
                 expect(sendFinished).toEqual(true);
             });
 
@@ -1613,7 +1614,7 @@ describe("Initialize IRC Platform", () => {
                 );
                 await new Promise((resolve) => setImmediate(resolve));
 
-                platform.irc2as.events.emit("incoming", {
+                platform.incoming.irc2as.events.emit("incoming", {
                     "@context": IRC_CONTEXT,
                     type: "update",
                     actor: { type: "person", id: actor.id, name: actor.name },
@@ -1623,15 +1624,15 @@ describe("Initialize IRC Platform", () => {
                 await new Promise((resolve) => setImmediate(resolve));
 
                 expect(finished).toEqual(true);
-                expect(platform.jobQueue.length).toEqual(0);
-                expect(platform.handledActors.has(newActor.id)).toEqual(true);
+                expect(platform.jobs.size).toEqual(0);
+                expect(platform.session.handledActors.has(newActor.id)).toEqual(true);
             });
 
             describe("query() channels", () => {
                 let rawCalls;
                 beforeEach(() => {
                     rawCalls = [];
-                    platform.client.raw = (...args) => {
+                    platform.session.client.raw = (...args) => {
                         rawCalls.push(args);
                     };
                 });
@@ -1717,7 +1718,7 @@ describe("Initialize IRC Platform", () => {
                 let rawCalls;
                 beforeEach(() => {
                     rawCalls = [];
-                    platform.client.raw = (...args) => {
+                    platform.session.client.raw = (...args) => {
                         rawCalls.push(args);
                     };
                 });
@@ -1855,7 +1856,7 @@ describe("ircConnect TLS certificate validation", () => {
 
     const connect = (credentials) =>
         new Promise((resolve, reject) => {
-            platform.ircConnect(credentials, (err) => {
+            platform.session.ircConnect(credentials, (err) => {
                 if (err) {
                     reject(new Error(String(err)));
                     return;
@@ -1916,7 +1917,7 @@ describe("ircConnect TLS certificate validation", () => {
             }),
         ).rejects.toThrow("blocked non-public address 127.0.0.1");
         expect(capturedIrcSocketOptions).toBeUndefined();
-        expect(platform.clientConnecting).toBe(false);
+        expect(platform.session.clientConnecting).toBe(false);
     });
 
     it("resolves server host names through the guarded lookup", async () => {
@@ -1977,10 +1978,10 @@ describe("ircConnect TLS certificate validation", () => {
 
         expect(capturedIrcSocketOptions?.nicknames).toEqual(["alice_away"]);
         expect(capturedIrcSocketOptions?.username).toEqual("alice");
-        expect(platform.handledActors.has("alice_away@irc.example.com")).toEqual(
+        expect(platform.session.handledActors.has("alice_away@irc.example.com")).toEqual(
             true,
         );
-        expect(platform.handledActors.has("alice@irc.example.com")).toEqual(
+        expect(platform.session.handledActors.has("alice@irc.example.com")).toEqual(
             false,
         );
     });

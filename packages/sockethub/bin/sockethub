@@ -2,6 +2,10 @@
 // Startup failures before the server registers its own fatal handlers (a
 // missing build, an unreadable config) would otherwise surface as an
 // unhandled rejection with no clean message and no exit code.
+// A release always bumps this package, and the server package only when it
+// changed, so tell the server which release it is running as.
+process.env.SOCKETHUB_RELEASE_VERSION = require("../package.json").version;
+
 import("@sockethub/server")
     .then((sockethub) => sockethub.server())
     .catch((err) => {

@@ -46,6 +46,22 @@ describe("version", () => {
         }
     });
 
+    it("reports the release the sockethub CLI says it is running as", () => {
+        // A release that leaves this package alone still bumps `sockethub`
+        const modulePath = JSON.stringify(join(import.meta.dir, "version.ts"));
+        const result = Bun.spawnSync(
+            [process.execPath, "-e", `
+                const v = await import(${modulePath});
+                console.log(JSON.stringify([v.SOCKETHUB_VERSION, v.SOCKETHUB_API_VERSION, v.defaultSentryRelease()]));
+            `],
+            { env: { ...process.env, SOCKETHUB_RELEASE_VERSION: "9.8.7" } },
+        );
+        expect(result.exitCode).toBe(0);
+        expect(JSON.parse(result.stdout.toString())).toEqual([
+            "9.8.7", SOCKETHUB_API_VERSION, "sockethub@9.8.7",
+        ]);
+    });
+
     it("resolves to a non-empty version string", () => {
         // A manifest that resolves but carries no version would surface here
         // as undefined rather than as a mis-tagged release in production. (A

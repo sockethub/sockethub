@@ -108,6 +108,7 @@ type EnvFormat = {
     SOCKETHUB_PLATFORM_HEARTBEAT_INTERVAL_MS?: string;
     SOCKETHUB_PLATFORM_HEARTBEAT_TIMEOUT_MS?: string;
     SOCKETHUB_QUEUE_INSTANCE_ID?: string;
+    SOCKETHUB_RELEASE_VERSION?: string;
     SOCKETHUB_SENTRY_CONFIG?: string;
 };
 
@@ -191,6 +192,11 @@ export default class PlatformInstance {
         }
         if (process.env.LOG_LEVEL) {
             env.LOG_LEVEL = process.env.LOG_LEVEL;
+        }
+        // The worker reports the same release as this process does.
+        if (process.env.SOCKETHUB_RELEASE_VERSION) {
+            env.SOCKETHUB_RELEASE_VERSION =
+                process.env.SOCKETHUB_RELEASE_VERSION;
         }
         // Platform TLS connections need the operator's additional trusted CAs too.
         if (process.env.NODE_EXTRA_CA_CERTS) {

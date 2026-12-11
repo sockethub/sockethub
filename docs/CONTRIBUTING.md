@@ -22,14 +22,14 @@ specification for all commit messages and branch names.
 | `feat` | New feature | Minor (0.x.0) | `feat(client): add reconnection logic` |
 | `fix` | Bug fix | Patch (0.0.x) | `fix(server): handle null credentials` |
 | `docs` | Documentation only | None | `docs: update installation guide` |
-| `style` | Code style/formatting (no logic change) | None | `style: fix indentation in server.ts` |
-| `refactor` | Code restructuring (no behavior change) | None | `refactor(irc): simplify` |
+| `style` | Code style/formatting (no logic change) | Patch | `style: fix indentation in server.ts` |
+| `refactor` | Code restructuring (no behavior change) | Patch | `refactor(irc): simplify` |
 | `perf` | Performance improvement | Patch | `perf(data-layer): reduce Redis queries` |
 | `test` | Add or update tests | None | `test(client): add reconnection tests` |
-| `build` | Build system or dependencies | None | `build: upgrade to Bun 1.2` |
+| `build` | Build system or dependencies | Patch | `build: upgrade to Bun 1.2` |
 | `ci` | CI/CD, automation, infrastructure | None | `ci: add automated release workflow` |
-| `chore` | Maintenance tasks | None | `chore(deps): update bullmq to v5` |
-| `revert` | Revert previous commit | Depends | `revert: "feat(client): add reconnection"` |
+| `chore` | Maintenance tasks | Patch | `chore(deps): update bullmq to v5` |
+| `revert` | Revert previous commit | Patch | `revert: "feat(client): add reconnection"` |
 
 ### Breaking Changes
 
@@ -213,14 +213,18 @@ Use **squash and merge** to maintain clean commit history. The PR title becomes 
 
 ## Version Bumps
 
-Version bumps are **automatic** based on commit types:
+Version bumps are **automatic** based on commit types. Each package is bumped on its own,
+and only when a commit changed its files (Markdown and tests do not count):
 
 | Commit Type | Version Bump | Example |
 | --- | --- | --- |
 | `feat` | Minor (0.x.0) | 5.0.0 → 5.1.0 |
-| `fix`, `perf` | Patch (0.0.x) | 5.0.0 → 5.0.1 |
 | `BREAKING CHANGE` | Major (x.0.0) | 5.0.0 → 6.0.0 |
-| Other types | None | No version change |
+| Other types | Patch (0.0.x) | 5.0.0 → 5.0.1 |
+
+A package no commit touched keeps its version, unless it contains or depends on a package
+that moved. The `sockethub` package always takes the bump chosen for the release. See
+[Independent Versioning](RELEASING.md#independent-versioning).
 
 ### Breaking API changes always bump the major
 

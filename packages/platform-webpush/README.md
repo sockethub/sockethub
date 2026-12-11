@@ -245,6 +245,41 @@ When a message comes due:
 * A `gone` answer removes that subscription's whole list.
 * A `rejected` message is dropped. The rest of the list stays.
 
+A `schedule` that arrives while a due message from that subscription is
+being sent stores the new list and leaves the claim in place until that
+send finishes. Another server does not take the subscription and send the
+same message. The wake-up is not moved earlier than the claim, including
+when the new list has something due sooner. Sending the identical list
+writes nothing, so the claim stays as it is. An empty list still cancels
+at once: the record and the claim are removed, a message already handed to
+the push service still completes, and nothing further from the old list is
+sent.
+
+When the send finishes, messages this pass already settled are applied to
+the stored list and the claim ends:
+
+* A copy that was accepted, rejected, or too late is removed. Putting that
+  copy back in the list does not send it again.
+* A temporary failure keeps its retry time on the matching copy. A copy
+  whose next retry would fall after its delivery window is removed.
+* Two identical items are matched one at a time, including any retry
+  already stored, so settling one does not drop or retry both.
+* The pass stops at the replaced list. Anything still due in it waits for
+  a later claim, rather than being sent in this pass. The claim does not
+  keep holding that list. A `ttl` of 0 added during the send is only worth
+  delivering for a minute, and waiting out the rest of the two-minute
+  claim could miss it.
+* A `gone` answer removes the subscription, including a list the app wrote
+  while that answer was in flight.
+
+If the list keeps changing and that outcome cannot be written in three
+tries, a message already sent may go out again. The log line, with the
+first 8 hex characters of the stored id, is:
+
+```text
+scheduled delivery abcdef01 changed during send; a delivered message may be sent again
+```
+
 Delivery is at least once. A server that stops between sending a message and
 recording it sends it again after two minutes. Give the notification a `tag`
 in your service worker so a repeat replaces the first one on screen. `topic`
@@ -357,6 +392,23 @@ to look after.
   ```text
   scheduled delivery abcdef01 cannot be read with this server's secret; releasing the claim
   ```
+
+  Giving that claim back also drops the stored lease when it still belongs
+  to this server, even if a client has already moved the wake-up. The
+  wake-up score itself moves only while it is still the lease this server
+  took. A later rewrite is not held by a claim that was given up.
+
+* **A client rewrite during a claim does not unlock it.** A non-empty new
+  list is stored, and the wake-up stays at the claim when the new list would
+  be due sooner. The lease end is kept in Redis at
+  `sockethub:{scheduled}:leases` and compared there. The write does not read
+  the server's clock, so a fast clock cannot decide the lease is over and
+  move the wake-up into the past, which would let a second server send the
+  message too. A lease that has already ended is in the past, so holding the
+  wake-up at it still leaves the subscription due. When the holder finishes,
+  it clears the lease and sets the list's own next time, including after it
+  has taken already-sent messages out of a list the client replaced during
+  the send. See [Send later](#send-later).
 
 * **Logs** name push service hosts, never a delivery URL. With Sentry
   enabled, this platform's outbound requests are left out of its breadcrumbs

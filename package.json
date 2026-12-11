@@ -30,7 +30,8 @@
     "typescript": "5.9.2",
     "winston": "^3.19.0",
     "verdaccio": "^6.7.2",
-    "@sockethub/platform-email": "workspace:*"
+    "@sockethub/platform-email": "workspace:*",
+    "semver": "^7.7.2"
   },
   "engines": {
     "node": ">=20.19"
@@ -45,7 +46,7 @@
     "build": "bun run build:runtime && bun run build:types",
     "build:foundations": "bun run --filter='@sockethub/util' build && bun run --filter='@sockethub/dav' build && bun run --filter='@sockethub/schemas' build && bun run --filter='@sockethub/client' build",
     "build:runtime": "bun run build:foundations && bun run --filter='!@sockethub/{util,dav,schemas,client}' build && bun run build:server:post",
-    "build:server:post": "rm -rf packages/server/res && mkdir -p packages/server/res && cp node_modules/@sockethub/client/dist/sockethub-client.min.js packages/server/res/sockethub-client.js && cp node_modules/socket.io-client/dist/socket.io.js packages/server/res/socket.io.js",
+    "build:server:post": "bun run --filter='@sockethub/server' build:res",
     "clean": "bun run --filter='*' clean",
     "clean:deps": "bun run --filter='*' clean:deps && rm -rf node_modules",
     "dev": "bun run build:runtime && SOCKETHUB_HTTP_ACTIONS_ENABLED=true bun run --hot packages/sockethub/bin/sockethub --examples",

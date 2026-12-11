@@ -56,27 +56,12 @@ jobs:
       - name: Install dependencies
         run: bun install
 
-      - name: Determine version command
-        id: version_cmd
-        run: |
-          BUMP="${{ inputs.bump }}"
-          PREID="${{ inputs.preid }}"
-          
-          # Use bunx so the workspace-pinned @lerna-lite/cli is used, not
-          # whatever global lerna the runner image happens to ship
-          if [ -n "$PREID" ]; then
-            CMD="bunx lerna version $BUMP --preid $PREID --no-push --no-git-tag-version --yes"
-          else
-            CMD="bunx lerna version $BUMP --no-push --no-git-tag-version --yes"
-          fi
-          
-          echo "command=$CMD" >> $GITHUB_OUTPUT
-
       - name: Bump versions
-        run: ${{ steps.version_cmd.outputs.command }}
-
-      - name: Sync workspace dependency versions
-        run: bun run scripts/sync-workspace-deps.js
+        run: |
+          # Bumps only the packages this release has to publish, each by what
+          # its own commits ask for. scripts/release-version.js has the rules.
+          bun scripts/release-version.js "${{ inputs.bump }}" "${{ inputs.preid }}" > "$RUNNER_TEMP/versions.md"
+          cat "$RUNNER_TEMP/versions.md"
 
       - name: Refresh lockfile after version bumps
         run: |
@@ -90,6 +75,9 @@ jobs:
         run: |
           bunx biome check --write
           bunx markdownlint --fix '**/*.md'
+
+      - name: Check package versions
+        run: bun scripts/release-version.js --check
 
       - name: Setup NPM authentication (for dry-run)
         run: |
@@ -193,6 +181,11 @@ jobs:
         run: |
           VERSION="${{ steps.extract_version.outputs.version }}"
           PREVIOUS_TAG="${{ steps.release_type.outputs.previous_tag }}"
+          NOTES="**⚠️ DRAFT RELEASE - Review and edit before merging the release PR**
+
+          ## Package versions
+
+          $(cat "$RUNNER_TEMP/versions.md")"
 
           if [[ "${{ steps.release_type.outputs.is_prerelease }}" == "true" ]]; then
             # Prerelease: incremental notes since last tag
@@ -204,7 +197,7 @@ jobs:
                 --generate-notes \
                 --notes-start-tag "$PREVIOUS_TAG" \
                 --title "v$VERSION" \
-                --notes "**⚠️ DRAFT RELEASE - Review and edit before merging the release PR**")
+                --notes "$NOTES")
             else
               echo "Creating draft prerelease with auto-generated notes (no previous tag found)"
               RELEASE_URL=$(gh release create "v$VERSION" \
@@ -212,7 +205,7 @@ jobs:
                 --prerelease \
                 --generate-notes \
                 --title "v$VERSION" \
-                --notes "**⚠️ DRAFT RELEASE - Review and edit before merging the release PR**")
+                --notes "$NOTES")
             fi
           else
             # Stable: rollup from last stable (or incremental if no previous tag found)
@@ -223,14 +216,14 @@ jobs:
                 --generate-notes \
                 --notes-start-tag "$PREVIOUS_TAG" \
                 --title "v$VERSION" \
-                --notes "**⚠️ DRAFT RELEASE - Review and edit before merging the release PR**")
+                --notes "$NOTES")
             else
               echo "Creating draft stable release with auto-generated notes (no previous tag found)"
               RELEASE_URL=$(gh release create "v$VERSION" \
                 --draft \
                 --generate-notes \
                 --title "v$VERSION" \
-                --notes "**⚠️ DRAFT RELEASE - Review and edit before merging the release PR**")
+                --notes "$NOTES")
             fi
           fi
 
@@ -252,8 +245,10 @@ jobs:
           - Type: \`${{ inputs.bump }}\`
           - Prerelease ID: \`${{ inputs.preid || 'none (stable release)' }}\`
 
-          ### Changes Included
-          - Version bumps across all changed packages
+          ### Package Versions
+          Packages not listed keep their version and are not published again.
+
+          $(cat "$RUNNER_TEMP/versions.md")
 
           ### Review Checklist
           - [ ] Version numbers are correct
