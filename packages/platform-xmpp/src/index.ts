@@ -869,6 +869,11 @@ export default class XMPP implements PersistentPlatformInterface {
             // IncomingHandlers#notifyDisplayedPublished), or the timer fires.
             // Only a send failure settles here.
             .catch((err: unknown) => {
+                // A stale send failure (e.g. cleanup already settled the job)
+                // must not settle it a second time.
+                if (this.__displayedPublishes.get(queryId) !== entry) {
+                    return;
+                }
                 clearTimeout(entry.timer);
                 this.__displayedPublishes.delete(queryId);
                 done(toError(err));

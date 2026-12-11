@@ -1189,6 +1189,34 @@ describe("XMPP", () => {
                 expect(instance.__displayedPublishes.size).toEqual(0);
             });
 
+            test("does not settle a publish twice when a send error follows cleanup", async () => {
+                let rejectSend: ((err: unknown) => void) | undefined;
+                const send = sinon.fake(
+                    () =>
+                        new Promise((_resolve, reject) => {
+                            rejectSend = reject;
+                        }),
+                );
+                const { instance, done } = setup(send as never);
+                instance.update(
+                    {
+                        actor,
+                        target: { id: "mrfoobar@jabber.net", type: "person" },
+                        object: {
+                            type: "displayed",
+                            stanzaId: "sid-double",
+                            publishOptions: true,
+                        },
+                    } as never,
+                    done,
+                );
+                instance.cleanup(sinon.fake());
+                sinon.assert.calledOnce(done);
+                rejectSend?.(new Error("late"));
+                await new Promise((resolve) => setTimeout(resolve, 0));
+                sinon.assert.calledOnce(done);
+            });
+
             test("__replyDiscoInfo answers with the caps identity and +notify", () => {
                 const { instance, send } = setup();
                 instance.__replyDiscoInfo(
