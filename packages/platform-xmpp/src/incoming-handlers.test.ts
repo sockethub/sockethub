@@ -17,6 +17,8 @@ function makeSession(overrides: Partial<XmppHandlerSession> = {}): XmppHandlerSe
         log: { debug: sinon.fake(), error: sinon.fake(), warn: sinon.fake(), info: sinon.fake() },
         __knownRooms: new Set(),
         __mamQueries: new Map(),
+        __displayedPublishes: new Map(),
+        __accountQueries: new Set(),
         __bareJid: "user@example.org",
         actor: undefined,
         connection: undefined,
@@ -58,6 +60,15 @@ describe("Incoming handlers", () => {
                         archive: query.archive,
                         queryId: query.queryId,
                     });
+                }
+                // Register rooms so actor typing matches (as on a real join).
+                for (const room of setup?.knownRooms ?? []) {
+                    ih.session?.__knownRooms.add(room);
+                }
+                // Account-self queries (displayed catch-up / server-info) are
+                // only accepted when correlated with an in-flight query.
+                for (const id of setup?.accountQueries ?? []) {
+                    ih.session?.__accountQueries.add(id);
                 }
                 ih.stanza(xmlObj);
                 sinon.assert.calledWith(sendToClient, asobject);
@@ -927,6 +938,226 @@ describe("Incoming handlers", () => {
             expect(
                 sendToClient.getCall(0).args[0].object["xmpp:stanza-id"],
             ).toBeUndefined();
+        });
+    });
+
+    describe("XEP-0490 displayed state", () => {
+        let ih: IncomingHandlers;
+        let sendToClient: ReturnType<typeof sinon.fake>;
+        let session: XmppHandlerSession;
+
+        beforeEach(() => {
+            sendToClient = sinon.fake();
+            session = makeSession({ sendToClient });
+            ih = new IncomingHandlers(session);
+        });
+
+        test("ignores a notification spoofed from a non-own JID", () => {
+            ih.stanza(
+                parse(
+                    `<message from="mallory@example.org" type="headline"><event xmlns="http://jabber.org/protocol/pubsub#event"><items node="urn:xmpp:mds:displayed:0"><item id="romeo@montegue.lit"><displayed xmlns="urn:xmpp:mds:displayed:0"><stanza-id xmlns="urn:xmpp:sid:0" id="mds-x" by="user@example.org"/></displayed></item></items></event></message>`,
+                ),
+            );
+            sinon.assert.notCalled(sendToClient);
+        });
+
+        test("ignores a PEP event for a different node", () => {
+            ih.stanza(
+                parse(
+                    `<message from="user@example.org" type="headline"><event xmlns="http://jabber.org/protocol/pubsub#event"><items node="urn:xmpp:something-else:0"><item id="x"><displayed xmlns="urn:xmpp:mds:displayed:0"><stanza-id xmlns="urn:xmpp:sid:0" id="y" by="user@example.org"/></displayed></item></items></event></message>`,
+                ),
+            );
+            sinon.assert.notCalled(sendToClient);
+        });
+
+        test("skips items without a stanza-id", () => {
+            ih.stanza(
+                parse(
+                    `<message from="user@example.org" type="headline"><event xmlns="http://jabber.org/protocol/pubsub#event"><items node="urn:xmpp:mds:displayed:0"><item id="romeo@montegue.lit"><displayed xmlns="urn:xmpp:mds:displayed:0"/></item></items></event></message>`,
+                ),
+            );
+            sinon.assert.notCalled(sendToClient);
+        });
+
+        test("emits a completion with an error for a failed catch-up", () => {
+            session.__accountQueries.add("displayed_query_err");
+            ih.stanza(
+                parse(
+                    `<iq from="user@example.org" to="user@example.org/res" type="error" id="displayed_query_err"><error type="cancel"><forbidden xmlns="urn:ietf:params:xml:ns:xmpp-stanzas"/></error></iq>`,
+                ),
+            );
+            sinon.assert.calledOnce(sendToClient);
+            const arg = sendToClient.getCall(0).args[0];
+            expect(arg.type).toEqual("query");
+            expect(arg.object.type).toEqual("displayed");
+            expect(arg.error).toBeDefined();
+        });
+
+        test("reports an empty state when the displayed node does not exist yet", () => {
+            session.__accountQueries.add("displayed_query_nonode");
+            ih.stanza(
+                parse(
+                    `<iq from="user@example.org" to="user@example.org/res" type="error" id="displayed_query_nonode"><error type="cancel"><item-not-found xmlns="urn:ietf:params:xml:ns:xmpp-stanzas"/></error></iq>`,
+                ),
+            );
+            sinon.assert.calledOnce(sendToClient);
+            const arg = sendToClient.getCall(0).args[0];
+            expect(arg.type).toEqual("query");
+            expect(arg.error).toBeUndefined();
+            expect(arg.object).toEqual({ type: "displayed", entries: [] });
+        });
+
+        test("ignores a catch-up result for an unknown query id", () => {
+            ih.stanza(
+                parse(
+                    `<iq to="user@example.org" type="result" id="displayed_query_unsolicited"><pubsub xmlns="http://jabber.org/protocol/pubsub"><items node="urn:xmpp:mds:displayed:0"><item id="romeo@montegue.lit"><displayed xmlns="urn:xmpp:mds:displayed:0"><stanza-id xmlns="urn:xmpp:sid:0" id="forged" by="user@example.org"/></displayed></item></items></pubsub></iq>`,
+                ),
+            );
+            sinon.assert.notCalled(sendToClient);
+        });
+
+        test("ignores a catch-up result spoofed from a non-own sender", () => {
+            session.__accountQueries.add("displayed_query_spoof");
+            ih.stanza(
+                parse(
+                    `<iq from="mallory@example.org" to="user@example.org" type="result" id="displayed_query_spoof"><pubsub xmlns="http://jabber.org/protocol/pubsub"><items node="urn:xmpp:mds:displayed:0"><item id="romeo@montegue.lit"><displayed xmlns="urn:xmpp:mds:displayed:0"><stanza-id xmlns="urn:xmpp:sid:0" id="forged" by="user@example.org"/></displayed></item></items></pubsub></iq>`,
+                ),
+            );
+            sinon.assert.notCalled(sendToClient);
+            expect(session.__accountQueries.has("displayed_query_spoof")).toBe(
+                true,
+            );
+        });
+
+        test("emits a completion with an error for a failed server-info query", () => {
+            session.__accountQueries.add("server_info_err");
+            ih.stanza(
+                parse(
+                    `<iq from="user@example.org" to="user@example.org/res" type="error" id="server_info_err"><error type="cancel"><service-unavailable xmlns="urn:ietf:params:xml:ns:xmpp-stanzas"/></error></iq>`,
+                ),
+            );
+            sinon.assert.calledOnce(sendToClient);
+            const arg = sendToClient.getCall(0).args[0];
+            expect(arg.type).toEqual("query");
+            expect(arg.object.type).toEqual("server-info");
+            expect(arg.error).toBeDefined();
+        });
+
+        test("ignores a server-info result spoofed from a non-own sender", () => {
+            session.__accountQueries.add("server_info_spoof");
+            ih.stanza(
+                parse(
+                    `<iq from="mallory@example.org" to="user@example.org" type="result" id="server_info_spoof"><query xmlns="http://jabber.org/protocol/disco#info"><feature var="http://jabber.org/protocol/pubsub#publish-options"/></query></iq>`,
+                ),
+            );
+            sinon.assert.notCalled(sendToClient);
+        });
+
+        test("ignores a replayed catch-up result after it was consumed", () => {
+            session.__accountQueries.add("displayed_query_replay");
+            const stanza =
+                `<iq to="user@example.org" type="result" id="displayed_query_replay"><pubsub xmlns="http://jabber.org/protocol/pubsub"><items node="urn:xmpp:mds:displayed:0"><item id="romeo@montegue.lit"><displayed xmlns="urn:xmpp:mds:displayed:0"><stanza-id xmlns="urn:xmpp:sid:0" id="mds-1" by="user@example.org"/></displayed></item></items></pubsub></iq>`;
+            ih.stanza(parse(stanza));
+            sinon.assert.calledOnce(sendToClient);
+            ih.stanza(parse(stanza));
+            sinon.assert.calledOnce(sendToClient);
+        });
+
+        test("resolves a pending publish on the IQ result", () => {
+            const settle = sinon.fake();
+            session.__displayedPublishes.set("displayed_publish_1", {
+                settle,
+                timer: setTimeout(() => {}, 0),
+            });
+            ih.stanza(
+                parse(
+                    `<iq to="user@example.org/res" type="result" id="displayed_publish_1"/>`,
+                ),
+            );
+            sinon.assert.calledOnce(settle);
+            expect(settle.getCall(0).args).toEqual([]);
+            expect(session.__displayedPublishes.has("displayed_publish_1")).toBe(
+                false,
+            );
+        });
+
+        test("resolves a pending publish with the error on an IQ error", () => {
+            const settle = sinon.fake();
+            session.__displayedPublishes.set("displayed_publish_2", {
+                settle,
+                timer: setTimeout(() => {}, 0),
+            });
+            ih.stanza(
+                parse(
+                    `<iq to="user@example.org/res" type="error" id="displayed_publish_2"><error type="cancel"><not-allowed xmlns="urn:ietf:params:xml:ns:xmpp-stanzas"/></error></iq>`,
+                ),
+            );
+            sinon.assert.calledOnce(settle);
+            expect(String(settle.getCall(0).args[0])).toContain("not-allowed");
+            expect(session.__displayedPublishes.has("displayed_publish_2")).toBe(
+                false,
+            );
+        });
+
+        test("ignores a publish result for an unknown id", () => {
+            ih.stanza(
+                parse(
+                    `<iq to="user@example.org/res" type="result" id="displayed_publish_unknown"/>`,
+                ),
+            );
+            sinon.assert.notCalled(sendToClient);
+        });
+
+        test("ignores a publish result from a non-own sender", () => {
+            const settle = sinon.fake();
+            session.__displayedPublishes.set("displayed_publish_spoof", {
+                settle,
+                timer: setTimeout(() => {}, 0),
+            });
+            ih.stanza(
+                parse(
+                    `<iq from="mallory@example.org" to="user@example.org/res" type="result" id="displayed_publish_spoof"/>`,
+                ),
+            );
+            sinon.assert.notCalled(settle);
+            // A spoofed sender must not consume the real pending publish.
+            expect(
+                session.__displayedPublishes.has("displayed_publish_spoof"),
+            ).toBe(true);
+        });
+
+        test("accepts a notification whose own bare JID differs only in case", () => {
+            ih.stanza(
+                parse(
+                    `<message from="USER@EXAMPLE.ORG" type="headline"><event xmlns="http://jabber.org/protocol/pubsub#event"><items node="urn:xmpp:mds:displayed:0"><item id="romeo@montegue.lit"><displayed xmlns="urn:xmpp:mds:displayed:0"><stanza-id xmlns="urn:xmpp:sid:0" by="user@example.org" id="mds-case"/></displayed></item></items></event></message>`,
+                ),
+            );
+            sinon.assert.calledOnce(sendToClient);
+        });
+
+        test("delivers a peer's chat message carrying a displayed-event child", () => {
+            ih.stanza(
+                parse(
+                    `<message from="mallory@example.org/phone" to="user@example.org" type="chat" id="m1"><body>ohai</body><event xmlns="http://jabber.org/protocol/pubsub#event"><items node="urn:xmpp:mds:displayed:0"/></event></message>`,
+                ),
+            );
+            sinon.assert.calledOnce(sendToClient);
+            const activity = sendToClient.getCall(0).args[0];
+            expect(activity.type).toEqual("send");
+            expect(activity.object.content).toEqual("ohai");
+        });
+
+        test("keeps a full-JID MUC private-message item and types it person", () => {
+            ih.session?.__knownRooms.add("room@conference.example.org");
+            ih.stanza(
+                parse(
+                    `<message from="user@example.org" type="headline"><event xmlns="http://jabber.org/protocol/pubsub#event"><items node="urn:xmpp:mds:displayed:0"><item id="room@conference.example.org/alice"><displayed xmlns="urn:xmpp:mds:displayed:0"><stanza-id xmlns="urn:xmpp:sid:0" by="room@conference.example.org" id="mds-pm"/></displayed></item></items></event></message>`,
+                ),
+            );
+            expect(sendToClient.getCall(0).args[0].target).toEqual({
+                id: "room@conference.example.org/alice",
+                type: "person",
+            });
         });
     });
 });

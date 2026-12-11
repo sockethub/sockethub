@@ -146,4 +146,33 @@ describe("PlatformSchema.messages", () => {
             }),
         ).toBe(false);
     });
+    test("accepts a displayed publish", () => {
+        expect(
+            validateMessages({
+                type: "update",
+                object: { type: "displayed", stanzaId: "sid-1", publishOptions: true },
+            }),
+        ).toBe(true);
+    });
+
+    test("accepts a displayed catch-up query", () => {
+        expect(
+            validateMessages({ type: "query", object: { type: "displayed" } }),
+        ).toBe(true);
+    });
+
+    test("rejects a displayed request with an unknown field", () => {
+        expect(
+            validateMessages({
+                type: "update",
+                object: { type: "displayed", bogus: 1 },
+            }),
+        ).toBe(false);
+    });
+
+    test("accepts a server-info query", () => {
+        expect(
+            validateMessages({ type: "query", object: { type: "server-info" } }),
+        ).toBe(true);
+    });
 });

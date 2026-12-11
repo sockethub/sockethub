@@ -2,9 +2,24 @@ import type {
     ActivityActor,
     CredentialsObject,
     Logger,
+    PlatformCallback,
     PlatformSendToClient,
     PlatformSession,
 } from "@sockethub/schemas";
+
+/** Inbound `object` of a `displayed` job (`update` verb = publish). */
+export interface XmppDisplayedPublishObject {
+    type: "displayed";
+    stanzaId?: string;
+    publishOptions?: boolean;
+}
+
+/** A single XEP-0490 catch-up entry: a chat JID and its displayed stanza-id. */
+export interface XmppDisplayedEntry {
+    chat: string;
+    stanzaId: string;
+    by?: string;
+}
 
 export interface XmppPlatformSession extends PlatformSession {
     id: string;
@@ -42,6 +57,14 @@ export interface XmppHandlerSession {
     __bareJid?: string;
     /** In-flight MAM queries keyed by their `mam_` id, for result correlation. */
     __mamQueries: Map<string, XmppMamQuery>;
+    /** In-flight displayed publishes keyed by their `displayed_publish_` id. */
+    __displayedPublishes: Map<string, XmppDisplayedPublish>;
+    /**
+     * In-flight account-self queries (`displayed_query_`/`server_info_`) by their
+     * IQ id, so unsolicited results/errors are not trusted. The expected sender
+     * is the account's own bare JID, computed at check time.
+     */
+    __accountQueries: Set<string>;
     actor?: ActivityActor;
     connection?: { disconnect?: () => void };
 }
@@ -93,6 +116,16 @@ export interface XmppJoinObject {
      * `<history maxchars='0'/>` (XEP-0045 §7.2.14).
      */
     history?: boolean;
+}
+
+/**
+ * Context for an in-flight displayed publish, keyed by its `displayed_publish_`
+ * id. The settle callback resolves the client job when the server's result/error
+ * arrives (or the timer fires).
+ */
+export interface XmppDisplayedPublish {
+    settle: PlatformCallback;
+    timer: ReturnType<typeof setTimeout>;
 }
 
 /** Inbound `object` of a MAM history query (`query` verb, `object.type: "mam"`). */
