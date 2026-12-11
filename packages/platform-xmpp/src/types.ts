@@ -6,20 +6,7 @@ import type {
     PlatformSendToClient,
     PlatformSession,
 } from "@sockethub/schemas";
-
-/** XEP-0490 namespace: the private PEP node holding the displayed state. */
-export const MDS_DISPLAYED_NS = "urn:xmpp:mds:displayed:0";
-/** XEP-0359 stanza-id namespace (the payload of a displayed item). */
-export const STANZA_ID_NS = "urn:xmpp:sid:0";
-/** XEP-0060 publish-options feature; the client must confirm it before publishing (XEP-0490 §7). */
-export const PUBSUB_PUBLISH_OPTIONS_FEATURE =
-    "http://jabber.org/protocol/pubsub#publish-options";
-
-/** A displayed-state pointer: an XEP-0359 stanza-id, and its `by`. */
-export interface XmppDisplayedPointer {
-    stanzaId: string;
-    by?: string;
-}
+import type { XmppElement } from "@xmpp/client";
 
 /** Inbound `object` of a `displayed` job (`update` verb = publish). */
 export interface XmppDisplayedPublishObject {
@@ -72,12 +59,15 @@ export interface XmppHandlerSession {
     /** In-flight MAM queries keyed by their `mam_` id, for result correlation. */
     __mamQueries: Map<string, XmppMamQuery>;
     /** In-flight displayed publishes keyed by their `displayed_publish_` id. */
-    __displayedPublishes: Map<string, PlatformCallback>;
+    __displayedPublishes: Map<string, XmppDisplayedPublish>;
     /**
-     * In-flight account-self queries (`displayed_query_`/`server_info_`) keyed
-     * by their IQ id, so unsolicited results/errors are not trusted.
+     * In-flight account-self queries (`displayed_query_`/`server_info_`) by their
+     * IQ id, so unsolicited results/errors are not trusted. The expected sender
+     * is the account's own bare JID, computed at check time.
      */
-    __accountQueries: Map<string, XmppAccountQuery>;
+    __accountQueries: Set<string>;
+    /** Answer an inbound disco#info request with our capabilities (XEP-0115). */
+    __replyDiscoInfo?: (stanza: XmppElement) => void;
     actor?: ActivityActor;
     connection?: { disconnect?: () => void };
 }
@@ -132,14 +122,13 @@ export interface XmppJoinObject {
 }
 
 /**
- * Context for an in-flight account-self IQ (an XEP-0490 displayed catch-up or a
- * server-info disco), keyed by its `displayed_query_`/`server_info_` id. The
- * expected `from` lets an unsolicited result/error be rejected: RFC 6120
- * §8.1.2.1 only allows an omitted `from` from the account's own server.
+ * Context for an in-flight displayed publish, keyed by its `displayed_publish_`
+ * id. The settle callback resolves the client job when the server's result/error
+ * arrives (or the timer fires).
  */
-export interface XmppAccountQuery {
-    /** The account's own bare JID (lowercased) that is expected to answer. */
-    expectedFrom: string;
+export interface XmppDisplayedPublish {
+    settle: PlatformCallback;
+    timer: ReturnType<typeof setTimeout>;
 }
 
 /** Inbound `object` of a MAM history query (`query` verb, `object.type: "mam"`). */

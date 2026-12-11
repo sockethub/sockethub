@@ -38,32 +38,45 @@ import {
     type XmppElement,
     xml,
 } from "@xmpp/client";
-
+import {
+    CAPS_FEATURES,
+    CAPS_HASH,
+    CAPS_IDENTITY,
+    CAPS_NODE,
+    CAPS_NS,
+    CAPS_VER,
+    DISCO_INFO_NS,
+} from "./caps.js";
+import {
+    IQ_ID_ATTENDANCE,
+    IQ_ID_DISPLAYED_PUBLISH,
+    IQ_ID_DISPLAYED_QUERY,
+    IQ_ID_MAM,
+    IQ_ID_ROOM_INFO,
+    IQ_ID_SERVER_INFO,
+    MDS_DISPLAYED_NS,
+    PUBSUB_PUBLISH_OPTIONS_FEATURE,
+    STANZA_ID_NS,
+} from "./constants.js";
 import { guardXmppConnections } from "./guard.js";
 import { IncomingHandlers } from "./incoming-handlers.js";
 import { mamCompletion } from "./mam-completion.js";
 import { PlatformSchema } from "./schema.js";
 import type {
-    XmppAccountQuery,
     XmppCredentialsObject,
+    XmppDisplayedPublish,
     XmppDisplayedPublishObject,
     XmppJoinObject,
     XmppMamQuery,
     XmppMamQueryObject,
     XmppPlatformSession,
 } from "./types.js";
-import {
-    MDS_DISPLAYED_NS,
-    PUBSUB_PUBLISH_OPTIONS_FEATURE,
-    STANZA_ID_NS,
-} from "./types.js";
 import { utils } from "./utils.js";
 
 export type {
-    XmppAccountQuery,
     XmppCredentialsObject,
     XmppDisplayedEntry,
-    XmppDisplayedPointer,
+    XmppDisplayedPublish,
     XmppDisplayedPublishObject,
     XmppJoinObject,
     XmppMamQuery,
@@ -77,6 +90,13 @@ export type {
  * leaves the client waiting. Longer than the client's own timeout (10s).
  */
 const MAM_QUERY_TIMEOUT_MS = 30000;
+
+/**
+ * How long a displayed publish may stay open before the platform gives up: the
+ * server's result/error normally settles it sooner, but a lost IQ must not leave
+ * the client job hanging until disconnect.
+ */
+const DISPLAYED_PUBLISH_TIMEOUT_MS = 30000;
 
 /**
  * xmpp.js never sets TLS SNI, and `@xmpp/resolve` connects to raw IPs from
@@ -146,9 +166,9 @@ export default class XMPP implements PersistentPlatformInterface {
     /** @internal In-flight MAM queries, keyed by their `mam_` id. */
     public __mamQueries: Map<string, XmppMamQuery>;
     /** @internal In-flight displayed publishes, keyed by their `displayed_publish_` id. */
-    public __displayedPublishes: Map<string, PlatformCallback>;
-    /** @internal In-flight account-self queries (`displayed_query_`/`server_info_`), keyed by IQ id. */
-    public __accountQueries: Map<string, XmppAccountQuery>;
+    public __displayedPublishes: Map<string, XmppDisplayedPublish>;
+    /** @internal In-flight account-self queries (`displayed_query_`/`server_info_`), by IQ id. */
+    public __accountQueries: Set<string>;
     /** @internal Bare JID of the authenticated account, used by IncomingHandlers. */
     public __bareJid: string | undefined;
     /**
@@ -187,7 +207,7 @@ export default class XMPP implements PersistentPlatformInterface {
         this.__knownRooms = new Set();
         this.__mamQueries = new Map();
         this.__displayedPublishes = new Map();
-        this.__accountQueries = new Map();
+        this.__accountQueries = new Set();
         this.createClient();
         this.createXml();
     }
@@ -685,6 +705,14 @@ export default class XMPP implements PersistentPlatformInterface {
                         props,
                         show as XmppElement,
                         status as XmppElement,
+                        // Advertise our capabilities (XEP-0115) so the server
+                        // pushes the displayed node's notifications (XEP-0490 §4.3).
+                        this.__xml("c", {
+                            xmlns: CAPS_NS,
+                            hash: CAPS_HASH,
+                            node: CAPS_NODE,
+                            ver: CAPS_VER,
+                        }),
                     ),
                 )
                 .then(() => done())
@@ -717,9 +745,16 @@ export default class XMPP implements PersistentPlatformInterface {
         }
         const object = job.object as XmppDisplayedPublishObject | undefined;
         const stanzaId = object?.stanzaId;
-        // XEP-0490 §4.1: the item id is the chat's bare JID.
-        const chatJid = (job.target?.id ?? "").split("/")[0];
+        const rawTarget = job.target?.id ?? "";
         const isRoom = job.target?.type === "room";
+        // XEP-0490 §4.1: the item id is the chat's bare JID for an ordinary chat
+        // or a room, but the participant's full JID for a private message in a
+        // group chat (an occupant the room knows about).
+        const isMucPm =
+            !isRoom &&
+            rawTarget.includes("/") &&
+            this.__knownRooms.has(rawTarget.split("/")[0]);
+        const chatJid = isMucPm ? rawTarget : rawTarget.split("/")[0];
 
         if (!chatJid) {
             done("displayed publish requires a target chat JID");
@@ -737,9 +772,12 @@ export default class XMPP implements PersistentPlatformInterface {
             return;
         }
 
-        // XEP-0490 §4.2: the room injects the stanza-id for group chats; the
-        // user's own server injects it otherwise.
-        const by = isRoom ? chatJid : (this.__bareJid ?? chatJid);
+        // XEP-0490 §4.2: the room injects the stanza-id for group chats (and for
+        // a private message in one); the user's own server injects it otherwise.
+        const by =
+            isRoom || isMucPm
+                ? chatJid.split("/")[0]
+                : (this.__bareJid ?? chatJid);
 
         const item = this.__xml(
             "item",
@@ -793,8 +831,23 @@ export default class XMPP implements PersistentPlatformInterface {
             ),
         );
 
-        const queryId = `displayed_publish_${randomUUID()}`;
-        this.__displayedPublishes.set(queryId, done);
+        const queryId = `${IQ_ID_DISPLAYED_PUBLISH}${randomUUID()}`;
+        const entry: XmppDisplayedPublish = {
+            settle: done,
+            timer: setTimeout(() => {
+                // Only time out this publish; a stale timer must not remove a
+                // newer entry (ids are unique, so this is just defensive).
+                if (this.__displayedPublishes.get(queryId) !== entry) {
+                    return;
+                }
+                this.__displayedPublishes.delete(queryId);
+                this.log.warn(
+                    `displayed publish ${queryId} for ${chatJid} timed out after ${DISPLAYED_PUBLISH_TIMEOUT_MS}ms`,
+                );
+                done("displayed publish timed out");
+            }, DISPLAYED_PUBLISH_TIMEOUT_MS),
+        };
+        this.__displayedPublishes.set(queryId, entry);
         this.log.debug(
             `publishing displayed state for ${chatJid} from ${job.actor.id}`,
         );
@@ -813,9 +866,10 @@ export default class XMPP implements PersistentPlatformInterface {
                 ),
             )
             // Resolution happens when the server's result/error arrives (see
-            // IncomingHandlers#notifyDisplayedPublished). Only a send failure
-            // settles here.
+            // IncomingHandlers#notifyDisplayedPublished), or the timer fires.
+            // Only a send failure settles here.
             .catch((err: unknown) => {
+                clearTimeout(entry.timer);
                 this.__displayedPublishes.delete(queryId);
                 done(toError(err));
             });
@@ -910,7 +964,7 @@ export default class XMPP implements PersistentPlatformInterface {
         );
 
         if (queryType === "room-info") {
-            const queryId = `room_info_${randomUUID()}`;
+            const queryId = `${IQ_ID_ROOM_INFO}${randomUUID()}`;
 
             this.__client
                 .send(
@@ -934,7 +988,7 @@ export default class XMPP implements PersistentPlatformInterface {
             // `iqId` is the internal `mam_` IQ id that correlates the
             // streamed results and the completion; it is distinct from the
             // client's own correlation token (`mam.queryId`).
-            const iqId = `mam_${randomUUID()}`;
+            const iqId = `${IQ_ID_MAM}${randomUUID()}`;
             const mam = job.object as XmppMamQueryObject | undefined;
 
             // A user may only query their own archive or a MUC room's archive
@@ -1102,10 +1156,8 @@ export default class XMPP implements PersistentPlatformInterface {
         } else if (queryType === "server-info") {
             // disco#info on the account's own bare JID, normalized to the
             // capabilities the client needs (XEP-0490 §7).
-            const queryId = `server_info_${randomUUID()}`;
-            this.__accountQueries.set(queryId, {
-                expectedFrom: this.__bareJid?.toLowerCase() ?? "",
-            });
+            const queryId = `${IQ_ID_SERVER_INFO}${randomUUID()}`;
+            this.__accountQueries.add(queryId);
             this.__client
                 .send(
                     this.__xml(
@@ -1129,10 +1181,8 @@ export default class XMPP implements PersistentPlatformInterface {
         } else if (queryType === "displayed") {
             // XEP-0490 §4.4 catch-up: fetch every item of the displayed node
             // (no `to` => the account's own PEP service).
-            const queryId = `displayed_query_${randomUUID()}`;
-            this.__accountQueries.set(queryId, {
-                expectedFrom: this.__bareJid?.toLowerCase() ?? "",
-            });
+            const queryId = `${IQ_ID_DISPLAYED_QUERY}${randomUUID()}`;
+            this.__accountQueries.add(queryId);
             this.__client
                 .send(
                     this.__xml(
@@ -1151,7 +1201,7 @@ export default class XMPP implements PersistentPlatformInterface {
                     done(toError(err));
                 });
         } else {
-            const queryId = `attendance_${randomUUID()}`;
+            const queryId = `${IQ_ID_ATTENDANCE}${randomUUID()}`;
 
             this.__client
                 .send(
@@ -1171,6 +1221,48 @@ export default class XMPP implements PersistentPlatformInterface {
                 .then(() => done())
                 .catch(done);
         }
+    }
+
+    /**
+     * Answer an inbound disco#info request with our XEP-0115 capabilities, so a
+     * PEP server can learn we advertise `urn:xmpp:mds:displayed:0+notify` and
+     * push the displayed node's notifications (XEP-0490 §4.3).
+     * @internal
+     */
+    public __replyDiscoInfo(stanza: XmppElement): void {
+        const id = stanza.attrs.id;
+        const from = stanza.attrs.from;
+        if (!id || !from || !this.__client) {
+            return;
+        }
+        const node = stanza.getChild("query")?.attrs.node ?? CAPS_NODE;
+        this.__client
+            .send(
+                this.__xml(
+                    "iq",
+                    {
+                        type: "result",
+                        id,
+                        from: this.__boundJid ?? this.__bareJid,
+                        to: from,
+                    },
+                    this.__xml(
+                        "query",
+                        { xmlns: DISCO_INFO_NS, node },
+                        this.__xml("identity", {
+                            category: CAPS_IDENTITY.category,
+                            type: CAPS_IDENTITY.type,
+                            name: CAPS_IDENTITY.name,
+                        }),
+                        ...CAPS_FEATURES.map((feature) =>
+                            this.__xml("feature", { var: feature }),
+                        ),
+                    ),
+                ),
+            )
+            .catch((err: unknown) => {
+                this.log.debug(`failed to answer disco#info: ${toError(err)}`);
+            });
     }
 
     /**
@@ -1203,7 +1295,8 @@ export default class XMPP implements PersistentPlatformInterface {
         this.__mamQueries.clear();
         // Settle any in-flight displayed publishes so their jobs don't hang.
         for (const pending of this.__displayedPublishes.values()) {
-            pending("disconnected");
+            clearTimeout(pending.timer);
+            pending.settle("disconnected");
         }
         this.__displayedPublishes.clear();
         this.__accountQueries.clear();

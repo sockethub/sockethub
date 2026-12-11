@@ -6,8 +6,15 @@ import { buildCanonicalContext } from "@sockethub/schemas";
 
 import XMPP, { setTlsServername } from "./index.js";
 import { PlatformSchema } from "./schema.js";
+import {
+    CAPS_HASH,
+    CAPS_NS,
+    CAPS_NODE,
+    CAPS_VER,
+} from "./caps.js";
 import type { XmppClientInstance, XmppClientOptions, XmppElement } from "@xmpp/client";
 import { client, xml } from "@xmpp/client";
+import parse from "@xmpp/xml/lib/parse.js";
 
 const actor = {
     type: "person",
@@ -834,11 +841,12 @@ describe("XMPP", () => {
             test("calls xml() correctly for available", (done) => {
                 xp.update(job.update.presenceOnline as never, () => {
                     sinon.assert.calledOnce(xp.__client!.send as ReturnType<typeof sinon.fake>);
-                    expect(xmlFake.getCall(0).args).toEqual([
+                    expect(xmlFake.getCall(1).args).toEqual([
                         "presence",
                         {},
                         {},
                         { status: "ready to chat" },
+                        undefined,
                     ]);
                     done();
                 });
@@ -846,11 +854,12 @@ describe("XMPP", () => {
             test("calls xml() correctly for unavailable", (done) => {
                 xp.update(job.update.presenceUnavailable as never, () => {
                     sinon.assert.calledOnce(xp.__client!.send as ReturnType<typeof sinon.fake>);
-                    expect(xmlFake.getCall(0).args).toEqual([
+                    expect(xmlFake.getCall(1).args).toEqual([
                         "presence",
                         {},
                         { show: "away" },
                         { status: "eating popcorn" },
+                        undefined,
                     ]);
                     done();
                 });
@@ -858,11 +867,29 @@ describe("XMPP", () => {
             test("calls xml() correctly for offline", (done) => {
                 xp.update(job.update.presenceOffline as never, () => {
                     sinon.assert.calledOnce(xp.__client!.send as ReturnType<typeof sinon.fake>);
-                    expect(xmlFake.getCall(0).args).toEqual([
+                    expect(xmlFake.getCall(1).args).toEqual([
                         "presence",
                         { type: "unavailable" },
                         {},
                         {},
+                        undefined,
+                    ]);
+                    done();
+                });
+            });
+            test("advertises the displayed +notify capability (XEP-0115)", (done) => {
+                xp.update(job.update.presenceOnline as never, () => {
+                    const capsCall = xmlFake
+                        .getCalls()
+                        .find((c) => c.args[0] === "c");
+                    expect(capsCall?.args).toEqual([
+                        "c",
+                        {
+                            xmlns: CAPS_NS,
+                            hash: CAPS_HASH,
+                            node: CAPS_NODE,
+                            ver: CAPS_VER,
+                        },
                     ]);
                     done();
                 });
@@ -923,6 +950,8 @@ describe("XMPP", () => {
                 instance.__bareJid = actor.id;
                 instance.__client = {
                     send,
+                    stop: sinon.fake(),
+                    removeAllListeners: sinon.fake(),
                 } as unknown as XmppClientInstance;
                 return { instance, send, done: sinon.fake() };
             }
@@ -1062,6 +1091,128 @@ describe("XMPP", () => {
                     "target chat JID",
                 );
             });
+
+            test("uses the full occupant JID (and the room as `by`) for a MUC private message", () => {
+                const { instance, send, done } = setup();
+                instance.__knownRooms.add("room@conf.example.org");
+                instance.update(
+                    {
+                        actor,
+                        target: {
+                            id: "room@conf.example.org/alice",
+                            type: "person",
+                        },
+                        object: {
+                            type: "displayed",
+                            stanzaId: "sid-pm",
+                            publishOptions: true,
+                        },
+                    } as never,
+                    done,
+                );
+                const iq = send.getCall(0).args[0] as FakeElement;
+                const item = child(child(child(iq, "pubsub"), "publish"), "item");
+                expect(item.attrs?.id).toEqual("room@conf.example.org/alice");
+                const sid = child(child(item, "displayed"), "stanza-id");
+                expect(sid.attrs?.by).toEqual("room@conf.example.org");
+            });
+
+            test("fails the job and clears the entry when the send rejects", async () => {
+                const { instance, done } = setup(
+                    sinon.fake.rejects(new Error("boom")),
+                );
+                instance.update(
+                    {
+                        actor,
+                        target: { id: "mrfoobar@jabber.net", type: "person" },
+                        object: {
+                            type: "displayed",
+                            stanzaId: "sid-fail",
+                            publishOptions: true,
+                        },
+                    } as never,
+                    done,
+                );
+                await new Promise((resolve) => setTimeout(resolve, 0));
+                sinon.assert.calledOnce(done);
+                expect(instance.__displayedPublishes.size).toEqual(0);
+            });
+
+            test("times out a publish the server never answers", () => {
+                const clock = sinon.useFakeTimers();
+                try {
+                    const { instance, done } = setup();
+                    instance.update(
+                        {
+                            actor,
+                            target: { id: "mrfoobar@jabber.net", type: "person" },
+                            object: {
+                                type: "displayed",
+                                stanzaId: "sid-timeout",
+                                publishOptions: true,
+                            },
+                        } as never,
+                        done,
+                    );
+                    expect(instance.__displayedPublishes.size).toEqual(1);
+                    clock.tick(31000);
+                    expect(instance.__displayedPublishes.size).toEqual(0);
+                    sinon.assert.calledOnce(done);
+                    expect(String(done.getCall(0).args[0])).toContain(
+                        "timed out",
+                    );
+                } finally {
+                    clock.restore();
+                }
+            });
+
+            test("settles in-flight publishes on cleanup", () => {
+                const { instance, done } = setup();
+                instance.update(
+                    {
+                        actor,
+                        target: { id: "mrfoobar@jabber.net", type: "person" },
+                        object: {
+                            type: "displayed",
+                            stanzaId: "sid-clean",
+                            publishOptions: true,
+                        },
+                    } as never,
+                    done,
+                );
+                expect(instance.__displayedPublishes.size).toEqual(1);
+                instance.cleanup(sinon.fake());
+                sinon.assert.calledOnce(done);
+                expect(String(done.getCall(0).args[0])).toContain(
+                    "disconnected",
+                );
+                expect(instance.__displayedPublishes.size).toEqual(0);
+            });
+
+            test("__replyDiscoInfo answers with the caps identity and +notify", () => {
+                const { instance, send } = setup();
+                instance.__replyDiscoInfo(
+                    parse(
+                        `<iq type="get" from="user@example.org/res" to="user@example.org" id="disco-1"><query xmlns="http://jabber.org/protocol/disco#info" node="https://sockethub.org/xmpp"/></iq>`,
+                    ),
+                );
+                const iq = send.getCall(0).args[0] as FakeElement;
+                expect(iq.name).toEqual("iq");
+                expect(iq.attrs?.type).toEqual("result");
+                expect(iq.attrs?.id).toEqual("disco-1");
+                const query = child(iq, "query");
+                expect(query.attrs?.node).toEqual(CAPS_NODE);
+                const identity = child(query, "identity");
+                expect(identity.attrs?.category).toEqual("client");
+                expect(identity.attrs?.type).toEqual("pc");
+                const feature = query.children.find(
+                    (c): c is FakeElement =>
+                        typeof c !== "string" && c.name === "feature",
+                );
+                expect(feature?.attrs?.var).toEqual(
+                    "urn:xmpp:mds:displayed:0+notify",
+                );
+            });
         });
 
         describe("#request-friend", () => {
@@ -1176,6 +1327,26 @@ describe("XMPP", () => {
                     expect(xmlFake.getCall(2).args[1].id).toMatch(/^displayed_query_/);
                     done();
                 });
+            });
+
+            test("clears the in-flight account query when the send fails", async () => {
+                xp.__client!.send = sinon.fake.rejects(
+                    new Error("boom"),
+                ) as never;
+                await new Promise<void>((resolve) =>
+                    xp.query(job.queryServerInfo as never, () => resolve()),
+                );
+                expect(xp.__accountQueries.size).toEqual(0);
+            });
+
+            test("clears the in-flight displayed query when the send fails", async () => {
+                xp.__client!.send = sinon.fake.rejects(
+                    new Error("boom"),
+                ) as never;
+                await new Promise<void>((resolve) =>
+                    xp.query(job.queryDisplayed as never, () => resolve()),
+                );
+                expect(xp.__accountQueries.size).toEqual(0);
             });
         });
 

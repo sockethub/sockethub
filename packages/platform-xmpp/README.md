@@ -398,8 +398,13 @@ keeps streaming is not cut off mid-way.
 
 The displayed (read) state is synchronized across the clients of one account
 through the private PEP node `urn:xmpp:mds:displayed:0`. Each item id is a chat
-JID (a bare contact JID, or the room JID) and the payload is the XEP-0359
-`<stanza-id/>` of the last displayed message in that chat.
+JID — a bare contact JID, a room JID, or (for a private message in a group chat)
+the participant's full JID — and the payload is the XEP-0359 `<stanza-id/>` of the
+last displayed message in that chat.
+
+The platform advertises the node's `+notify` feature in its XEP-0115 entity
+capabilities (and answers the resulting `disco#info`), so the server pushes live
+notifications for the node (XEP-0490 §4.3).
 
 Catch up on login with a `query` and `object.type` `displayed` (after sending
 initial presence). The platform fetches every item and returns them in one
@@ -423,15 +428,16 @@ completion:
 
 A change made by another client of the same account arrives as an `update` with
 `object.type` `displayed`. It is accepted only from the account's own bare JID
-(XEP-0490 §7); `actor.id` is the chat JID and `object.stanzaId` the displayed
-message's stanza-id.
+(XEP-0490 §7); `actor.id` is the account's own bare JID, `target.id` the chat JID
+(typed `room` or `person`), and `object.stanzaId` the displayed message's
+stanza-id.
 
 ```javascript
 {
   type: "update",
   "@context": sc.contextFor("xmpp"),
-  actor: { id: "friend@example.org", type: "person" },
-  target: { id: "user@example.org", type: "person" },
+  actor: { id: "user@example.org", type: "person" },
+  target: { id: "friend@example.org", type: "person" },
   object: { type: "displayed", stanzaId: "sid-3", by: "user@example.org" }
 }
 ```
