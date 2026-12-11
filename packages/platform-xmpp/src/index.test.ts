@@ -326,6 +326,7 @@ describe("XMPP", () => {
                     .find((c) => c.args[0] === "online")!.args[1];
                 online({ toString: () => "Testingham@jabber.net/bound" });
                 expect(xp.__bareJid).toEqual("Testingham@jabber.net");
+                expect(xp.__boundJid).toEqual("Testingham@jabber.net/bound");
                 done();
             });
         });

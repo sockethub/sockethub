@@ -384,12 +384,13 @@ component/gateway JID), and `queryId` (an optional client correlation token, ech
 every result and the completion). A query with neither `target` nor `with` returns the
 whole account archive; each result then derives its conversation from the archived
 message (a `groupchat` message belongs to its room, a 1:1 message to the peer). The
-completion always carries `stable` (XEP-0313 §4.3.2): `true` unless the server sent
-`<fin stable='false'/>`, which marks the results as not safe to cache long-term. A
-server error — for example when it does not support MAM — is delivered as the same
-completion activity with an `error` field. A query the server never answers is closed
-after 30 seconds *of inactivity* with an error completion; the timeout restarts on every
-matching result, so a slow page that keeps streaming is not cut off mid-way.
+`<fin>` completion always carries `stable` (XEP-0313 §4.3.2): `true` unless the server
+sent `<fin stable='false'/>`, which marks the results as not safe to cache long-term
+(error and timeout completions have no `stable`). A server error — for example when it
+does not support MAM — is delivered as the same completion activity with an `error`
+field. A query the server never answers is closed after 30 seconds *of inactivity* with
+an error completion; the timeout restarts on every matching result, so a slow page that
+keeps streaming is not cut off mid-way.
 
 ### Disconnect Example
 

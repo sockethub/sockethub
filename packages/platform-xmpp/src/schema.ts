@@ -266,8 +266,9 @@ export const PlatformSchema: PlatformSchemaStruct = {
                         type: { enum: ["mam"] },
                         complete: { type: "boolean" },
                         // XEP-0313 §4.3.2: whether the archive's results are
-                        // stable (safe to cache long-term). Always emitted; a
-                        // `<fin>` without a stable attribute means stable.
+                        // stable (safe to cache long-term). Always emitted on a
+                        // `<fin>` completion (a `<fin>` without the attribute
+                        // means stable); absent on error/timeout completions.
                         stable: { type: "boolean" },
                         count: { type: "integer", minimum: 0 },
                         first: { type: "string" },

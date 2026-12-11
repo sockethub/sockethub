@@ -997,6 +997,10 @@ export default class XMPP implements PersistentPlatformInterface {
         this.log.debug("cleanup");
         this.__initialized = false;
         this.__hasConnected = false;
+        // Clear the account identity so a stale bound resource can't outlive the
+        // session if a query were ever sent before the next `online`.
+        this.__bareJid = undefined;
+        this.__boundJid = undefined;
         this.__knownRooms.clear();
         for (const query of this.__mamQueries.values()) {
             clearTimeout(query.timer);
