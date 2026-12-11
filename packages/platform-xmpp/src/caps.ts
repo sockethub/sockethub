@@ -25,7 +25,13 @@ export const CAPS_IDENTITY = {
     name: "Sockethub",
 } as const;
 
-export const CAPS_FEATURES: string[] = [MDS_DISPLAYED_NOTIFY];
+// XEP-0115 §7 requires the caps feature and XEP-0030 §3.1 the disco#info feature,
+// in addition to the node's `+notify` (XEP-0490 §4.3).
+export const CAPS_FEATURES: string[] = [
+    CAPS_NS,
+    DISCO_INFO_NS,
+    MDS_DISPLAYED_NOTIFY,
+];
 
 /**
  * The XEP-0115 §5 verification string: base64(SHA-1) over the identity and the
