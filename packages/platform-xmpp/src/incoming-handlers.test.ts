@@ -1135,6 +1135,18 @@ describe("Incoming handlers", () => {
             sinon.assert.calledOnce(sendToClient);
         });
 
+        test("delivers a peer's chat message carrying a displayed-event child", () => {
+            ih.stanza(
+                parse(
+                    `<message from="mallory@example.org/phone" to="user@example.org" type="chat" id="m1"><body>ohai</body><event xmlns="http://jabber.org/protocol/pubsub#event"><items node="urn:xmpp:mds:displayed:0"/></event></message>`,
+                ),
+            );
+            sinon.assert.calledOnce(sendToClient);
+            const activity = sendToClient.getCall(0).args[0];
+            expect(activity.type).toEqual("send");
+            expect(activity.object.content).toEqual("ohai");
+        });
+
         test("keeps a full-JID MUC private-message item and types it person", () => {
             ih.session?.__knownRooms.add("room@conference.example.org");
             ih.stanza(
