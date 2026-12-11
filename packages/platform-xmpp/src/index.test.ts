@@ -1301,6 +1301,8 @@ describe("XMPP", () => {
                     expect(xp.isInitialized()).toEqual(false);
                     expect(xp.__knownRooms.has("partyroom@jabber.net")).toBeFalse();
                     expect(xp.__client).toBeUndefined();
+                    expect(xp.__bareJid).toBeUndefined();
+                    expect(xp.__boundJid).toBeUndefined();
                     sinon.assert.calledOnce(clientBeforeCleanup!.stop as ReturnType<typeof sinon.fake>);
                     sinon.assert.calledOnce(clientBeforeCleanup!.removeAllListeners as ReturnType<typeof sinon.fake>);
                     done();
