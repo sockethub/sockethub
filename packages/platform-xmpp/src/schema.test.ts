@@ -36,7 +36,7 @@ describe("PlatformSchema.credentials", () => {
 });
 
 describe("PlatformSchema.messages", () => {
-    test("accepts a MAM history query from the most recent page", () => {
+    it("accepts a MAM history query from the most recent page", () => {
         expect(
             validateMessages({
                 type: "query",
@@ -45,7 +45,7 @@ describe("PlatformSchema.messages", () => {
         ).toBe(true);
     });
 
-    test("accepts a MAM query bounded by an RSM id", () => {
+    it("accepts a MAM query bounded by an RSM id", () => {
         expect(
             validateMessages({
                 type: "query",
@@ -54,7 +54,7 @@ describe("PlatformSchema.messages", () => {
         ).toBe(true);
     });
 
-    test("rejects a MAM query with an unknown field", () => {
+    it("rejects a MAM query with an unknown field", () => {
         expect(
             validateMessages({
                 type: "query",
@@ -63,7 +63,7 @@ describe("PlatformSchema.messages", () => {
         ).toBe(false);
     });
 
-    test("rejects an empty MAM with field", () => {
+    it("rejects an empty MAM with field", () => {
         expect(
             validateMessages({
                 type: "query",
@@ -72,7 +72,7 @@ describe("PlatformSchema.messages", () => {
         ).toBe(false);
     });
 
-    test("rejects a resource-only MAM with field", () => {
+    it("rejects a resource-only MAM with field", () => {
         expect(
             validateMessages({
                 type: "query",
@@ -81,7 +81,7 @@ describe("PlatformSchema.messages", () => {
         ).toBe(false);
     });
 
-    test("rejects a with with a localpart but no domain", () => {
+    it("rejects a with with a localpart but no domain", () => {
         for (const value of ["user@", "user@/nick", "@x"]) {
             expect(
                 validateMessages({
@@ -92,7 +92,7 @@ describe("PlatformSchema.messages", () => {
         }
     });
 
-    test("accepts a peer JID and a MUC occupant filter as with", () => {
+    it("accepts a peer JID and a MUC occupant filter as with", () => {
         expect(
             validateMessages({
                 type: "query",
@@ -107,7 +107,7 @@ describe("PlatformSchema.messages", () => {
         ).toBe(true);
     });
 
-    test("accepts a localpart-less component/gateway JID as with", () => {
+    it("accepts a localpart-less component/gateway JID as with", () => {
         expect(
             validateMessages({
                 type: "query",
@@ -116,7 +116,7 @@ describe("PlatformSchema.messages", () => {
         ).toBe(true);
     });
 
-    test("accepts a MAM query with a correlation queryId", () => {
+    it("accepts a MAM query with a correlation queryId", () => {
         expect(
             validateMessages({
                 type: "query",
@@ -125,7 +125,7 @@ describe("PlatformSchema.messages", () => {
         ).toBe(true);
     });
 
-    test("accepts a join with a history option", () => {
+    it("accepts a join with a history option", () => {
         expect(
             validateMessages({
                 type: "join",
@@ -134,11 +134,11 @@ describe("PlatformSchema.messages", () => {
         ).toBe(true);
     });
 
-    test("accepts a join without options", () => {
+    it("accepts a join without options", () => {
         expect(validateMessages({ type: "join" })).toBe(true);
     });
 
-    test("rejects a join with an unknown field", () => {
+    it("rejects a join with an unknown field", () => {
         expect(
             validateMessages({
                 type: "join",

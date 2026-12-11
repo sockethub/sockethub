@@ -681,7 +681,7 @@ describe("XMPP", () => {
                 });
             });
 
-            test("suppresses discussion history when object.history is false", (done) => {
+            it("suppresses discussion history when object.history is false", (done) => {
                 xp.join(
                     { ...job.join, object: { type: "join", history: false } } as never,
                     () => {
@@ -693,7 +693,7 @@ describe("XMPP", () => {
                 );
             });
 
-            test("does not request history by default", (done) => {
+            it("does not request history by default", (done) => {
                 xp.join({ ...job.join, object: { type: "join" } } as never, () => {
                     sinon.assert.neverCalledWith(xmlFake, "history");
                     done();
@@ -1002,7 +1002,7 @@ describe("XMPP", () => {
                 });
             }
 
-            test("a room query is addressed to the room with max and before", async () => {
+            it("a room query is addressed to the room with max and before", async () => {
                 const { instance, send } = setup();
                 await runQuery(instance, job.queryMam);
 
@@ -1025,7 +1025,7 @@ describe("XMPP", () => {
                 expect(child(set, "before").children).toEqual(["arch-xyz"]);
             });
 
-            test("records the client correlation queryId", async () => {
+            it("records the client correlation queryId", async () => {
                 const { instance, send } = setup();
                 await runQuery(instance, {
                     actor,
@@ -1038,7 +1038,7 @@ describe("XMPP", () => {
                 expect(entry?.queryId).toEqual("tok-9");
             });
 
-            test("stores the archive lowercased and keeps the IQ address as given", async () => {
+            it("stores the archive lowercased and keeps the IQ address as given", async () => {
                 const { instance, send } = setup();
                 await runQuery(instance, {
                     actor,
@@ -1052,7 +1052,7 @@ describe("XMPP", () => {
                 expect(entry?.archive).toEqual("partyroom@jabber.net");
             });
 
-            test("an unanswered query times out, is removed, and emits an error completion", async () => {
+            it("an unanswered query times out, is removed, and emits an error completion", async () => {
                 const clock = sinon.useFakeTimers();
                 try {
                     const { instance } = setup();
@@ -1086,7 +1086,7 @@ describe("XMPP", () => {
                 }
             });
 
-            test("a result re-arms the idle timeout so a slow page is not cut off", async () => {
+            it("a result re-arms the idle timeout so a slow page is not cut off", async () => {
                 const clock = sinon.useFakeTimers();
                 try {
                     const { instance, send } = setup();
@@ -1117,7 +1117,7 @@ describe("XMPP", () => {
                 }
             });
 
-            test("the latest-page query emits an empty before element", async () => {
+            it("the latest-page query emits an empty before element", async () => {
                 const { instance, send } = setup();
                 await runQuery(instance, job.queryMamLatest);
                 const iq = send.getCall(0).args[0] as FakeElement;
@@ -1125,7 +1125,7 @@ describe("XMPP", () => {
                 expect(child(set, "before").children).toEqual([]);
             });
 
-            test("a 1:1 query targets the own archive and filters by with", async () => {
+            it("a 1:1 query targets the own archive and filters by with", async () => {
                 const { instance, send } = setup();
                 await runQuery(instance, job.queryMamPerson);
 
@@ -1153,7 +1153,7 @@ describe("XMPP", () => {
                 ).toEqual(["mrfoobar@jabber.net"]);
             });
 
-            test("a conflicting `with` selects the peer conversation", async () => {
+            it("a conflicting `with` selects the peer conversation", async () => {
                 const { instance, send } = setup();
                 await runQuery(instance, {
                     actor,
@@ -1184,7 +1184,7 @@ describe("XMPP", () => {
                 expect(entry?.archive).toEqual(actor.id);
             });
 
-            test("a room target with a resource is addressed to the bare room", async () => {
+            it("a room target with a resource is addressed to the bare room", async () => {
                 const { instance, send } = setup();
                 await runQuery(instance, {
                     actor,
@@ -1203,7 +1203,7 @@ describe("XMPP", () => {
                 expect(entry?.archive).toEqual("partyroom@jabber.net");
             });
 
-            test("a room occupant `with` is passed through unchanged", async () => {
+            it("a room occupant `with` is passed through unchanged", async () => {
                 const { instance, send } = setup();
                 await runQuery(instance, {
                     actor,
@@ -1226,7 +1226,7 @@ describe("XMPP", () => {
                 ).toEqual(["partyroom@jabber.net/ms tut"]);
             });
 
-            test("rejects a MAM query with no room JID", async () => {
+            it("rejects a MAM query with no room JID", async () => {
                 const { instance, send } = setup();
 
                 let error: unknown;
@@ -1249,7 +1249,7 @@ describe("XMPP", () => {
                 expect(instance.__mamQueries.size).toEqual(0);
             });
 
-            test("a query with no target or with records no conversation", async () => {
+            it("a query with no target or with records no conversation", async () => {
                 const { instance, send } = setup();
                 await runQuery(instance, { actor, object: { type: "mam" } });
 
@@ -1261,7 +1261,7 @@ describe("XMPP", () => {
                 expect(entry?.archive).toEqual(actor.id);
             });
 
-            test("a rejected send reports the error and clears the query", async () => {
+            it("a rejected send reports the error and clears the query", async () => {
                 const send = sinon.fake.rejects(new Error("socket down"));
                 const { instance } = setup(send);
 
