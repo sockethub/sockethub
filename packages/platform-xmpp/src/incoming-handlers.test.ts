@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, test } from "bun:test";
+import { beforeEach, describe, expect, it } from "bun:test";
 import sinon from "sinon";
 
 import * as schemas from "@sockethub/schemas";
@@ -42,7 +42,7 @@ describe("Incoming handlers", () => {
         });
 
         stanzas.forEach(([name, stanza, asobject, setup]) => {
-            test(name, () => {
+            it(name, () => {
                 const xmlObj = parse(
                     name === "attendance"
                         ? stanza.replace(
@@ -63,7 +63,7 @@ describe("Incoming handlers", () => {
                 sinon.assert.calledWith(sendToClient, asobject);
             });
 
-            test(`${name} - passes @sockethub/schemas validator`, () => {
+            it(`${name} - passes @sockethub/schemas validator`, () => {
                 // asobjects are outbound (server -> client) messages, validated
                 // against the platform's `responses` schema.
                 expect(
@@ -77,7 +77,7 @@ describe("Incoming handlers", () => {
         });
 
         for (const type of ["subscribed", "unsubscribe", "unsubscribed"]) {
-            test(`${type} presence is not reported as availability`, () => {
+            it(`${type} presence is not reported as availability`, () => {
                 ih.stanza(
                     parse(
                         `<presence from="contact@example.org" to="user@example.org" type="${type}"/>`,
@@ -104,7 +104,7 @@ describe("Incoming handlers", () => {
             ih = new IncomingHandlers(makeSession({ sendToClient }));
         });
 
-        test("handles IQ error response for room-info query", () => {
+        it("handles IQ error response for room-info query", () => {
             const stanza = parse(
                 `<iq from='noroom@conference.example.org' to='user@example.org' type='error' id='room_info_err1'>
                   <error type='cancel'><item-not-found xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error>
@@ -119,7 +119,7 @@ describe("Incoming handlers", () => {
             expect(arg.actor.id).toEqual("noroom@conference.example.org");
         });
 
-        test("routes IQ result with attendance ID prefix to attendance", () => {
+        it("routes IQ result with attendance ID prefix to attendance", () => {
             const stanza = parse(
                 `<iq from='room@conference.example.org' to='user@example.org' type='result' id='attendance_999'>
                   <query xmlns='http://jabber.org/protocol/disco#info'>
@@ -135,7 +135,7 @@ describe("Incoming handlers", () => {
             expect(arg.object.type).toEqual("attendance");
         });
 
-        test("does not route old or unrelated IQ IDs to attendance", () => {
+        it("does not route old or unrelated IQ IDs to attendance", () => {
             const oldIdStanza = parse(
                 `<iq from='room@conference.example.org' to='user@example.org' type='result' id='muc_id'>
                   <query xmlns='http://jabber.org/protocol/disco#items'>
@@ -229,7 +229,7 @@ describe("Incoming handlers", () => {
             sinon.assert.notCalled(sendToClient);
         });
 
-        test("sends error response for disco#info result with wrong xmlns", () => {
+        it("sends error response for disco#info result with wrong xmlns", () => {
             const stanza = parse(
                 `<iq from='room@conference.example.org' to='user@example.org' type='result' id='room_info_999'>
                   <query xmlns='http://jabber.org/protocol/disco#items'>
@@ -245,7 +245,7 @@ describe("Incoming handlers", () => {
             expect(arg.error).toBeDefined();
         });
 
-        test("groups fields without 'muc#' prefix or underscore into 'custom'", () => {
+        it("groups fields without 'muc#' prefix or underscore into 'custom'", () => {
             const stanza = parse(
                 `<iq from='room@conference.example.org' to='user@example.org' type='result' id='room_info_custom'>
                   <query xmlns='http://jabber.org/protocol/disco#info'>
@@ -279,7 +279,7 @@ describe("Incoming handlers", () => {
     });
 
     describe("Attendance query IDs", () => {
-        test("uses distinct attendance IDs and routes matching responses", async () => {
+        it("uses distinct attendance IDs and routes matching responses", async () => {
             const send = sinon.fake.resolves();
             const xmlFake = sinon.fake(
                 (
@@ -383,7 +383,7 @@ describe("Incoming handlers", () => {
             ih = new IncomingHandlers(session);
         });
 
-        test("presence from an unknown JID is typed as person", () => {
+        it("presence from an unknown JID is typed as person", () => {
             const stanza = parse(
                 `<presence from="${PERSON_JID}" to="me@example.org"/>`,
             );
@@ -394,7 +394,7 @@ describe("Incoming handlers", () => {
             );
         });
 
-        test("presence from a registered room JID is typed as room", () => {
+        it("presence from a registered room JID is typed as room", () => {
             session.__knownRooms.add(ROOM_JID);
             const stanza = parse(
                 `<presence from="${ROOM_JID}/Nick" to="me@example.org"/>`,
@@ -406,7 +406,7 @@ describe("Incoming handlers", () => {
             );
         });
 
-        test("strips resource from JID before looking up in __knownRooms", () => {
+        it("strips resource from JID before looking up in __knownRooms", () => {
             session.__knownRooms.add(ROOM_JID);
             const stanza = parse(
                 `<presence from="${ROOM_JID}/SomeMember" to="me@example.org"/>`,
@@ -417,7 +417,7 @@ describe("Incoming handlers", () => {
             );
         });
 
-        test("presence from a JID removed from __knownRooms reverts to person", () => {
+        it("presence from a JID removed from __knownRooms reverts to person", () => {
             session.__knownRooms.add(ROOM_JID);
             session.__knownRooms.delete(ROOM_JID);
             const stanza = parse(
@@ -429,7 +429,7 @@ describe("Incoming handlers", () => {
             );
         });
 
-        test("multiple rooms in __knownRooms are each typed correctly", () => {
+        it("multiple rooms in __knownRooms are each typed correctly", () => {
             const ROOM_A = "room-a@conference.example.org";
             const ROOM_B = "room-b@conference.example.org";
             session.__knownRooms.add(ROOM_A);
@@ -455,7 +455,7 @@ describe("Incoming handlers", () => {
             expect(calls[2].args[0].actor.type).toEqual("person");
         });
 
-        test("group presence from a joined room (no 'to' attr) sets actor.name from resource", () => {
+        it("group presence from a joined room (no 'to' attr) sets actor.name from resource", () => {
             session.__knownRooms.add("speedboat@conference.xmpp.example.org");
             const stanza = parse(
                 `<presence from='speedboat@conference.xmpp.example.org/user123'><show>chat</show> <status>brrroom!</status></presence>`,
@@ -469,7 +469,7 @@ describe("Incoming handlers", () => {
             expect(msg.target).toBeUndefined();
         });
 
-        test("presence object has the correct structure", () => {
+        it("presence object has the correct structure", () => {
             session.__knownRooms.add(ROOM_JID);
             const stanza = parse(
                 `<presence from="${ROOM_JID}/Nick" to="me@example.org"><show>away</show><status>Be right back</status></presence>`,
@@ -488,13 +488,13 @@ describe("Incoming handlers", () => {
     });
 
     describe("Error handling edge cases", () => {
-        test("close() should handle undefined session gracefully", () => {
+        it("close() should handle undefined session gracefully", () => {
             const ih = new IncomingHandlers();
             ih.session = undefined;
             expect(() => ih.close()).not.toThrow();
         });
 
-        test("close() should handle session without actor gracefully", () => {
+        it("close() should handle session without actor gracefully", () => {
             const log = { debug: sinon.fake(), error: sinon.fake(), warn: sinon.fake(), info: sinon.fake() };
             const ih = new IncomingHandlers(
                 makeSession({ log, actor: undefined }),
@@ -506,14 +506,14 @@ describe("Incoming handlers", () => {
             );
         });
 
-        test("close() should handle session without connection gracefully", () => {
+        it("close() should handle session without connection gracefully", () => {
             const ih = new IncomingHandlers(
                 makeSession({ actor: { id: "test@example.com", type: "person" } }),
             );
             expect(() => ih.close()).not.toThrow();
         });
 
-        test("close() should handle session with invalid connection gracefully", () => {
+        it("close() should handle session with invalid connection gracefully", () => {
             const ih = new IncomingHandlers(
                 makeSession({
                     actor: { id: "test@example.com", type: "person" },
@@ -533,7 +533,7 @@ describe("Incoming handlers", () => {
             ih = new IncomingHandlers(makeSession({ sendToClient }));
         });
 
-        test("ignores a streamed result for an unknown query", () => {
+        it("ignores a streamed result for an unknown query", () => {
             ih.stanza(
                 parse(
                     `<message to="user@example.org"><result xmlns="urn:xmpp:mam:2" queryid="mam_unknown" id="a"><forwarded xmlns="urn:xmpp:forward:0"><message from="friend@example.org/phone" type="chat" id="m"><body>hi</body></message></forwarded></result></message>`,
@@ -542,7 +542,7 @@ describe("Incoming handlers", () => {
             sinon.assert.notCalled(sendToClient);
         });
 
-        test("ignores a streamed result without a queryid", () => {
+        it("ignores a streamed result without a queryid", () => {
             // Conformant servers MUST echo the queryid the client sent; a result
             // without one is unsolicited (XEP-0313 §8.2), even with a single
             // query in flight.
@@ -558,7 +558,7 @@ describe("Incoming handlers", () => {
             sinon.assert.notCalled(sendToClient);
         });
 
-        test("rejects a streamed result not sent by the queried archive", () => {
+        it("rejects a streamed result not sent by the queried archive", () => {
             ih.session?.__mamQueries.set("mam_guard", {
                 target: { id: "room@conference.example.org", type: "room" },
                 archive: "room@conference.example.org",
@@ -576,7 +576,7 @@ describe("Incoming handlers", () => {
             sinon.assert.notCalled(sendToClient);
         });
 
-        test("rejects a streamed result when the query archive is unknown", () => {
+        it("rejects a streamed result when the query archive is unknown", () => {
             ih.session?.__mamQueries.set("mam_noarchive", {
                 target: { id: "room@conference.example.org", type: "room" },
             });
@@ -588,7 +588,7 @@ describe("Incoming handlers", () => {
             sinon.assert.notCalled(sendToClient);
         });
 
-        test("drops the query from the registry once fin arrives", () => {
+        it("drops the query from the registry once fin arrives", () => {
             ih.session?.__mamQueries.set("mam_done", {
                 target: { id: "room@conference.example.org", type: "room" },
                 archive: "room@conference.example.org",
@@ -601,7 +601,7 @@ describe("Incoming handlers", () => {
             expect(ih.session?.__mamQueries.has("mam_done")).toBe(false);
         });
 
-        test("ignores a MAM completion from a sender that is not the archive", () => {
+        it("ignores a MAM completion from a sender that is not the archive", () => {
             ih.session?.__mamQueries.set("mam_spoof", {
                 target: { id: "room@conference.example.org", type: "room" },
                 archive: "room@conference.example.org",
@@ -615,7 +615,7 @@ describe("Incoming handlers", () => {
             expect(ih.session?.__mamQueries.has("mam_spoof")).toBe(true);
         });
 
-        test("accepts a 1:1 fin whose from attribute is omitted", () => {
+        it("accepts a 1:1 fin whose from attribute is omitted", () => {
             ih.session?.__mamQueries.set("mam_ownfin", {
                 target: { id: "friend@example.org", type: "person" },
                 archive: "user@example.org",
@@ -632,7 +632,7 @@ describe("Incoming handlers", () => {
             expect(ih.session?.__mamQueries.has("mam_ownfin")).toBe(false);
         });
 
-        test("rejects a room result whose from attribute is omitted", () => {
+        it("rejects a room result whose from attribute is omitted", () => {
             ih.session?.__mamQueries.set("mam_room_nofrom", {
                 target: { id: "room@conference.example.org", type: "room" },
                 archive: "room@conference.example.org",
@@ -645,7 +645,7 @@ describe("Incoming handlers", () => {
             sinon.assert.notCalled(sendToClient);
         });
 
-        test("rejects a room fin whose from attribute is omitted", () => {
+        it("rejects a room fin whose from attribute is omitted", () => {
             ih.session?.__mamQueries.set("mam_room_nofrom_fin", {
                 target: { id: "room@conference.example.org", type: "room" },
                 archive: "room@conference.example.org",
@@ -661,7 +661,7 @@ describe("Incoming handlers", () => {
             );
         });
 
-        test("attributes a result to the sender when the query recorded no target", () => {
+        it("attributes a result to the sender when the query recorded no target", () => {
             ih.session?.__mamQueries.set("mam_notarget_peer", {
                 archive: "user@example.org",
             });
@@ -677,7 +677,7 @@ describe("Incoming handlers", () => {
             });
         });
 
-        test("attributes our own archived message to the peer (inner to)", () => {
+        it("attributes our own archived message to the peer (inner to)", () => {
             ih.session?.__mamQueries.set("mam_notarget_own", {
                 archive: "user@example.org",
             });
@@ -693,7 +693,7 @@ describe("Incoming handlers", () => {
             });
         });
 
-        test("still routes a plain (non-MAM) message normally", () => {
+        it("still routes a plain (non-MAM) message normally", () => {
             ih.stanza(
                 parse(
                     `<message from="radical@example.org/thinkpad" to="user@example.org" type="chat" id="m1"><body>ohai</body></message>`,
@@ -713,7 +713,7 @@ describe("Incoming handlers", () => {
         const register = (id: string, entry: Record<string, unknown>) =>
             ih.session?.__mamQueries.set(id, entry as never);
 
-        test("re-arms the idle timeout on each matching result", () => {
+        it("re-arms the idle timeout on each matching result", () => {
             const resetTimer = sinon.fake();
             register("mam_idle", { ...roomEntry(), resetTimer });
             ih.stanza(
@@ -724,7 +724,7 @@ describe("Incoming handlers", () => {
             sinon.assert.calledOnce(resetTimer);
         });
 
-        test("does not re-arm the timeout for a result from another archive", () => {
+        it("does not re-arm the timeout for a result from another archive", () => {
             const resetTimer = sinon.fake();
             register("mam_idle_bad", { ...roomEntry(), resetTimer });
             ih.stanza(
@@ -735,7 +735,7 @@ describe("Incoming handlers", () => {
             sinon.assert.notCalled(resetTimer);
         });
 
-        test("accepts a result whose archive differs only in case", () => {
+        it("accepts a result whose archive differs only in case", () => {
             register("mam_case", roomEntry());
             ih.stanza(
                 parse(
@@ -745,7 +745,7 @@ describe("Incoming handlers", () => {
             sinon.assert.calledOnce(sendToClient);
         });
 
-        test("prefers the result id over an inner stanza-id", () => {
+        it("prefers the result id over an inner stanza-id", () => {
             register("mam_sid", roomEntry());
             ih.stanza(
                 parse(
@@ -757,7 +757,7 @@ describe("Incoming handlers", () => {
             expect(object["xmpp:mam"]).toEqual({});
         });
 
-        test("falls back to a stanza-id from the queried archive", () => {
+        it("falls back to a stanza-id from the queried archive", () => {
             register("mam_by", roomEntry());
             ih.stanza(
                 parse(
@@ -769,7 +769,7 @@ describe("Incoming handlers", () => {
             ).toEqual("mine");
         });
 
-        test("ignores a non-numeric count and treats complete=1 as true", () => {
+        it("ignores a non-numeric count and treats complete=1 as true", () => {
             register("mam_badcount", roomEntry());
             ih.stanza(
                 parse(
@@ -782,7 +782,7 @@ describe("Incoming handlers", () => {
             expect(object.first).toEqual("a");
         });
 
-        test("labels a whole-archive groupchat result as a room", () => {
+        it("labels a whole-archive groupchat result as a room", () => {
             register("mam_whole", { archive: "user@example.org" });
             ih.stanza(
                 parse(
@@ -797,7 +797,7 @@ describe("Incoming handlers", () => {
             expect(activity.actor.name).toEqual("alice");
         });
 
-        test("attributes a whole-archive self-sent 1:1 result to the peer", () => {
+        it("attributes a whole-archive self-sent 1:1 result to the peer", () => {
             register("mam_self", { archive: "user@example.org" });
             ih.stanza(
                 parse(
@@ -810,7 +810,7 @@ describe("Incoming handlers", () => {
             });
         });
 
-        test("completion falls back to the archive when no target was recorded", () => {
+        it("completion falls back to the archive when no target was recorded", () => {
             register("mam_notarget", { archive: "user@example.org" });
             ih.stanza(
                 parse(
@@ -823,7 +823,7 @@ describe("Incoming handlers", () => {
             });
         });
 
-        test("delivers a live message carrying a stray MAM result child", () => {
+        it("delivers a live message carrying a stray MAM result child", () => {
             ih.stanza(
                 parse(
                     `<message from="radical@example.org/thinkpad" to="user@example.org" type="chat" id="m1"><body>ohai</body><result xmlns="urn:xmpp:mam:2" queryid="mam_not_open"/></message>`,
@@ -842,7 +842,7 @@ describe("Incoming handlers", () => {
             queryId,
         });
 
-        test("echoes an empty correlation token on the completion", () => {
+        it("echoes an empty correlation token on the completion", () => {
             ih.session?.__mamQueries.set("mam_empty_fin", roomQueryEntry(""));
             ih.stanza(
                 parse(
@@ -852,7 +852,7 @@ describe("Incoming handlers", () => {
             expect(sendToClient.getCall(0).args[0].object.queryId).toEqual("");
         });
 
-        test("echoes an empty correlation token on the error", () => {
+        it("echoes an empty correlation token on the error", () => {
             ih.session?.__mamQueries.set("mam_empty_err", roomQueryEntry(""));
             ih.stanza(
                 parse(
@@ -862,7 +862,7 @@ describe("Incoming handlers", () => {
             expect(sendToClient.getCall(0).args[0].object.queryId).toEqual("");
         });
 
-        test("echoes an empty correlation token on an archived result", () => {
+        it("echoes an empty correlation token on an archived result", () => {
             ih.session?.__mamQueries.set("mam_empty_res", roomQueryEntry(""));
             ih.stanza(
                 parse(
@@ -874,7 +874,7 @@ describe("Incoming handlers", () => {
             });
         });
 
-        test("omits a negative count from the completion", () => {
+        it("omits a negative count from the completion", () => {
             ih.session?.__mamQueries.set("mam_negcount", roomQueryEntry());
             ih.stanza(
                 parse(
@@ -896,7 +896,7 @@ describe("Incoming handlers", () => {
             ih = new IncomingHandlers(makeSession({ sendToClient }));
         });
 
-        test("selects the account's own stanza-id for a 1:1 message", () => {
+        it("selects the account's own stanza-id for a 1:1 message", () => {
             ih.stanza(
                 parse(
                     `<message from="radical@example.org/thinkpad" to="user@example.org" type="chat" id="m1"><stanza-id xmlns="urn:xmpp:sid:0" id="foreign" by="elsewhere.example"/><stanza-id xmlns="urn:xmpp:sid:0" id="own" by="user@example.org"/><body>hi</body></message>`,
@@ -907,7 +907,7 @@ describe("Incoming handlers", () => {
             ).toEqual("own");
         });
 
-        test("selects the room's stanza-id for a groupchat message", () => {
+        it("selects the room's stanza-id for a groupchat message", () => {
             ih.stanza(
                 parse(
                     `<message from="room@conference.example.org/alice" to="user@example.org/desktop" type="groupchat" id="m1"><stanza-id xmlns="urn:xmpp:sid:0" id="foreign" by="elsewhere.example"/><stanza-id xmlns="urn:xmpp:sid:0" id="room" by="room@conference.example.org"/><body>hi</body></message>`,
@@ -918,7 +918,7 @@ describe("Incoming handlers", () => {
             ).toEqual("room");
         });
 
-        test("omits a stanza-id whose by matches neither the room nor the account", () => {
+        it("omits a stanza-id whose by matches neither the room nor the account", () => {
             ih.stanza(
                 parse(
                     `<message from="radical@example.org/thinkpad" to="user@example.org" type="chat" id="m1"><stanza-id xmlns="urn:xmpp:sid:0" id="foreign" by="elsewhere.example"/><body>hi</body></message>`,

@@ -12,7 +12,7 @@
  *   NODE_EXTRA_CA_CERTS=integration/prosody/certs/test.crt \
  *     bun test ./integration/xmpp-mam.integration.ts
  */
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, it } from "bun:test";
 import type { ActivityStream } from "@sockethub/schemas";
 
 import XMPP from "../packages/platform-xmpp/src/index.js";
@@ -95,7 +95,7 @@ afterAll(() => {
 });
 
 describe("XEP-0313 MAM integration (real Prosody)", () => {
-    test("joins a room, sends a message, and pages it back from the archive", async () => {
+    it("joins a room, sends a message, and pages it back from the archive", async () => {
         await call(
             xp,
             "connect",

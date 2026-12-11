@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import type { ActivityStream } from "./types.js";
 import { normalizeActivityStream } from "./activity-stream-helper.js";
 
@@ -9,7 +9,7 @@ const IRC_CONTEXT = [
 ];
 
 describe("normalizeActivityStream", () => {
-    test("expands string actor to id object", () => {
+    it("expands string actor to id object", () => {
         const stream = normalizeActivityStream({
             type: "send",
             "@context": IRC_CONTEXT,
@@ -19,7 +19,7 @@ describe("normalizeActivityStream", () => {
         expect(stream.actor).toEqual({ id: "user@example.com" });
     });
 
-    test("expands string target to id object and string object to content", () => {
+    it("expands string target to id object and string object to content", () => {
         const stream = normalizeActivityStream({
             type: "send",
             "@context": IRC_CONTEXT,
@@ -31,7 +31,7 @@ describe("normalizeActivityStream", () => {
         expect(stream.object).toEqual({ content: "hello there" });
     });
 
-    test("expands string entries within an array ref", () => {
+    it("expands string entries within an array ref", () => {
         const stream = normalizeActivityStream({
             type: "send",
             "@context": IRC_CONTEXT,
@@ -43,7 +43,7 @@ describe("normalizeActivityStream", () => {
         ]);
     });
 
-    test("leaves object refs untouched", () => {
+    it("leaves object refs untouched", () => {
         const stream = normalizeActivityStream({
             type: "send",
             "@context": IRC_CONTEXT,

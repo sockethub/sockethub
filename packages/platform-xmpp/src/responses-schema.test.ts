@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import {
     addPlatformContext,
     addPlatformSchema,
@@ -23,13 +23,13 @@ describe("xmpp responses schema", () => {
         if (!asobject || typeof asobject.type !== "string") {
             continue;
         }
-        test(`accepts emitted message: ${name}`, () => {
+        it(`accepts emitted message: ${name}`, () => {
             // biome-ignore lint/suspicious/noExplicitAny: fixture
             expect(validateActivityStreamResponse(asobject as any)).toEqual("");
         });
     }
 
-    test("rejects an unknown message type", () => {
+    it("rejects an unknown message type", () => {
         expect(
             validateActivityStreamResponse({
                 "@context": CTX,
@@ -40,7 +40,7 @@ describe("xmpp responses schema", () => {
         ).not.toEqual("");
     });
 
-    test("rejects an unknown field on a message object", () => {
+    it("rejects an unknown field on a message object", () => {
         expect(
             validateActivityStreamResponse({
                 "@context": CTX,
@@ -54,7 +54,7 @@ describe("xmpp responses schema", () => {
 });
 
 describe("xmpp messages (inbound) object validation", () => {
-    test("accepts a real inbound send (message object)", () => {
+    it("accepts a real inbound send (message object)", () => {
         expect(
             validateActivityStream({
                 "@context": FULL_CTX,
@@ -72,7 +72,7 @@ describe("xmpp messages (inbound) object validation", () => {
         ).toEqual("");
     });
 
-    test("accepts an inbound update (presence object)", () => {
+    it("accepts an inbound update (presence object)", () => {
         expect(
             validateActivityStream({
                 "@context": FULL_CTX,
@@ -84,7 +84,7 @@ describe("xmpp messages (inbound) object validation", () => {
         ).toEqual("");
     });
 
-    test("rejects an inbound object with an unknown field", () => {
+    it("rejects an inbound object with an unknown field", () => {
         expect(
             validateActivityStream({
                 "@context": FULL_CTX,

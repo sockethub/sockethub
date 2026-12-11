@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { type ChildProcess, spawn } from "node:child_process";
 import { createConnection } from "node:net";
 import { join } from "node:path";
@@ -133,7 +133,7 @@ describe("Rate Limiter Integration Tests", () => {
         await new Promise((resolve) => setTimeout(resolve, 200));
     });
 
-    test("should emit ActivityStreams error when rate limit exceeded", async () => {
+    it("should emit ActivityStreams error when rate limit exceeded", async () => {
         return new Promise<void>((resolve, reject) => {
             client = io(socketUrl, { path: socketPath });
 
@@ -204,7 +204,7 @@ describe("Rate Limiter Integration Tests", () => {
         });
     });
 
-    test("should block client for configured duration after rate limit exceeded", async () => {
+    it("should block client for configured duration after rate limit exceeded", async () => {
         return new Promise<void>((resolve, reject) => {
             client = io(socketUrl, { path: socketPath });
 
@@ -266,7 +266,7 @@ describe("Rate Limiter Integration Tests", () => {
         });
     }, 15000);
 
-    test("should automatically unblock client after block duration expires", async () => {
+    it("should automatically unblock client after block duration expires", async () => {
         return new Promise<void>((resolve, reject) => {
             client = io(socketUrl, { path: socketPath });
 
@@ -349,7 +349,7 @@ describe("Rate Limiter Integration Tests", () => {
         });
     }, 15000);
 
-    test("should handle multiple clients independently", async () => {
+    it("should handle multiple clients independently", async () => {
         return new Promise<void>((resolve, reject) => {
             const client1 = io(socketUrl, { path: socketPath });
             const client2 = io(socketUrl, { path: socketPath });
