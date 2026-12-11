@@ -268,10 +268,10 @@ export class IncomingHandlers {
             return;
         }
 
-        // Only route to the MAM path when the result envelope names an open
-        // query, so a live message carrying a stray MAM `<result>` child is
-        // still delivered (routing must not depend on sender-controlled
-        // children).
+        // Route on trusted criteria only: a MAM result must name an open
+        // query, and a displayed event must come from our own account. A live
+        // message carrying a stray `<result>` or `<event>` child (which any
+        // peer can attach) is then still delivered as chat, not swallowed.
         const result = stanza.getChild("result");
         const queryId = result?.attrs.queryid;
         if (
@@ -282,7 +282,10 @@ export class IncomingHandlers {
             this.notifyMamMessage(stanza);
             return;
         }
-        if (isDisplayedEvent(stanza)) {
+        if (
+            isDisplayedEvent(stanza) &&
+            this.__isOwnSender(stanza.attrs.from)
+        ) {
             this.notifyDisplayed(stanza);
             return;
         }
