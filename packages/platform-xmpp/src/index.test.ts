@@ -14,7 +14,6 @@ import {
 } from "./caps.js";
 import type { XmppClientInstance, XmppClientOptions, XmppElement } from "@xmpp/client";
 import { client, xml } from "@xmpp/client";
-import parse from "@xmpp/xml/lib/parse.js";
 
 const actor = {
     type: "person",
@@ -948,12 +947,14 @@ describe("XMPP", () => {
                     updateActor: sinon.fake.resolves(),
                 });
                 instance.__bareJid = actor.id;
+                const iqCallee = { get: sinon.fake(), set: sinon.fake() };
                 instance.__client = {
                     send,
                     stop: sinon.fake(),
                     removeAllListeners: sinon.fake(),
+                    iqCallee,
                 } as unknown as XmppClientInstance;
-                return { instance, send, done: sinon.fake() };
+                return { instance, send, done: sinon.fake(), iqCallee };
             }
 
             test("publishes via pubsub with publish-options and registers the job", () => {
@@ -1092,7 +1093,7 @@ describe("XMPP", () => {
                 );
             });
 
-            test("uses the full occupant JID (and the room as `by`) for a MUC private message", () => {
+            test("keeps the full occupant JID (with the account as `by`) for a MUC private message", () => {
                 const { instance, send, done } = setup();
                 instance.__knownRooms.add("room@conf.example.org");
                 instance.update(
@@ -1114,7 +1115,9 @@ describe("XMPP", () => {
                 const item = child(child(child(iq, "pubsub"), "publish"), "item");
                 expect(item.attrs?.id).toEqual("room@conf.example.org/alice");
                 const sid = child(child(item, "displayed"), "stanza-id");
-                expect(sid.attrs?.by).toEqual("room@conf.example.org");
+                // A private message in a group chat is an ordinary chat stanza,
+                // so its stanza-id is account-assigned, not room-assigned.
+                expect(sid.attrs?.by).toEqual(actor.id);
             });
 
             test("fails the job and clears the entry when the send rejects", async () => {
@@ -1217,29 +1220,40 @@ describe("XMPP", () => {
                 sinon.assert.calledOnce(done);
             });
 
-            test("__replyDiscoInfo answers with the caps identity and +notify", () => {
-                const { instance, send } = setup();
-                instance.__replyDiscoInfo(
-                    parse(
-                        `<iq type="get" from="user@example.org/res" to="user@example.org" id="disco-1"><query xmlns="http://jabber.org/protocol/disco#info" node="https://sockethub.org/xmpp"/></iq>`,
-                    ),
-                );
-                const iq = send.getCall(0).args[0] as FakeElement;
-                expect(iq.name).toEqual("iq");
-                expect(iq.attrs?.type).toEqual("result");
-                expect(iq.attrs?.id).toEqual("disco-1");
-                const query = child(iq, "query");
+            test("__discoInfoPayload advertises the caps identity and features", () => {
+                const { instance } = setup();
+                const query = instance.__discoInfoPayload() as unknown as FakeElement;
+                expect(query.name).toEqual("query");
                 expect(query.attrs?.node).toEqual(CAPS_NODE);
                 const identity = child(query, "identity");
                 expect(identity.attrs?.category).toEqual("client");
                 expect(identity.attrs?.type).toEqual("pc");
-                const feature = query.children.find(
-                    (c): c is FakeElement =>
-                        typeof c !== "string" && c.name === "feature",
+                const vars = query.children
+                    .filter(
+                        (c): c is FakeElement =>
+                            typeof c !== "string" && c.name === "feature",
+                    )
+                    .map((c) => c.attrs?.var);
+                expect(vars).toContain("urn:xmpp:mds:displayed:0+notify");
+                expect(vars).toContain("http://jabber.org/protocol/caps");
+                expect(vars).toContain("http://jabber.org/protocol/disco#info");
+            });
+
+            test("registers the disco#info callee with xmpp.js", () => {
+                const { instance, iqCallee } = setup();
+                instance.__registerDiscoInfo();
+                const getCall = (
+                    iqCallee.get as ReturnType<typeof sinon.fake>
+                ).getCall(0);
+                expect(getCall.args[0]).toEqual(
+                    "http://jabber.org/protocol/disco#info",
                 );
-                expect(feature?.attrs?.var).toEqual(
-                    "urn:xmpp:mds:displayed:0+notify",
-                );
+                expect(getCall.args[1]).toEqual("query");
+                const payload = getCall.args[2]({
+                    element: { attrs: { node: CAPS_NODE } },
+                }) as FakeElement;
+                expect(payload.name).toEqual("query");
+                expect(payload.attrs?.node).toEqual(CAPS_NODE);
             });
         });
 

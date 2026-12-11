@@ -5,7 +5,6 @@ import type {
 } from "@sockethub/schemas";
 import { buildCanonicalContext } from "@sockethub/schemas";
 import type { XmppElement } from "@xmpp/client";
-import { DISCO_INFO_NS } from "./caps.js";
 import {
     IQ_ID_ATTENDANCE,
     IQ_ID_DISPLAYED_PUBLISH,
@@ -1043,18 +1042,6 @@ export class IncomingHandlers {
         } else if (stanza.is("presence")) {
             this.presence(stanza);
         } else if (stanza.is("iq")) {
-            // Answer caps discovery (XEP-0115) so a PEP server can learn we
-            // advertise `urn:xmpp:mds:displayed:0+notify` and push the node's
-            // notifications (XEP-0490 §4.3).
-            if (
-                stanza.attrs.type === "get" &&
-                stanza.getChild("query")?.attrs.xmlns === DISCO_INFO_NS
-            ) {
-                this.session?.log.debug("answering disco#info request");
-                this.session?.__replyDiscoInfo?.(stanza);
-                return;
-            }
-
             if (
                 stanza.attrs.type === "result" &&
                 stanza.attrs.id?.startsWith(IQ_ID_ATTENDANCE)

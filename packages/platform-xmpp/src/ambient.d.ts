@@ -35,10 +35,34 @@ declare module "@xmpp/client" {
         };
     }
 
+    export interface XmppIqCalleeContext {
+        element?: XmppElement;
+        stanza: XmppElement;
+        type: string;
+    }
+
+    export interface XmppIqCallee {
+        get(
+            namespace: string,
+            name: string,
+            handler: (
+                ctx: XmppIqCalleeContext,
+            ) => XmppElement | Promise<XmppElement>,
+        ): void;
+        set(
+            namespace: string,
+            name: string,
+            handler: (
+                ctx: XmppIqCalleeContext,
+            ) => XmppElement | Promise<XmppElement>,
+        ): void;
+    }
+
     export interface XmppClientInstance {
         socket?: XmppSocket;
         transports: XmppTransport[];
         status: string;
+        iqCallee: XmppIqCallee;
         on(event: string, handler: (...args: unknown[]) => void): void;
         listeners(event: string): Array<(...args: unknown[]) => void>;
         removeListener(

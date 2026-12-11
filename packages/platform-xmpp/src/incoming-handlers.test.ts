@@ -1147,18 +1147,5 @@ describe("Incoming handlers", () => {
                 type: "person",
             });
         });
-
-        test("answers a disco#info request with the platform capabilities", () => {
-            const replyDiscoInfo = sinon.fake();
-            if (ih.session) {
-                ih.session.__replyDiscoInfo = replyDiscoInfo;
-            }
-            ih.stanza(
-                parse(
-                    `<iq type="get" from="user@example.org/res" to="user@example.org" id="disco-1"><query xmlns="http://jabber.org/protocol/disco#info"/></iq>`,
-                ),
-            );
-            sinon.assert.calledOnce(replyDiscoInfo);
-        });
     });
 });

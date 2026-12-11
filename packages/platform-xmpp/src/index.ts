@@ -772,12 +772,10 @@ export default class XMPP implements PersistentPlatformInterface {
             return;
         }
 
-        // XEP-0490 §4.2: the room injects the stanza-id for group chats (and for
-        // a private message in one); the user's own server injects it otherwise.
-        const by =
-            isRoom || isMucPm
-                ? chatJid.split("/")[0]
-                : (this.__bareJid ?? chatJid);
+        // XEP-0490 §4.2: the room injects the stanza-id for a group-chat message;
+        // the account's own server injects it otherwise (including a private
+        // message in a group chat, which is an ordinary `chat` stanza).
+        const by = isRoom ? chatJid.split("/")[0] : (this.__bareJid ?? chatJid);
 
         const item = this.__xml(
             "item",
@@ -1229,45 +1227,35 @@ export default class XMPP implements PersistentPlatformInterface {
     }
 
     /**
-     * Answer an inbound disco#info request with our XEP-0115 capabilities, so a
-     * PEP server can learn we advertise `urn:xmpp:mds:displayed:0+notify` and
-     * push the displayed node's notifications (XEP-0490 §4.3).
+     * Build the disco#info payload advertising our XEP-0115 capabilities
+     * (including `urn:xmpp:mds:displayed:0+notify`, XEP-0490 §4.3).
      * @internal
      */
-    public __replyDiscoInfo(stanza: XmppElement): void {
-        const id = stanza.attrs.id;
-        const from = stanza.attrs.from;
-        if (!id || !from || !this.__client) {
-            return;
-        }
-        const node = stanza.getChild("query")?.attrs.node ?? CAPS_NODE;
-        this.__client
-            .send(
-                this.__xml(
-                    "iq",
-                    {
-                        type: "result",
-                        id,
-                        from: this.__boundJid ?? this.__bareJid,
-                        to: from,
-                    },
-                    this.__xml(
-                        "query",
-                        { xmlns: DISCO_INFO_NS, node },
-                        this.__xml("identity", {
-                            category: CAPS_IDENTITY.category,
-                            type: CAPS_IDENTITY.type,
-                            name: CAPS_IDENTITY.name,
-                        }),
-                        ...CAPS_FEATURES.map((feature) =>
-                            this.__xml("feature", { var: feature }),
-                        ),
-                    ),
-                ),
-            )
-            .catch((err: unknown) => {
-                this.log.debug(`failed to answer disco#info: ${toError(err)}`);
-            });
+    public __discoInfoPayload(requestNode?: string): XmppElement {
+        return this.__xml(
+            "query",
+            { xmlns: DISCO_INFO_NS, node: requestNode ?? CAPS_NODE },
+            this.__xml("identity", {
+                category: CAPS_IDENTITY.category,
+                type: CAPS_IDENTITY.type,
+                name: CAPS_IDENTITY.name,
+            }),
+            ...CAPS_FEATURES.map((feature) =>
+                this.__xml("feature", { var: feature }),
+            ),
+        );
+    }
+
+    /**
+     * Answer disco#info requests through xmpp.js's IQ middleware, so exactly one
+     * reply is sent: a raw stanza-listener reply would be duplicated by the
+     * middleware's `service-unavailable` for the same (unclaimed) request.
+     * @internal
+     */
+    public __registerDiscoInfo(): void {
+        this.__client?.iqCallee?.get(DISCO_INFO_NS, "query", (ctx) =>
+            this.__discoInfoPayload(ctx.element?.attrs?.node),
+        );
     }
 
     /**
@@ -1321,5 +1309,6 @@ export default class XMPP implements PersistentPlatformInterface {
         this.__client?.on("error", ih.error.bind(ih));
         this.__client?.on("online", ih.online.bind(ih));
         this.__client?.on("stanza", ih.stanza.bind(ih));
+        this.__registerDiscoInfo();
     }
 }

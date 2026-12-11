@@ -6,7 +6,6 @@ import type {
     PlatformSendToClient,
     PlatformSession,
 } from "@sockethub/schemas";
-import type { XmppElement } from "@xmpp/client";
 
 /** Inbound `object` of a `displayed` job (`update` verb = publish). */
 export interface XmppDisplayedPublishObject {
@@ -66,8 +65,6 @@ export interface XmppHandlerSession {
      * is the account's own bare JID, computed at check time.
      */
     __accountQueries: Set<string>;
-    /** Answer an inbound disco#info request with our capabilities (XEP-0115). */
-    __replyDiscoInfo?: (stanza: XmppElement) => void;
     actor?: ActivityActor;
     connection?: { disconnect?: () => void };
 }
