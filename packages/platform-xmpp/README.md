@@ -478,9 +478,12 @@ To publish, send an `update` with `object.type` `displayed`, `object.stanzaId`
 `true`. The platform requires `publishOptions` and refuses to publish without it:
 XEP-0490 §7 makes a whitelist `publish-options` mandatory, so only publish after
 confirming support with `server-info` below. The item id is the chat's bare JID
-(`target.id`); `by` is the room JID for a room and the account's own bare JID for
-a 1:1 chat. Server-assist is not used (an MDS-only client has no non-empty
-message to carry it, XEP-0490 §4.5.3).
+(`target.id`) for an ordinary chat or a room; for a private message in a group
+chat, send `target.type: "person"` with the occupant's full JID
+(`room@service/nick`) and the item id is that full JID (XEP-0490 §4.1). `by` is
+the room JID for a room and the account's own bare JID otherwise. Server-assist
+is not used (an MDS-only client has no non-empty message to carry it, XEP-0490
+§4.5.3).
 
 ```javascript
 {

@@ -1159,6 +1159,29 @@ describe("XMPP", () => {
                 expect(sid.attrs?.by).toEqual(actor.id);
             });
 
+            test("keeps the occupant JID for a private message after the room is left", () => {
+                const { instance, send, done } = setup();
+                // No __knownRooms entry: the room has been left.
+                instance.update(
+                    {
+                        actor,
+                        target: {
+                            id: "room@conf.example.org/alice",
+                            type: "person",
+                        },
+                        object: {
+                            type: "displayed",
+                            stanzaId: "sid-pm-left",
+                            publishOptions: true,
+                        },
+                    } as never,
+                    done,
+                );
+                const iq = send.getCall(0).args[0] as FakeElement;
+                const item = child(child(child(iq, "pubsub"), "publish"), "item");
+                expect(item.attrs?.id).toEqual("room@conf.example.org/alice");
+            });
+
             test("fails the job and clears the entry when the send rejects", async () => {
                 const { instance, done } = setup(
                     sinon.fake.rejects(new Error("boom")),
@@ -1259,15 +1282,24 @@ describe("XMPP", () => {
                 sinon.assert.calledOnce(done);
             });
 
-            test("__discoInfoPayload advertises the caps identity and features", () => {
+            test("__discoInfoPayload mirrors the request node and advertises the caps", () => {
                 const { instance } = setup();
-                const query = instance.__discoInfoPayload() as unknown as FakeElement;
-                expect(query.name).toEqual("query");
-                expect(query.attrs?.node).toEqual(CAPS_NODE);
-                const identity = child(query, "identity");
+                // No node in the request => none in the response (XEP-0030 §3.1).
+                const bare =
+                    instance.__discoInfoPayload() as unknown as FakeElement;
+                expect(bare.name).toEqual("query");
+                expect(bare.attrs?.node).toBeUndefined();
+                // A node in the request is mirrored.
+                const withNode = instance.__discoInfoPayload(
+                    `${CAPS_NODE}#${CAPS_VER}`,
+                ) as unknown as FakeElement;
+                expect(withNode.attrs?.node).toEqual(
+                    `${CAPS_NODE}#${CAPS_VER}`,
+                );
+                const identity = child(withNode, "identity");
                 expect(identity.attrs?.category).toEqual("client");
                 expect(identity.attrs?.type).toEqual("pc");
-                const vars = query.children
+                const vars = withNode.children
                     .filter(
                         (c): c is FakeElement =>
                             typeof c !== "string" && c.name === "feature",
@@ -1278,7 +1310,7 @@ describe("XMPP", () => {
                 expect(vars).toContain("http://jabber.org/protocol/disco#info");
             });
 
-            test("registers the disco#info callee with xmpp.js", () => {
+            test("registers the disco#info callee and rejects unknown nodes", () => {
                 const { instance, iqCallee } = setup();
                 instance.__registerDiscoInfo();
                 const getCall = (
@@ -1288,11 +1320,27 @@ describe("XMPP", () => {
                     "http://jabber.org/protocol/disco#info",
                 );
                 expect(getCall.args[1]).toEqual("query");
-                const payload = getCall.args[2]({
+                const handler = getCall.args[2] as (ctx: {
+                    element?: { attrs: Record<string, string> };
+                }) => FakeElement;
+                // No node => the caps payload (no node mirrored).
+                const bare = handler({});
+                expect(bare.name).toEqual("query");
+                expect(bare.attrs?.node).toBeUndefined();
+                // Our caps node => the caps payload.
+                const caps = handler({
                     element: { attrs: { node: CAPS_NODE } },
-                }) as FakeElement;
-                expect(payload.name).toEqual("query");
-                expect(payload.attrs?.node).toEqual(CAPS_NODE);
+                });
+                expect(caps.name).toEqual("query");
+                expect(caps.attrs?.node).toEqual(CAPS_NODE);
+                // An unknown node => item-not-found (XEP-0030 §3.1).
+                const error = handler({
+                    element: { attrs: { node: "urn:unknown:node" } },
+                });
+                expect(error.name).toEqual("error");
+                expect(child(error, "item-not-found").attrs?.xmlns).toEqual(
+                    "urn:ietf:params:xml:ns:xmpp-stanzas",
+                );
             });
         });
 
@@ -1437,6 +1485,51 @@ describe("XMPP", () => {
                 await new Promise<void>((resolve) =>
                     xp.query(job.queryDisplayed as never, () => resolve()),
                 );
+                expect(xp.__accountQueries.size).toEqual(0);
+            });
+
+            test("times out a server-info query the server never answers", () => {
+                const clock = sinon.useFakeTimers();
+                try {
+                    xp.query(job.queryServerInfo as never, () => {});
+                    expect(xp.__accountQueries.size).toEqual(1);
+                    clock.tick(31000);
+                    expect(xp.__accountQueries.size).toEqual(0);
+                    const sent = xp.sendToClient as ReturnType<typeof sinon.fake>;
+                    const call = sent
+                        .getCalls()
+                        .find((c) => c.args[0]?.object?.type === "server-info");
+                    expect(call).toBeDefined();
+                    expect(String(call?.args[0].error)).toContain("timed out");
+                } finally {
+                    clock.restore();
+                }
+            });
+
+            test("times out a displayed catch-up query the server never answers", () => {
+                const clock = sinon.useFakeTimers();
+                try {
+                    xp.query(job.queryDisplayed as never, () => {});
+                    expect(xp.__accountQueries.size).toEqual(1);
+                    clock.tick(31000);
+                    expect(xp.__accountQueries.size).toEqual(0);
+                    const sent = xp.sendToClient as ReturnType<typeof sinon.fake>;
+                    const call = sent
+                        .getCalls()
+                        .find((c) => c.args[0]?.object?.type === "displayed");
+                    expect(call).toBeDefined();
+                    expect(String(call?.args[0].error)).toContain("timed out");
+                } finally {
+                    clock.restore();
+                }
+            });
+
+            test("cleanup drops the in-flight account queries", async () => {
+                await new Promise<void>((resolve) =>
+                    xp.query(job.queryServerInfo as never, () => resolve()),
+                );
+                expect(xp.__accountQueries.size).toEqual(1);
+                xp.cleanup(sinon.fake());
                 expect(xp.__accountQueries.size).toEqual(0);
             });
         });

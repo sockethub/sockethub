@@ -5,6 +5,7 @@ import type {
 } from "@sockethub/schemas";
 import { buildCanonicalContext } from "@sockethub/schemas";
 import type { XmppElement } from "@xmpp/client";
+import { accountCompletion } from "./account-completion.js";
 import {
     IQ_ID_ATTENDANCE,
     IQ_ID_DISPLAYED_PUBLISH,
@@ -15,6 +16,7 @@ import {
     MDS_DISPLAYED_NS,
     PUBSUB_PUBLISH_OPTIONS_FEATURE,
 } from "./constants.js";
+import { isMucPrivateMessageJid } from "./jid.js";
 import { mamCompletion } from "./mam-completion.js";
 import { PlatformSchema } from "./schema.js";
 import type {
@@ -111,13 +113,15 @@ function isDisplayedEvent(stanza: XmppElement): boolean {
  */
 function displayedStanzaId(
     container: XmppElement | undefined,
-): { id: string; by?: string } | undefined {
+): { stanzaId: string; by?: string } | undefined {
     const sid = container?.getChild("displayed")?.getChild("stanza-id");
     const id = sid?.attrs.id;
     if (typeof id !== "string" || id.length === 0) {
         return undefined;
     }
-    return sid?.attrs.by ? { id, by: sid.attrs.by } : { id };
+    return sid?.attrs.by
+        ? { stanzaId: id, by: sid.attrs.by }
+        : { stanzaId: id };
 }
 
 /**
@@ -135,13 +139,21 @@ function parseDisplayedItems(
         const chat = item.attrs.id;
         const sid = displayedStanzaId(item);
         if (!chat || !sid) continue;
-        entries.push(
-            sid.by
-                ? { chat, stanzaId: sid.id, by: sid.by }
-                : { chat, stanzaId: sid.id },
-        );
+        entries.push({ chat, ...sid });
     }
     return entries;
+}
+
+/**
+ * The XMPP error condition (e.g. `item-not-found`) of an error stanza, or
+ * `unknown`. The condition is the first child element of `<error>`.
+ */
+function errorCondition(stanza: XmppElement): string {
+    const error = stanza.getChild("error");
+    return (
+        error?.children.find((c): c is XmppElement => typeof c !== "string")
+            ?.name ?? "unknown"
+    );
 }
 
 function getPresence(stanza: XmppElement): string {
@@ -588,7 +600,8 @@ export class IncomingHandlers {
      */
     private __isAccountQueryReply(stanza: XmppElement): boolean {
         const queryId = stanza.attrs.id ?? "";
-        if (!this.session?.__accountQueries.has(queryId)) {
+        const entry = this.session?.__accountQueries.get(queryId);
+        if (!entry) {
             this.session?.log.warn(
                 `ignoring account query reply for unknown id ${queryId || "(none)"}`,
             );
@@ -600,6 +613,7 @@ export class IncomingHandlers {
             );
             return false;
         }
+        clearTimeout(entry.timer);
         this.session?.__accountQueries.delete(queryId);
         return true;
     }
@@ -609,18 +623,68 @@ export class IncomingHandlers {
      * own bare JID), optionally carrying an `error`.
      */
     private __accountCompletion(object: ActivityObject, error?: string): void {
-        const jid = this.session?.__bareJid ?? "";
-        const activity: ActivityStream = {
-            "@context": XMPP_CONTEXT,
-            type: "query",
-            actor: { id: jid, type: "person" },
-            target: { id: jid, type: "person" },
-            object,
-        };
-        if (error) {
-            activity.error = error;
+        this.session?.sendToClient(
+            accountCompletion(this.session?.__bareJid ?? "", object, error),
+        );
+    }
+
+    /**
+     * The IQ replies we expect, keyed by their id prefix, with a `result` and an
+     * `error` handler. One table keeps the two dispatch directions in sync, so a
+     * new IQ type is added in one place.
+     */
+    private __iqRoutes: Record<
+        string,
+        {
+            result?: (stanza: XmppElement) => void;
+            error?: (stanza: XmppElement) => void;
         }
-        this.session?.sendToClient(activity);
+    > = {
+        [IQ_ID_ATTENDANCE]: {
+            result: (s) => this.notifyRoomAttendance(s),
+        },
+        [IQ_ID_ROOM_INFO]: {
+            result: (s) => this.notifyRoomInfo(s),
+            error: (s) => this.notifyRoomInfoError(s),
+        },
+        [IQ_ID_MAM]: {
+            result: (s) => this.notifyMamFin(s),
+            error: (s) => this.notifyMamError(s),
+        },
+        [IQ_ID_DISPLAYED_QUERY]: {
+            result: (s) => this.notifyDisplayedItems(s),
+            error: (s) => this.notifyDisplayedItemsError(s),
+        },
+        [IQ_ID_DISPLAYED_PUBLISH]: {
+            result: (s) => this.notifyDisplayedPublished(s),
+            error: (s) => this.notifyDisplayedPublished(s),
+        },
+        [IQ_ID_SERVER_INFO]: {
+            result: (s) => this.notifyServerInfo(s),
+            error: (s) => this.notifyServerInfoError(s),
+        },
+    };
+
+    /**
+     * Dispatch an inbound IQ result/error to the handler for its id prefix, and
+     * return whether one matched.
+     */
+    private __routeIq(stanza: XmppElement): boolean {
+        const id = stanza.attrs.id ?? "";
+        const route = Object.entries(this.__iqRoutes).find(([prefix]) =>
+            id.startsWith(prefix),
+        )?.[1];
+        const handler =
+            stanza.attrs.type === "error"
+                ? route?.error
+                : stanza.attrs.type === "result"
+                  ? route?.result
+                  : undefined;
+        if (!handler) {
+            return false;
+        }
+        handler(stanza);
+        return true;
     }
 
     /**
@@ -834,11 +898,8 @@ export class IncomingHandlers {
         if (entry.queryId !== undefined) {
             object.queryId = entry.queryId;
         }
-        const condition =
-            error?.children.find((c): c is XmppElement => typeof c !== "string")
-                ?.name ?? "unknown";
         this.session?.log.warn(
-            `MAM query ${queryId} failed for ${entry.target?.id ?? entry.archive ?? "(unknown archive)"}: ${condition}`,
+            `MAM query ${queryId} failed for ${entry.target?.id ?? entry.archive ?? "(unknown archive)"}: ${errorCondition(stanza)}`,
         );
         this.session?.sendToClient(
             mamCompletion(entry, object, {
@@ -883,10 +944,10 @@ export class IncomingHandlers {
             this.__accountCompletion({ type: "displayed", entries: [] });
             return;
         }
-        const condition =
-            error?.children.find((c): c is XmppElement => typeof c !== "string")
-                ?.name ?? "unknown";
-        this.session?.log.warn(`displayed catch-up failed: ${condition}`);
+        const condition = errorCondition(stanza);
+        this.session?.log.warn(
+            `displayed catch-up ${stanza.attrs.id ?? ""} failed: ${condition}`,
+        );
         this.__accountCompletion(
             { type: "displayed" },
             error ? error.toString() : stanza.toString(),
@@ -909,14 +970,17 @@ export class IncomingHandlers {
             stanza.getChild("event")?.getChild("items"),
         );
         for (const { chat, stanzaId, by } of entries) {
-            const bare = chat.split("/")[0];
-            const knownRoom = this.session?.__knownRooms.has(bare) ?? false;
-            // A full-JID item is a private message in a group chat (XEP-0490
-            // §4.1): keep the occupant JID and type it `person`. A bare known
-            // room is a room; anything else is an ordinary chat.
-            const isMucPm = knownRoom && chat.includes("/");
+            // A full JID is a private message in a group chat (XEP-0490 §4.1),
+            // independent of whether the room is still joined; a bare known room
+            // is a room; anything else is an ordinary chat.
+            const isMucPm = isMucPrivateMessageJid(
+                chat,
+                this.session?.__bareJid,
+            );
+            const knownRoom =
+                this.session?.__knownRooms.has(chat.split("/")[0]) ?? false;
             const type = knownRoom && !isMucPm ? "room" : "person";
-            const object: Record<string, unknown> = {
+            const object: ActivityObject = {
                 type: "displayed",
                 stanzaId,
             };
@@ -955,12 +1019,8 @@ export class IncomingHandlers {
         session.__displayedPublishes.delete(queryId);
         if (stanza.attrs.type === "error") {
             const error = stanza.getChild("error");
-            const condition =
-                error?.children.find(
-                    (c): c is XmppElement => typeof c !== "string",
-                )?.name ?? "unknown";
             session.log.warn(
-                `displayed publish ${queryId} failed: ${condition}`,
+                `displayed publish ${queryId} failed: ${errorCondition(stanza)}`,
             );
             entry.settle(error ? error.toString() : stanza.toString());
         } else {
@@ -999,10 +1059,9 @@ export class IncomingHandlers {
             return;
         }
         const error = stanza.getChild("error");
-        const condition =
-            error?.children.find((c): c is XmppElement => typeof c !== "string")
-                ?.name ?? "unknown";
-        this.session?.log.warn(`server-info query failed: ${condition}`);
+        this.session?.log.warn(
+            `server-info query ${stanza.attrs.id ?? ""} failed: ${errorCondition(stanza)}`,
+        );
         this.__accountCompletion(
             { type: "server-info" },
             error ? error.toString() : stanza.toString(),
@@ -1086,36 +1145,7 @@ export class IncomingHandlers {
         if (stanza.is("message")) {
             this.message(stanza);
         } else if (stanza.attrs.type === "error") {
-            if (
-                stanza.is("iq") &&
-                stanza.attrs.id?.startsWith(IQ_ID_ROOM_INFO)
-            ) {
-                this.notifyRoomInfoError(stanza);
-                return;
-            }
-            if (stanza.is("iq") && stanza.attrs.id?.startsWith(IQ_ID_MAM)) {
-                this.notifyMamError(stanza);
-                return;
-            }
-            if (
-                stanza.is("iq") &&
-                stanza.attrs.id?.startsWith(IQ_ID_DISPLAYED_QUERY)
-            ) {
-                this.notifyDisplayedItemsError(stanza);
-                return;
-            }
-            if (
-                stanza.is("iq") &&
-                stanza.attrs.id?.startsWith(IQ_ID_DISPLAYED_PUBLISH)
-            ) {
-                this.notifyDisplayedPublished(stanza);
-                return;
-            }
-            if (
-                stanza.is("iq") &&
-                stanza.attrs.id?.startsWith(IQ_ID_SERVER_INFO)
-            ) {
-                this.notifyServerInfoError(stanza);
+            if (stanza.is("iq") && this.__routeIq(stanza)) {
                 return;
             }
             this.notifyError(stanza);
@@ -1137,57 +1167,7 @@ export class IncomingHandlers {
         } else if (stanza.is("presence")) {
             this.presence(stanza);
         } else if (stanza.is("iq")) {
-            if (
-                stanza.attrs.type === "result" &&
-                stanza.attrs.id?.startsWith(IQ_ID_ATTENDANCE)
-            ) {
-                this.session?.log.debug("got room attendance list");
-                this.notifyRoomAttendance(stanza);
-                return;
-            }
-
-            if (
-                stanza.attrs.type === "result" &&
-                stanza.attrs.id?.startsWith(IQ_ID_ROOM_INFO)
-            ) {
-                this.session?.log.debug("got room info response");
-                this.notifyRoomInfo(stanza);
-                return;
-            }
-
-            if (
-                stanza.attrs.type === "result" &&
-                stanza.attrs.id?.startsWith(IQ_ID_MAM)
-            ) {
-                this.session?.log.debug("got MAM fin response");
-                this.notifyMamFin(stanza);
-                return;
-            }
-
-            if (
-                stanza.attrs.type === "result" &&
-                stanza.attrs.id?.startsWith(IQ_ID_DISPLAYED_QUERY)
-            ) {
-                this.session?.log.debug("got displayed catch-up response");
-                this.notifyDisplayedItems(stanza);
-                return;
-            }
-
-            if (
-                stanza.attrs.type === "result" &&
-                stanza.attrs.id?.startsWith(IQ_ID_DISPLAYED_PUBLISH)
-            ) {
-                this.session?.log.debug("displayed publish acknowledged");
-                this.notifyDisplayedPublished(stanza);
-                return;
-            }
-
-            if (
-                stanza.attrs.type === "result" &&
-                stanza.attrs.id?.startsWith(IQ_ID_SERVER_INFO)
-            ) {
-                this.session?.log.debug("got server info response");
-                this.notifyServerInfo(stanza);
+            if (this.__routeIq(stanza)) {
                 return;
             }
 

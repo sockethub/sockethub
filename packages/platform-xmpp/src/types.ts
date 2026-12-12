@@ -1,5 +1,6 @@
 import type {
     ActivityActor,
+    ActivityObject,
     CredentialsObject,
     Logger,
     PlatformCallback,
@@ -62,10 +63,11 @@ export interface XmppHandlerSession {
     __displayedPublishes: Map<string, XmppDisplayedPublish>;
     /**
      * In-flight account-self queries (`displayed_query_`/`server_info_`) by their
-     * IQ id, so unsolicited results/errors are not trusted. The expected sender
-     * is the account's own bare JID, computed at check time.
+     * IQ id, so unsolicited results/errors are not trusted and a lost query can
+     * time out. The expected sender is the account's own bare JID, computed at
+     * check time.
      */
-    __accountQueries: Set<string>;
+    __accountQueries: Map<string, XmppAccountQuery>;
     actor?: ActivityActor;
     connection?: { disconnect?: () => void };
 }
@@ -126,6 +128,16 @@ export interface XmppJoinObject {
  */
 export interface XmppDisplayedPublish {
     settle: PlatformCallback;
+    timer: ReturnType<typeof setTimeout>;
+}
+
+/**
+ * Context for an in-flight account-self query (`displayed_query_`/`server_info_`),
+ * keyed by its IQ id. `object` is the completion object to emit if the server
+ * never answers; `timer` fires that error completion.
+ */
+export interface XmppAccountQuery {
+    object: ActivityObject;
     timer: ReturnType<typeof setTimeout>;
 }
 
