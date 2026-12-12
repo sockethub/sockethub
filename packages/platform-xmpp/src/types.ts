@@ -55,6 +55,8 @@ export interface XmppHandlerSession {
     sendToClient: PlatformSendToClient;
     __knownRooms: Set<string>;
     __pendingJoins: Map<string, (error?: Error) => void>;
+    /** Bare JIDs of rooms ever joined (lowercased), kept across `leave`. */
+    __mucRooms: Set<string>;
     /** Bare JID of the authenticated account, set on connect. */
     __bareJid?: string;
     /** In-flight MAM queries keyed by their `mam_` id, for result correlation. */

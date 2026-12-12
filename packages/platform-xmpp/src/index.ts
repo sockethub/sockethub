@@ -177,6 +177,12 @@ export default class XMPP implements PersistentPlatformInterface {
     public __knownRooms: Set<string>;
     /** @internal Pending MUC joins keyed by bare room JID. */
     public __pendingJoins = new Map<string, (error?: Error) => void>();
+    /**
+     * @internal Bare JIDs of rooms this client has ever joined (lowercased),
+     * kept across `leave`, so a private message in a group chat is still
+     * recognised as such afterwards (XEP-0490 §4.1). Cleared on disconnect.
+     */
+    public __mucRooms: Set<string>;
     /** @internal In-flight MAM queries, keyed by their `mam_` id. */
     public __mamQueries: Map<string, XmppMamQuery>;
     /** @internal In-flight displayed publishes, keyed by their `displayed_publish_` id. */
@@ -219,6 +225,7 @@ export default class XMPP implements PersistentPlatformInterface {
         this.__initialized = false;
         this.__hasConnected = false;
         this.__knownRooms = new Set();
+        this.__mucRooms = new Set();
         this.__mamQueries = new Map();
         this.__displayedPublishes = new Map();
         this.__accountQueries = new Map();
@@ -622,7 +629,10 @@ export default class XMPP implements PersistentPlatformInterface {
                 if (this.__pendingJoins.get(roomJid) !== finish) return;
                 clearTimeout(timer);
                 this.__pendingJoins.delete(roomJid);
-                if (!error) this.__knownRooms.add(roomJid);
+                if (!error) {
+                    this.__knownRooms.add(roomJid);
+                    this.__mucRooms.add(roomJid.toLowerCase());
+                }
                 resolve(error);
             };
             const timer = setTimeout(
@@ -782,7 +792,8 @@ export default class XMPP implements PersistentPlatformInterface {
         // group chat. A full JID whose bare part isn't our own identifies one,
         // even after the room is left (so we never overwrite the room's entry).
         const isMucPm =
-            !isRoom && isMucPrivateMessageJid(rawTarget, this.__bareJid);
+            !isRoom &&
+            isMucPrivateMessageJid(rawTarget, this.__bareJid, this.__mucRooms);
         const chatJid = isMucPm ? rawTarget : rawTarget.split("/")[0];
 
         if (!chatJid) {
@@ -1384,6 +1395,7 @@ export default class XMPP implements PersistentPlatformInterface {
             finish(new Error("Disconnected"));
         }
         this.__knownRooms.clear();
+        this.__mucRooms.clear();
         for (const query of this.__mamQueries.values()) {
             clearTimeout(query.timer);
         }

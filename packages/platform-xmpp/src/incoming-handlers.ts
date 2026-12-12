@@ -296,7 +296,7 @@ export class IncomingHandlers {
         }
         if (
             isDisplayedEvent(stanza) &&
-            this.__isOwnSender(stanza.attrs.from)
+            this.__isOwnBareJid(stanza.attrs.from)
         ) {
             this.notifyDisplayed(stanza);
             return;
@@ -586,6 +586,19 @@ export class IncomingHandlers {
             from.toLowerCase().split("/")[0] ===
             this.session?.__bareJid?.toLowerCase()
         );
+    }
+
+    /**
+     * Whether a stanza's `from` is exactly the account's own bare JID
+     * (case-folded). XEP-0490 §7 requires a displayed notification to originate
+     * from the user's bare JID, so — unlike `__isOwnSender` — a resource-qualified
+     * or absent `from` is rejected.
+     */
+    private __isOwnBareJid(from: string | undefined): boolean {
+        if (from === undefined) {
+            return false;
+        }
+        return from.toLowerCase() === this.session?.__bareJid?.toLowerCase();
     }
 
     /**
@@ -960,7 +973,7 @@ export class IncomingHandlers {
      * bare JID (XEP-0490 §7).
      */
     notifyDisplayed(stanza: XmppElement): void {
-        if (!this.__isOwnSender(stanza.attrs.from)) {
+        if (!this.__isOwnBareJid(stanza.attrs.from)) {
             this.session?.log.warn(
                 `ignoring displayed notification from ${stanza.attrs.from ?? "unknown sender"}; expected ${this.session?.__bareJid ?? "(unknown)"}`,
             );
@@ -969,16 +982,17 @@ export class IncomingHandlers {
         const entries = parseDisplayedItems(
             stanza.getChild("event")?.getChild("items"),
         );
+        const rooms = this.session?.__mucRooms ?? new Set<string>();
         for (const { chat, stanzaId, by } of entries) {
-            // A full JID is a private message in a group chat (XEP-0490 §4.1),
-            // independent of whether the room is still joined; a bare known room
+            // A full JID whose bare part is a (previously) joined room is a
+            // private message in a group chat (XEP-0490 §4.1); a bare known room
             // is a room; anything else is an ordinary chat.
             const isMucPm = isMucPrivateMessageJid(
                 chat,
                 this.session?.__bareJid,
+                rooms,
             );
-            const knownRoom =
-                this.session?.__knownRooms.has(chat.split("/")[0]) ?? false;
+            const knownRoom = rooms.has(chat.split("/")[0].toLowerCase());
             const type = knownRoom && !isMucPm ? "room" : "person";
             const object: ActivityObject = {
                 type: "displayed",

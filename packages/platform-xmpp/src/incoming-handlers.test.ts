@@ -17,6 +17,7 @@ function makeSession(overrides: Partial<XmppHandlerSession> = {}): XmppHandlerSe
         log: { debug: sinon.fake(), error: sinon.fake(), warn: sinon.fake(), info: sinon.fake() },
         __knownRooms: new Set(),
         __pendingJoins: new Map(),
+        __mucRooms: new Set(),
         __mamQueries: new Map(),
         __displayedPublishes: new Map(),
         __accountQueries: new Map(),
@@ -77,6 +78,7 @@ describe("Incoming handlers", () => {
                 // Register rooms so actor typing matches (as on a real join).
                 for (const room of setup?.knownRooms ?? []) {
                     ih.session?.__knownRooms.add(room);
+                    ih.session?.__mucRooms.add(room.toLowerCase());
                 }
                 // Account-self queries (displayed catch-up / server-info) are
                 // only accepted when correlated with an in-flight query.
@@ -1200,6 +1202,15 @@ describe("Incoming handlers", () => {
             sinon.assert.calledOnce(sendToClient);
         });
 
+        test("ignores a displayed notification from a resource-qualified own JID", () => {
+            ih.stanza(
+                parse(
+                    `<message from="user@example.org/phone" type="headline"><event xmlns="http://jabber.org/protocol/pubsub#event"><items node="urn:xmpp:mds:displayed:0"><item id="romeo@montegue.lit"><displayed xmlns="urn:xmpp:mds:displayed:0"><stanza-id xmlns="urn:xmpp:sid:0" by="user@example.org" id="mds-full"/></displayed></item></items></event></message>`,
+                ),
+            );
+            sinon.assert.notCalled(sendToClient);
+        });
+
         test("delivers a peer's chat message carrying a displayed-event child", () => {
             ih.stanza(
                 parse(
@@ -1213,7 +1224,7 @@ describe("Incoming handlers", () => {
         });
 
         test("keeps a full-JID MUC private-message item and types it person", () => {
-            ih.session?.__knownRooms.add("room@conference.example.org");
+            ih.session?.__mucRooms.add("room@conference.example.org");
             ih.stanza(
                 parse(
                     `<message from="user@example.org" type="headline"><event xmlns="http://jabber.org/protocol/pubsub#event"><items node="urn:xmpp:mds:displayed:0"><item id="room@conference.example.org/alice"><displayed xmlns="urn:xmpp:mds:displayed:0"><stanza-id xmlns="urn:xmpp:sid:0" by="room@conference.example.org" id="mds-pm"/></displayed></item></items></event></message>`,

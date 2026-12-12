@@ -697,10 +697,12 @@ describe("XMPP", () => {
                 confirm("other@jabber.net/nick");
                 sinon.assert.notCalled(done);
                 expect(xp.__knownRooms.has(room)).toBeFalse();
+                expect(xp.__mucRooms.has(room)).toBeFalse();
                 confirm();
                 await joining;
                 sinon.assert.calledOnceWithExactly(done);
                 expect(xp.__knownRooms.has(room)).toBeTrue();
+                expect(xp.__mucRooms.has(room)).toBeTrue();
             });
 
             it("accepts a changed nick and strips the target resource", async () => {
@@ -773,10 +775,12 @@ describe("XMPP", () => {
                 });
             });
 
-            test("removes room bare JID from __knownRooms", (done) => {
+            test("removes room bare JID from __knownRooms but keeps __mucRooms", (done) => {
                 xp.__knownRooms.add("partyroom@jabber.net");
+                xp.__mucRooms.add("partyroom@jabber.net");
                 xp.leave(job.leave as never, () => {
                     expect(xp.__knownRooms.has("partyroom@jabber.net")).toBeFalse();
+                    expect(xp.__mucRooms.has("partyroom@jabber.net")).toBeTrue();
                     done();
                 });
             });
@@ -1134,7 +1138,7 @@ describe("XMPP", () => {
 
             test("keeps the full occupant JID (with the account as `by`) for a MUC private message", () => {
                 const { instance, send, done } = setup();
-                instance.__knownRooms.add("room@conf.example.org");
+                instance.__mucRooms.add("room@conf.example.org");
                 instance.update(
                     {
                         actor,
@@ -1161,7 +1165,9 @@ describe("XMPP", () => {
 
             test("keeps the occupant JID for a private message after the room is left", () => {
                 const { instance, send, done } = setup();
-                // No __knownRooms entry: the room has been left.
+                // The room was joined earlier (so it is in __mucRooms) but is no
+                // longer in __knownRooms (it has been left).
+                instance.__mucRooms.add("room@conf.example.org");
                 instance.update(
                     {
                         actor,
@@ -1180,6 +1186,29 @@ describe("XMPP", () => {
                 const iq = send.getCall(0).args[0] as FakeElement;
                 const item = child(child(child(iq, "pubsub"), "publish"), "item");
                 expect(item.attrs?.id).toEqual("room@conf.example.org/alice");
+            });
+
+            test("uses the bare JID for a resource-qualified ordinary contact", () => {
+                const { instance, send, done } = setup();
+                // A contact with a resource is not a group-chat private message.
+                instance.update(
+                    {
+                        actor,
+                        target: {
+                            id: "friend@example.org/phone",
+                            type: "person",
+                        },
+                        object: {
+                            type: "displayed",
+                            stanzaId: "sid-contact",
+                            publishOptions: true,
+                        },
+                    } as never,
+                    done,
+                );
+                const iq = send.getCall(0).args[0] as FakeElement;
+                const item = child(child(child(iq, "pubsub"), "publish"), "item");
+                expect(item.attrs?.id).toEqual("friend@example.org");
             });
 
             test("fails the job and clears the entry when the send rejects", async () => {
