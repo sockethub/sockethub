@@ -41,6 +41,18 @@ describe("Incoming handlers", () => {
             ih = new IncomingHandlers(makeSession({ sendToClient }));
         });
 
+        it("logs an unsupported bodyless message without sending an activity", () => {
+            const session = makeSession({ sendToClient });
+            const debug = sinon.spy();
+            session.log.debug = debug;
+            new IncomingHandlers(session).stanza(
+                parse('<message><active xmlns="http://jabber.org/protocol/chatstates"/></message>'),
+            );
+
+            sinon.assert.notCalled(sendToClient);
+            sinon.assert.calledWith(debug, sinon.match(/ignoring.*active/));
+        });
+
         stanzas.forEach(([name, stanza, asobject, setup]) => {
             test(name, () => {
                 const xmlObj = parse(

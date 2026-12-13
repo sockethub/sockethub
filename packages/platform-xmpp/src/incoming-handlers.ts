@@ -200,11 +200,46 @@ export class IncomingHandlers {
         });
     }
 
-    notifyChatMessage(stanza: XmppElement): void {
-        const message = getMessageBody(stanza);
-        if (!message) {
+    message(stanza: XmppElement): void {
+        if (stanza.attrs.type === "error") {
+            this.notifyError(stanza);
             return;
         }
+
+        // Only route to the MAM path when the result envelope names an open
+        // query, so a live message carrying a stray MAM `<result>` child is
+        // still delivered (routing must not depend on sender-controlled
+        // children).
+        const result = stanza.getChild("result");
+        const queryId = result?.attrs.queryid;
+        if (
+            isMamResult(stanza) &&
+            queryId &&
+            this.session?.__mamQueries.has(queryId)
+        ) {
+            this.notifyMamMessage(stanza);
+            return;
+        }
+
+        const body = getMessageBody(stanza);
+        if (body) {
+            this.notifyChatMessage(stanza, body);
+            return;
+        }
+
+        this.dispatchBodylessMessage(stanza);
+    }
+
+    private dispatchBodylessMessage(stanza: XmppElement): void {
+        const payloads = stanza.children
+            .filter((child): child is XmppElement => typeof child !== "string")
+            .map((child) => child.name);
+        this.session?.log.debug(
+            `ignoring bodyless message (payloads: ${payloads.join(", ") || "none"})`,
+        );
+    }
+
+    notifyChatMessage(stanza: XmppElement, message: string): void {
         const from = stanza.attrs.from ?? "";
         const timestamp = getMessageTimestamp(stanza);
         const messageId = getMessageId(stanza);
@@ -685,7 +720,9 @@ export class IncomingHandlers {
     }
 
     stanza(stanza: XmppElement): void {
-        if (stanza.attrs.type === "error") {
+        if (stanza.is("message")) {
+            this.message(stanza);
+        } else if (stanza.attrs.type === "error") {
             if (stanza.is("iq") && stanza.attrs.id?.startsWith("room_info_")) {
                 this.notifyRoomInfoError(stanza);
                 return;
@@ -695,22 +732,6 @@ export class IncomingHandlers {
                 return;
             }
             this.notifyError(stanza);
-        } else if (stanza.is("message")) {
-            // Only route to the MAM path when the result envelope names an open
-            // query, so a live message carrying a stray MAM `<result>` child is
-            // still delivered (routing must not depend on sender-controlled
-            // children).
-            const result = stanza.getChild("result");
-            const queryId = result?.attrs.queryid;
-            if (
-                isMamResult(stanza) &&
-                queryId &&
-                this.session?.__mamQueries.has(queryId)
-            ) {
-                this.notifyMamMessage(stanza);
-            } else {
-                this.notifyChatMessage(stanza);
-            }
         } else if (stanza.is("presence") && stanza.attrs.type === "subscribe") {
             this.subscribe(
                 { id: this.session?.__bareJid ?? "", type: "person" },
