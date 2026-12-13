@@ -110,3 +110,17 @@ You can also manually add/remove labels:
 - Add `breaking-change` for breaking changes not marked with `!`
 - Add `ignore-for-release` to exclude from release notes
 - Remove auto-applied labels if they're incorrect
+
+## Kredits
+
+For a ready PR, add `kredits-1`, `kredits-2`, or `kredits-3` for a small, medium,
+or large contribution. The [Kredits workflow](workflows/kredits.yml) posts a
+pending status until one of these labels is present. Drafts pass automatically.
+
+Both labeling workflows need a path-specific Actions policy allowing
+`pull_request_target` so they can write labels and statuses for fork PRs.
+Neither workflow should check out PR code. Keep the organization allowlist
+in sync with the pinned revision of `67P/actions/required-labels`.
+
+Branch protection must require the `Kredits` commit status from GitHub Actions.
+The workflow job itself can succeed while the status is pending.

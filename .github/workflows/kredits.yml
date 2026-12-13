@@ -1,0 +1,25 @@
+name: Kredits
+
+on:
+  # Fork PRs also need a writable status token. Never check out PR code here.
+  pull_request_target:
+    types: [opened, reopened, synchronize, labeled, unlabeled, ready_for_review, converted_to_draft]
+
+# Serialize the label read and status write for each PR.
+concurrency:
+  group: kredits-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+permissions:
+  pull-requests: read
+  statuses: write
+
+jobs:
+  required-labels:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: 67P/actions/required-labels@b75b0ed8416972565bb583300e8e4cc488a1645d # v1
+        with:
+          context: Kredits
+          labels: '^kredits-[123]$'
+          use-regex: "true"
