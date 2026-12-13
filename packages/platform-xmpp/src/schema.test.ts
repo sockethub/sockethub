@@ -155,6 +155,20 @@ describe("PlatformSchema.messages", () => {
         ).toBe(true);
     });
 
+    test("accepts a displayed publish naming a group chat", () => {
+        expect(
+            validateMessages({
+                type: "update",
+                object: {
+                    type: "displayed",
+                    stanzaId: "sid-1",
+                    room: "room@conference.example.org",
+                    publishOptions: true,
+                },
+            }),
+        ).toBe(true);
+    });
+
     test("accepts a displayed catch-up query", () => {
         expect(
             validateMessages({ type: "query", object: { type: "displayed" } }),

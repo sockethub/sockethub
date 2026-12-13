@@ -12,6 +12,13 @@ import type {
 export interface XmppDisplayedPublishObject {
     type: "displayed";
     stanzaId?: string;
+    /**
+     * The bare JID of the group chat when the target is a private message in
+     * one (XEP-0490 §4.1). Naming the room keeps the target's full occupant JID
+     * as the item id instead of collapsing it to the room's bare JID, even
+     * before this client has (re-)joined the room.
+     */
+    room?: string;
     publishOptions?: boolean;
 }
 

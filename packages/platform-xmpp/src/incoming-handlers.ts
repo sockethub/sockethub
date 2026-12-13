@@ -15,8 +15,9 @@ import {
     IQ_ID_SERVER_INFO,
     MDS_DISPLAYED_NS,
     PUBSUB_PUBLISH_OPTIONS_FEATURE,
+    STANZA_ID_NS,
 } from "./constants.js";
-import { isMucPrivateMessageJid } from "./jid.js";
+import { classifyDisplayedChat } from "./jid.js";
 import { mamCompletion } from "./mam-completion.js";
 import { PlatformSchema } from "./schema.js";
 import type {
@@ -109,19 +110,28 @@ function isDisplayedEvent(stanza: XmppElement): boolean {
 
 /**
  * Extracts the XEP-0359 `<stanza-id/>` from an XEP-0490 `<displayed/>` item
- * (which may be wrapped in an `<item>`), or `undefined` when absent.
+ * (which may be wrapped in an `<item>`), or `undefined` when it is absent or
+ * malformed.
+ *
+ * The namespaces are enforced and exactly one stanza-id is required (XEP-0490
+ * §4.1: the `<displayed/>` element MUST contain exactly one), so a stanza that
+ * carries a stanza-id for something else — or several of them — cannot be
+ * turned into a read position.
  */
 function displayedStanzaId(
     container: XmppElement | undefined,
 ): { stanzaId: string; by?: string } | undefined {
-    const sid = container?.getChild("displayed")?.getChild("stanza-id");
-    const id = sid?.attrs.id;
+    const displayed = container?.getChild("displayed", MDS_DISPLAYED_NS);
+    const stanzaIds = displayed?.getChildren("stanza-id", STANZA_ID_NS) ?? [];
+    if (stanzaIds.length !== 1) {
+        return undefined;
+    }
+    const sid = stanzaIds[0];
+    const id = sid.attrs.id;
     if (typeof id !== "string" || id.length === 0) {
         return undefined;
     }
-    return sid?.attrs.by
-        ? { stanzaId: id, by: sid.attrs.by }
-        : { stanzaId: id };
+    return sid.attrs.by ? { stanzaId: id, by: sid.attrs.by } : { stanzaId: id };
 }
 
 /**
@@ -602,33 +612,54 @@ export class IncomingHandlers {
     }
 
     /**
-     * Whether an inbound IQ result/error is a legitimate reply to an account-self
-     * query we sent (`displayed_query_`/`server_info_`): its id must name an
-     * in-flight query and `from` must be omitted or the account's own bare JID.
-     * RFC 6120 §8.1.2.1 only allows an omitted `from` from the account's own
-     * server; the server stamps `from`, so a peer cannot forge it. This rejects
-     * unsolicited IQs (a client must ignore unmatched results, RFC 6120
-     * §8.1.2.2) that could otherwise inject attacker-chosen displayed entries
-     * or a spoofed capability bit. The entry is consumed so a replay is rejected.
+     * Consume the pending entry a stanza's id names, after checking that the
+     * stanza is a legitimate reply: its id must name an in-flight request and
+     * `from` must be omitted or the account's own bare JID. RFC 6120 §8.1.2.1
+     * only allows an omitted `from` from the account's own server; the server
+     * stamps `from`, so a peer cannot forge it. This rejects unsolicited IQs (a
+     * client must ignore unmatched results, RFC 6120 §8.1.2.2) that could
+     * otherwise inject attacker-chosen state or a spoofed capability bit. The
+     * entry is removed (and its timer cancelled) so a replay is rejected.
+     * Returns the consumed entry, or `undefined` when the stanza is not a
+     * legitimate reply to a tracked request. Shared by the account-self queries
+     * and the displayed publishes so the two paths cannot drift apart.
      */
-    private __isAccountQueryReply(stanza: XmppElement): boolean {
+    private __consumePending<
+        T extends { timer: ReturnType<typeof setTimeout> },
+    >(map: Map<string, T>, stanza: XmppElement, label: string): T | undefined {
         const queryId = stanza.attrs.id ?? "";
-        const entry = this.session?.__accountQueries.get(queryId);
+        const entry = map.get(queryId);
         if (!entry) {
             this.session?.log.warn(
-                `ignoring account query reply for unknown id ${queryId || "(none)"}`,
+                `ignoring ${label} for unknown id ${queryId || "(none)"}`,
             );
-            return false;
+            return undefined;
         }
         if (!this.__isOwnSender(stanza.attrs.from)) {
             this.session?.log.warn(
-                `ignoring account query reply ${queryId} from ${stanza.attrs.from}; expected ${this.session?.__bareJid ?? "(unknown)"}`,
+                `ignoring ${label} ${queryId} from ${stanza.attrs.from}; expected ${this.session?.__bareJid ?? "(unknown)"}`,
             );
-            return false;
+            return undefined;
         }
         clearTimeout(entry.timer);
-        this.session?.__accountQueries.delete(queryId);
-        return true;
+        map.delete(queryId);
+        return entry;
+    }
+
+    /**
+     * Whether an inbound IQ result/error is a legitimate reply to an account-self
+     * query we sent (`displayed_query_`/`server_info_`); see
+     * {@link __consumePending}. Consumes the query, so a replay is rejected.
+     */
+    private __isAccountQueryReply(stanza: XmppElement): boolean {
+        const queries = this.session?.__accountQueries;
+        if (!queries) {
+            return false;
+        }
+        return (
+            this.__consumePending(queries, stanza, "account query reply") !==
+            undefined
+        );
     }
 
     /**
@@ -984,16 +1015,17 @@ export class IncomingHandlers {
         );
         const rooms = this.session?.__mucRooms ?? new Set<string>();
         for (const { chat, stanzaId, by } of entries) {
-            // A full JID whose bare part is a (previously) joined room is a
-            // private message in a group chat (XEP-0490 §4.1); a bare known room
-            // is a room; anything else is an ordinary chat.
-            const isMucPm = isMucPrivateMessageJid(
+            // A full JID whose bare part is a room (a previously joined one, or
+            // the room that assigned the stanza-id) is a private message in a
+            // group chat (XEP-0490 §4.1); a bare room is a room; anything else
+            // is an ordinary chat. Using `by` keeps a room update a room even
+            // when it arrives before this device has joined it.
+            const { jid, type } = classifyDisplayedChat(
                 chat,
+                by,
                 this.session?.__bareJid,
                 rooms,
             );
-            const knownRoom = rooms.has(chat.split("/")[0].toLowerCase());
-            const type = knownRoom && !isMucPm ? "room" : "person";
             const object: ActivityObject = {
                 type: "displayed",
                 stanzaId,
@@ -1003,7 +1035,7 @@ export class IncomingHandlers {
                 "@context": XMPP_CONTEXT,
                 type: "update",
                 actor: { id: this.session?.__bareJid ?? "", type: "person" },
-                target: { id: chat, type },
+                target: { id: jid, type },
                 object,
             });
         }
@@ -1015,26 +1047,18 @@ export class IncomingHandlers {
     notifyDisplayedPublished(stanza: XmppElement): void {
         const session = this.session;
         if (!session) return;
-        const queryId = stanza.attrs.id ?? "";
-        const entry = session.__displayedPublishes.get(queryId);
+        const entry = this.__consumePending(
+            session.__displayedPublishes,
+            stanza,
+            "displayed publish result",
+        );
         if (!entry) {
-            session.log.warn(
-                `ignoring displayed publish result for unknown query ${queryId}`,
-            );
             return;
         }
-        if (!this.__isOwnSender(stanza.attrs.from)) {
-            session.log.warn(
-                `ignoring displayed publish result ${queryId} from ${stanza.attrs.from}; expected ${session.__bareJid ?? "(unknown)"}`,
-            );
-            return;
-        }
-        clearTimeout(entry.timer);
-        session.__displayedPublishes.delete(queryId);
         if (stanza.attrs.type === "error") {
             const error = stanza.getChild("error");
             session.log.warn(
-                `displayed publish ${queryId} failed: ${errorCondition(stanza)}`,
+                `displayed publish ${stanza.attrs.id ?? ""} failed: ${errorCondition(stanza)}`,
             );
             entry.settle(error ? error.toString() : stanza.toString());
         } else {

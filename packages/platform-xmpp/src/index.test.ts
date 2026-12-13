@@ -1188,6 +1188,66 @@ describe("XMPP", () => {
                 expect(item.attrs?.id).toEqual("room@conf.example.org/alice");
             });
 
+            test("keeps the full JID when the client names the room via object.room", () => {
+                const { instance, send, done } = setup();
+                // No room joined in this session: the explicit `room` is the
+                // only signal, and it must keep the full occupant JID.
+                instance.update(
+                    {
+                        actor,
+                        target: {
+                            id: "room@conf.example.org/alice",
+                            type: "person",
+                        },
+                        object: {
+                            type: "displayed",
+                            stanzaId: "sid-pm-room",
+                            room: "room@conf.example.org",
+                            publishOptions: true,
+                        },
+                    } as never,
+                    done,
+                );
+                const iq = send.getCall(0).args[0] as FakeElement;
+                const item = child(child(child(iq, "pubsub"), "publish"), "item");
+                expect(item.attrs?.id).toEqual("room@conf.example.org/alice");
+            });
+
+            test("keeps a MUC private message's full JID after a reconnect", () => {
+                const { instance, send, done } = setup();
+                instance.__mucRooms.add("room@conf.example.org");
+                // A reconnect tears the connection down (cleanup) but keeps the
+                // account-scoped rooms, so a caught-up marker published before
+                // the client rejoins still keeps the full occupant JID instead
+                // of overwriting the room's own entry.
+                instance.cleanup(() => {});
+                instance.__bareJid = actor.id;
+                instance.__client = {
+                    send,
+                    stop: sinon.fake(),
+                    removeAllListeners: sinon.fake(),
+                    iqCallee: { get: sinon.fake(), set: sinon.fake() },
+                } as unknown as XmppClientInstance;
+                instance.update(
+                    {
+                        actor,
+                        target: {
+                            id: "room@conf.example.org/alice",
+                            type: "person",
+                        },
+                        object: {
+                            type: "displayed",
+                            stanzaId: "sid-pm-reconnect",
+                            publishOptions: true,
+                        },
+                    } as never,
+                    done,
+                );
+                const iq = send.getCall(0).args[0] as FakeElement;
+                const item = child(child(child(iq, "pubsub"), "publish"), "item");
+                expect(item.attrs?.id).toEqual("room@conf.example.org/alice");
+            });
+
             test("uses the bare JID for a resource-qualified ordinary contact", () => {
                 const { instance, send, done } = setup();
                 // A contact with a resource is not a group-chat private message.
@@ -1928,6 +1988,17 @@ describe("XMPP", () => {
                     expect(xp.__boundJid).toBeUndefined();
                     sinon.assert.calledOnce(clientBeforeCleanup!.stop as ReturnType<typeof sinon.fake>);
                     sinon.assert.calledOnce(clientBeforeCleanup!.removeAllListeners as ReturnType<typeof sinon.fake>);
+                    done();
+                });
+            });
+
+            test("keeps the rooms ever joined so a MUC private message survives a reconnect", (done) => {
+                // `__mucRooms` is account-scoped, not connection-scoped: a
+                // caught-up marker for a private message must keep its full
+                // occupant JID after a reconnect, before the client rejoins.
+                xp.__mucRooms.add("partyroom@jabber.net");
+                xp.cleanup(() => {
+                    expect(xp.__mucRooms.has("partyroom@jabber.net")).toBeTrue();
                     done();
                 });
             });

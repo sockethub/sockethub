@@ -1235,5 +1235,59 @@ describe("Incoming handlers", () => {
                 type: "person",
             });
         });
+
+        test("types a room from its stanza-id issuer before this device joins", () => {
+            ih.stanza(
+                parse(
+                    `<message from="user@example.org" type="headline"><event xmlns="http://jabber.org/protocol/pubsub#event"><items node="urn:xmpp:mds:displayed:0"><item id="room@conference.example.org"><displayed xmlns="urn:xmpp:mds:displayed:0"><stanza-id xmlns="urn:xmpp:sid:0" by="room@conference.example.org" id="mds-room"/></displayed></item></items></event></message>`,
+                ),
+            );
+            expect(sendToClient.getCall(0).args[0].target).toEqual({
+                id: "room@conference.example.org",
+                type: "room",
+            });
+        });
+
+        test("types a MUC private message from its stanza-id issuer before joining", () => {
+            ih.stanza(
+                parse(
+                    `<message from="user@example.org" type="headline"><event xmlns="http://jabber.org/protocol/pubsub#event"><items node="urn:xmpp:mds:displayed:0"><item id="room@conference.example.org/alice"><displayed xmlns="urn:xmpp:mds:displayed:0"><stanza-id xmlns="urn:xmpp:sid:0" by="room@conference.example.org" id="mds-pm-early"/></displayed></item></items></event></message>`,
+                ),
+            );
+            expect(sendToClient.getCall(0).args[0].target).toEqual({
+                id: "room@conference.example.org/alice",
+                type: "person",
+            });
+        });
+
+        test("normalizes a resource-qualified ordinary chat to its bare JID", () => {
+            ih.stanza(
+                parse(
+                    `<message from="user@example.org" type="headline"><event xmlns="http://jabber.org/protocol/pubsub#event"><items node="urn:xmpp:mds:displayed:0"><item id="friend@example.org/phone"><displayed xmlns="urn:xmpp:mds:displayed:0"><stanza-id xmlns="urn:xmpp:sid:0" by="user@example.org" id="mds-contact"/></displayed></item></items></event></message>`,
+                ),
+            );
+            expect(sendToClient.getCall(0).args[0].target).toEqual({
+                id: "friend@example.org",
+                type: "person",
+            });
+        });
+
+        test("skips an item with more than one stanza-id", () => {
+            ih.stanza(
+                parse(
+                    `<message from="user@example.org" type="headline"><event xmlns="http://jabber.org/protocol/pubsub#event"><items node="urn:xmpp:mds:displayed:0"><item id="romeo@montegue.lit"><displayed xmlns="urn:xmpp:mds:displayed:0"><stanza-id xmlns="urn:xmpp:sid:0" by="user@example.org" id="one"/><stanza-id xmlns="urn:xmpp:sid:0" by="user@example.org" id="two"/></displayed></item></items></event></message>`,
+                ),
+            );
+            sinon.assert.notCalled(sendToClient);
+        });
+
+        test("skips a stanza-id that is not in the XEP-0359 namespace", () => {
+            ih.stanza(
+                parse(
+                    `<message from="user@example.org" type="headline"><event xmlns="http://jabber.org/protocol/pubsub#event"><items node="urn:xmpp:mds:displayed:0"><item id="romeo@montegue.lit"><displayed xmlns="urn:xmpp:mds:displayed:0"><stanza-id xmlns="urn:example:not-sid" by="user@example.org" id="wrong-ns"/></displayed></item></items></event></message>`,
+                ),
+            );
+            sinon.assert.notCalled(sendToClient);
+        });
     });
 });

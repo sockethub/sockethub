@@ -153,6 +153,10 @@ export const PlatformSchema: PlatformSchemaStruct = {
                     properties: {
                         type: { enum: ["displayed"] },
                         stanzaId: { type: "string" },
+                        // The bare JID of the group chat when the target is a
+                        // private message in one, so its full occupant JID is
+                        // kept as the item id even if the room is not joined.
+                        room: { type: "string" },
                         // Set by the client after confirming the server
                         // advertises `http://jabber.org/protocol/pubsub#publish-options`;
                         // the platform refuses to publish without it.

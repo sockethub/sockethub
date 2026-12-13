@@ -62,7 +62,7 @@ import {
 } from "./constants.js";
 import { guardXmppConnections } from "./guard.js";
 import { IncomingHandlers } from "./incoming-handlers.js";
-import { isMucPrivateMessageJid } from "./jid.js";
+import { classifyDisplayedChat } from "./jid.js";
 import { mamCompletion } from "./mam-completion.js";
 import { PlatformSchema } from "./schema.js";
 import type {
@@ -179,8 +179,9 @@ export default class XMPP implements PersistentPlatformInterface {
     public __pendingJoins = new Map<string, (error?: Error) => void>();
     /**
      * @internal Bare JIDs of rooms this client has ever joined (lowercased),
-     * kept across `leave`, so a private message in a group chat is still
-     * recognised as such afterwards (XEP-0490 §4.1). Cleared on disconnect.
+     * kept across `leave` and across a reconnect (it is account-scoped, not
+     * connection-scoped), so a private message in a group chat is still
+     * recognised as such afterwards (XEP-0490 §4.1).
      */
     public __mucRooms: Set<string>;
     /** @internal In-flight MAM queries, keyed by their `mam_` id. */
@@ -789,12 +790,18 @@ export default class XMPP implements PersistentPlatformInterface {
         const isRoom = job.target?.type === "room";
         // XEP-0490 §4.1: the item id is the chat's bare JID for an ordinary chat
         // or a room, but the participant's full JID for a private message in a
-        // group chat. A full JID whose bare part isn't our own identifies one,
-        // even after the room is left (so we never overwrite the room's entry).
-        const isMucPm =
-            !isRoom &&
-            isMucPrivateMessageJid(rawTarget, this.__bareJid, this.__mucRooms);
-        const chatJid = isMucPm ? rawTarget : rawTarget.split("/")[0];
+        // group chat. The client names the room via `object.room` when it is a
+        // private message, so a caught-up marker keeps its full occupant JID
+        // even before this client has (re-)joined the room; the rooms joined
+        // earlier in the session (`__mucRooms`, kept across a reconnect) are the
+        // fallback for clients that do not name it.
+        const { jid: chatJid } = classifyDisplayedChat(
+            rawTarget,
+            undefined,
+            this.__bareJid,
+            this.__mucRooms,
+            object?.room,
+        );
 
         if (!chatJid) {
             done("displayed publish requires a target chat JID");
@@ -812,9 +819,9 @@ export default class XMPP implements PersistentPlatformInterface {
             return;
         }
 
-        // XEP-0490 §4.2: the room injects the stanza-id for a group-chat message;
-        // the account's own server injects it otherwise (including a private
-        // message in a group chat, which is an ordinary `chat` stanza).
+        // XEP-0490 §4.2 / XEP-0359: the room assigns the stanza-id for a group
+        // chat, the account's own server for all other chats (including a
+        // private message in a group chat, which is an ordinary `chat` stanza).
         const by = isRoom ? chatJid.split("/")[0] : (this.__bareJid ?? chatJid);
 
         const item = this.__xml(
@@ -1214,25 +1221,21 @@ export default class XMPP implements PersistentPlatformInterface {
             const entry = this.__registerAccountQuery(queryId, {
                 type: "server-info",
             });
-            this.__client
-                .send(
-                    this.__xml(
-                        "iq",
-                        {
-                            id: queryId,
-                            type: "get",
-                            from: job.actor.id,
-                            to: this.__bareJid,
-                        },
-                        this.__xml("query", { xmlns: DISCO_INFO_NS }),
-                    ),
-                )
-                .then(() => done())
-                .catch((err: unknown) => {
-                    clearTimeout(entry.timer);
-                    this.__accountQueries.delete(queryId);
-                    done(toError(err));
-                });
+            this.__sendAccountQuery(
+                queryId,
+                entry,
+                this.__xml(
+                    "iq",
+                    {
+                        id: queryId,
+                        type: "get",
+                        from: job.actor.id,
+                        to: this.__bareJid,
+                    },
+                    this.__xml("query", { xmlns: DISCO_INFO_NS }),
+                ),
+                done,
+            );
         } else if (queryType === "displayed") {
             // XEP-0490 §4.4 catch-up: fetch every item of the displayed node
             // (no `to` => the account's own PEP service).
@@ -1240,24 +1243,20 @@ export default class XMPP implements PersistentPlatformInterface {
             const entry = this.__registerAccountQuery(queryId, {
                 type: "displayed",
             });
-            this.__client
-                .send(
+            this.__sendAccountQuery(
+                queryId,
+                entry,
+                this.__xml(
+                    "iq",
+                    { id: queryId, type: "get", from: job.actor.id },
                     this.__xml(
-                        "iq",
-                        { id: queryId, type: "get", from: job.actor.id },
-                        this.__xml(
-                            "pubsub",
-                            { xmlns: PUBSUB_NS },
-                            this.__xml("items", { node: MDS_DISPLAYED_NS }),
-                        ),
+                        "pubsub",
+                        { xmlns: PUBSUB_NS },
+                        this.__xml("items", { node: MDS_DISPLAYED_NS }),
                     ),
-                )
-                .then(() => done())
-                .catch((err: unknown) => {
-                    clearTimeout(entry.timer);
-                    this.__accountQueries.delete(queryId);
-                    done(toError(err));
-                });
+                ),
+                done,
+            );
         } else {
             const queryId = `${IQ_ID_ATTENDANCE}${randomUUID()}`;
 
@@ -1336,6 +1335,37 @@ export default class XMPP implements PersistentPlatformInterface {
     }
 
     /**
+     * Send an account-self query tracked by {@link __registerAccountQuery}.
+     * Success is answered by the server's reply (or the query's timeout), so
+     * only a send failure settles here: it drops the query and cancels its
+     * timeout, then fails the job. Shared by both account queries so the two
+     * paths cannot drift apart.
+     * @internal
+     */
+    private __sendAccountQuery(
+        queryId: string,
+        entry: XmppAccountQuery,
+        stanza: XmppElement,
+        done: PlatformCallback,
+    ): void {
+        const client = this.__client;
+        if (!client) {
+            clearTimeout(entry.timer);
+            this.__accountQueries.delete(queryId);
+            done("not connected");
+            return;
+        }
+        client
+            .send(stanza)
+            .then(() => done())
+            .catch((err: unknown) => {
+                clearTimeout(entry.timer);
+                this.__accountQueries.delete(queryId);
+                done(toError(err));
+            });
+    }
+
+    /**
      * Track an account-self query and arm its timeout: if the server never
      * answers, the entry is dropped and an error completion is emitted, so the
      * client is not left waiting (mirrors the MAM timeout).
@@ -1353,7 +1383,7 @@ export default class XMPP implements PersistentPlatformInterface {
                 }
                 this.__accountQueries.delete(queryId);
                 this.log.warn(
-                    `${object.type} query ${queryId} timed out after ${ACCOUNT_QUERY_TIMEOUT_MS}ms`,
+                    `${object.type} query ${queryId} for ${this.__bareJid ?? "(unknown account)"} timed out after ${ACCOUNT_QUERY_TIMEOUT_MS}ms`,
                 );
                 this.sendToClient(
                     accountCompletion(
@@ -1394,8 +1424,11 @@ export default class XMPP implements PersistentPlatformInterface {
         for (const finish of this.__pendingJoins.values()) {
             finish(new Error("Disconnected"));
         }
+        // Only the current membership is connection-scoped. `__mucRooms` holds
+        // the rooms ever joined and is kept: the platform instance is keyed on
+        // the account, and a private message in a group chat must still be
+        // recognised after a reconnect, before the client has re-joined it.
         this.__knownRooms.clear();
-        this.__mucRooms.clear();
         for (const query of this.__mamQueries.values()) {
             clearTimeout(query.timer);
         }
