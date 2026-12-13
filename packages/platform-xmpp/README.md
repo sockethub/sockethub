@@ -188,6 +188,37 @@ what it missed while disconnected (a reconnect drops the room membership).
 }
 ```
 
+### Query the account roster
+
+After connecting, request contacts without a target. Sockethub only fetches
+the roster on request. This also opts the connected resource into subsequent
+[roster pushes](#incoming-presence-and-roster).
+
+```javascript
+{
+  type: "query",
+  "@context": sc.contextFor("xmpp"),
+  actor: { id: "user@example.org/web", type: "person" },
+  object: { type: "roster" }
+}
+```
+
+One `query` activity returns the account's bare JID in `actor.id` and the
+complete list in `object.items`. For example, the response object might be
+
+```json
+{
+  "type": "roster",
+  "items": [
+    { "id": "a@example.org", "name": "A", "subscription": "both", "groups": ["Work"] },
+    { "id": "b@example.org", "subscription": "none", "ask": "subscribe", "groups": [] }
+  ]
+}
+```
+
+An empty roster returns `items: []`. The server may omit `name` and `ask`.
+On failure the activity has a top-level `error` and no `object.items`.
+
 ### Query Room Attendance Response Example
 
 ```javascript
@@ -459,13 +490,13 @@ Roster data (`jabber:iq:roster`) is trusted only from the server (a stanza
 with no `from`) or from this account's own bare JID, per
 [RFC 6121 section 2.1.6](https://www.rfc-editor.org/rfc/rfc6121#section-2.1.6).
 Any other sender, including this account's full JID, is ignored and produces
-no client event. Roster items with subscription `none`, `to`, or `from`
+no client event. In roster pushes, items with subscription `none`, `to`, or `from`
 without a pending request are delivered as `request-friend`, with the contact
 JID and roster name in `actor`. Items with a mutual (`both`) subscription are
 delivered as a presence `update` with `object.presence` `online`; items where
 this account's own subscription request is still pending (`from` with
 `ask="subscribe"`) are delivered as a presence `update` with
-`object.presence` `notauthorized`. Every roster
+`object.presence` `notauthorized`. Every roster push
 activity carries this account's bare JID in `target.id`.
 
 ## Features
