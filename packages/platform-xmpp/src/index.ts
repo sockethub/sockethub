@@ -132,6 +132,8 @@ export default class XMPP implements PersistentPlatformInterface {
     readonly sendToClient: PlatformSendToClient;
     /** @internal Set of bare JIDs for rooms this client has joined. */
     public __knownRooms: Set<string>;
+    /** @internal Pending MUC joins keyed by bare room JID. */
+    public __pendingJoins = new Map<string, (error?: Error) => void>();
     /** @internal In-flight MAM queries, keyed by their `mam_` id. */
     public __mamQueries: Map<string, XmppMamQuery>;
     /** @internal Bare JID of the authenticated account, used by IncomingHandlers. */
@@ -560,13 +562,29 @@ export default class XMPP implements PersistentPlatformInterface {
             ),
         );
 
-        return this.__client
-            .send(presence)
-            .then(() => {
-                this.__knownRooms.add(roomJid);
-                done();
-            })
-            .catch((err: unknown) => done(toError(err)));
+        if (this.__pendingJoins.has(roomJid)) {
+            done(new Error("Join already pending"));
+            return;
+        }
+
+        const client = this.__client;
+        const error = await new Promise<Error | undefined>((resolve) => {
+            const finish = (error?: Error) => {
+                if (this.__pendingJoins.get(roomJid) !== finish) return;
+                clearTimeout(timer);
+                this.__pendingJoins.delete(roomJid);
+                if (!error) this.__knownRooms.add(roomJid);
+                resolve(error);
+            };
+            const timer = setTimeout(
+                () => finish(new Error(`Join timed out for ${roomJid}`)),
+                10000,
+            );
+            this.__pendingJoins.set(roomJid, finish);
+            client.send(presence).catch((err: unknown) => finish(toError(err)));
+        });
+        if (error) done(error);
+        else done();
     }
 
     /**
@@ -1012,6 +1030,9 @@ export default class XMPP implements PersistentPlatformInterface {
         // session if a query were ever sent before the next `online`.
         this.__bareJid = undefined;
         this.__boundJid = undefined;
+        for (const finish of this.__pendingJoins.values()) {
+            finish(new Error("Disconnected"));
+        }
         this.__knownRooms.clear();
         for (const query of this.__mamQueries.values()) {
             clearTimeout(query.timer);

@@ -16,6 +16,7 @@ function makeSession(overrides: Partial<XmppHandlerSession> = {}): XmppHandlerSe
         sendToClient: sinon.fake(),
         log: { debug: sinon.fake(), error: sinon.fake(), warn: sinon.fake(), info: sinon.fake() },
         __knownRooms: new Set(),
+        __pendingJoins: new Map(),
         __mamQueries: new Map(),
         __bareJid: "user@example.org",
         actor: undefined,
