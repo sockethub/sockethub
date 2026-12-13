@@ -906,6 +906,16 @@ describe("XMPP", () => {
         });
 
         describe("#query", () => {
+            it("requests the account roster without a target", (done) => {
+                xp.query({ actor: job.query.actor, object: { type: "roster" } } as never, () => {
+                    sinon.assert.calledOnce(xp.__client!.send as ReturnType<typeof sinon.fake>);
+                    expect(xmlFake.firstCall.args).toEqual(["query", { xmlns: "jabber:iq:roster" }]);
+                    expect(xmlFake.secondCall.args[0]).toBe("iq");
+                    expect(xmlFake.secondCall.args[1]).toEqual({ type: "get", id: expect.stringMatching(/^roster_/) });
+                    done();
+                });
+            });
+
             test("calls xmpp.js correctly for attendance query", (done) => {
                 xp.query(job.query as never, () => {
                     sinon.assert.calledOnce(xp.__client!.send as ReturnType<typeof sinon.fake>);

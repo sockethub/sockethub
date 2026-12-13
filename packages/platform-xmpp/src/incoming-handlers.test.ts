@@ -169,6 +169,37 @@ describe("Incoming handlers", () => {
             sinon.assert.notCalled(sendToClient);
         });
 
+        it("returns all roster contacts in one query response", () => {
+            ih.stanza(parse(`<iq type="result" id="roster_1">
+                <query xmlns="jabber:iq:roster">
+                    <item jid="a@example.org" name="A" subscription="both"><group>Friends</group><group>Work</group></item>
+                    <item jid="b@example.org" subscription="to"/>
+                    <item jid="c@example.org" subscription="none" ask="subscribe"/>
+                </query></iq>`));
+            sinon.assert.calledOnce(sendToClient);
+            const response = sendToClient.firstCall.args[0];
+            expect(response.type).toBe("query");
+            expect(response.actor.id).toBe("user@example.org");
+            expect(response.object).toEqual({ type: "roster", items: [
+                { id: "a@example.org", name: "A", subscription: "both", groups: ["Friends", "Work"] },
+                { id: "b@example.org", subscription: "to", groups: [] },
+                { id: "c@example.org", subscription: "none", ask: "subscribe", groups: [] },
+            ] });
+            expect(schemas.validateActivityStreamResponse(response)).toBe("");
+        });
+
+        it("distinguishes an empty roster from a failed query", () => {
+            ih.stanza(parse(`<iq from="user@example.org" type="result" id="roster_2"><query xmlns="jabber:iq:roster"/></iq>`));
+            ih.stanza(parse(`<iq type="error" id="roster_3"><error type="cancel"><forbidden/></error></iq>`));
+            sinon.assert.calledTwice(sendToClient);
+            expect(sendToClient.firstCall.args[0].object).toEqual({ type: "roster", items: [] });
+            const failure = sendToClient.secondCall.args[0];
+            expect(failure.type).toBe("query");
+            expect(failure.object).toEqual({ type: "roster" });
+            expect(failure.error).toContain("forbidden");
+            expect(schemas.validateActivityStreamResponse(failure)).toBe("");
+        });
+
         it("emits presence updates for roster pushes from the server or own bare JID", () => {
             ih.stanza(
                 parse(
@@ -197,7 +228,7 @@ describe("Incoming handlers", () => {
         it("emits roster activities that pass the responses schema and target the account (#1358, #1359)", () => {
             ih.stanza(
                 parse(
-                    `<iq type='result' id='r3'>
+                    `<iq type='set' id='r3'>
                       <query xmlns='jabber:iq:roster'>
                         <item jid='friend@example.org' name='Friend' subscription='both'/>
                         <item jid='pending@example.org' subscription='from' ask='subscribe'/>
@@ -226,10 +257,10 @@ describe("Incoming handlers", () => {
                     </iq>`,
                 ),
             );
-            for (const type of ["set", "result", "get"]) {
+            for (const type of ["set", "result", "get", "error"]) {
                 ih.stanza(
                     parse(
-                        `<iq from='mallory@example.org/pc' to='user@example.org/res' type='${type}' id='x1'>
+                        `<iq from='mallory@example.org/pc' to='user@example.org/res' type='${type}' id='roster_x1'>
                           <query xmlns='jabber:iq:roster'>
                             <item jid='ceo@corp.example' name='CEO' subscription='both'/>
                             <item jid='spoof@corp.example' subscription='none'/>

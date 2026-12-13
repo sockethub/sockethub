@@ -719,7 +719,50 @@ export class IncomingHandlers {
         this.session?.log.debug("online");
     }
 
+    private isRosterSender(stanza: XmppElement): boolean {
+        // RFC 6121 2.1.6: trust only the server or the account's own bare JID.
+        return (
+            !stanza.attrs.from || stanza.attrs.from === this.session?.__bareJid
+        );
+    }
+
+    private notifyRoster(stanza: XmppElement): void {
+        if (!this.isRosterSender(stanza)) {
+            return;
+        }
+        const failed = stanza.attrs.type === "error";
+        const query = stanza.getChild("query", "jabber:iq:roster");
+        if (!failed && !query) {
+            return;
+        }
+        const items = query?.getChildren("item").map((item) => ({
+            id: item.attrs.jid,
+            name: item.attrs.name,
+            subscription: item.attrs.subscription ?? "none",
+            ask: item.attrs.ask,
+            groups: item.getChildren("group").map((group) => group.getText()),
+        }));
+        this.session?.sendToClient({
+            "@context": XMPP_CONTEXT,
+            type: "query",
+            actor: { id: this.session.__bareJid ?? "", type: "person" },
+            object: failed ? { type: "roster" } : { type: "roster", items },
+            ...(failed && {
+                error:
+                    stanza.getChild("error")?.toString() ?? stanza.toString(),
+            }),
+        });
+    }
+
     stanza(stanza: XmppElement): void {
+        if (
+            stanza.is("iq") &&
+            stanza.attrs.id?.startsWith("roster_") &&
+            (stanza.attrs.type === "result" || stanza.attrs.type === "error")
+        ) {
+            this.notifyRoster(stanza);
+            return;
+        }
         if (stanza.is("message")) {
             this.message(stanza);
         } else if (stanza.attrs.type === "error") {
@@ -777,11 +820,12 @@ export class IncomingHandlers {
                 return;
             }
 
-            // RFC 6121 2.1.6: only trust roster data from the server (no 'from',
-            // which clients cannot forge) or the account's own bare JID.
             const query = stanza.getChild("query", "jabber:iq:roster");
-            const from = stanza.attrs.from;
-            if (query && (!from || from === this.session?.__bareJid)) {
+            if (
+                stanza.attrs.type === "set" &&
+                query &&
+                this.isRosterSender(stanza)
+            ) {
                 const entries = query.getChildren("item");
                 const self = {
                     id: this.session?.__bareJid ?? "",

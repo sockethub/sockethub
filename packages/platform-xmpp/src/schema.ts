@@ -32,6 +32,7 @@ export const PlatformSchema: PlatformSchemaStruct = {
                     { $ref: "#/definitions/objectTypes/message" },
                     { $ref: "#/definitions/objectTypes/presence" },
                     { $ref: "#/definitions/objectTypes/attendance" },
+                    { $ref: "#/definitions/objectTypes/roster" },
                     { $ref: "#/definitions/objectTypes/room-info" },
                     { $ref: "#/definitions/objectTypes/mam" },
                     { $ref: "#/definitions/objectTypes/join" },
@@ -74,6 +75,12 @@ export const PlatformSchema: PlatformSchemaStruct = {
                         },
                         content: { type: "string" },
                     },
+                },
+                roster: {
+                    type: "object",
+                    required: ["type"],
+                    additionalProperties: false,
+                    properties: { type: { enum: ["roster"] } },
                 },
                 attendance: {
                     type: "object",
@@ -171,6 +178,7 @@ export const PlatformSchema: PlatformSchemaStruct = {
                     { $ref: "#/definitions/responses/message" },
                     { $ref: "#/definitions/responses/presence" },
                     { $ref: "#/definitions/responses/attendance" },
+                    { $ref: "#/definitions/responses/roster" },
                     { $ref: "#/definitions/responses/roomInfo" },
                     { $ref: "#/definitions/responses/connect" },
                     { $ref: "#/definitions/responses/mam" },
@@ -234,6 +242,34 @@ export const PlatformSchema: PlatformSchemaStruct = {
                             ],
                         },
                         content: { type: "string" },
+                    },
+                },
+                roster: {
+                    type: "object",
+                    required: ["type"],
+                    additionalProperties: false,
+                    properties: {
+                        type: { enum: ["roster"] },
+                        items: {
+                            type: "array",
+                            items: {
+                                type: "object",
+                                required: ["id", "subscription", "groups"],
+                                additionalProperties: false,
+                                properties: {
+                                    id: { type: "string" },
+                                    name: { type: "string" },
+                                    subscription: {
+                                        enum: ["none", "to", "from", "both"],
+                                    },
+                                    ask: { enum: ["subscribe"] },
+                                    groups: {
+                                        type: "array",
+                                        items: { type: "string" },
+                                    },
+                                },
+                            },
+                        },
                     },
                 },
                 attendance: {

@@ -750,7 +750,7 @@ export default class XMPP implements PersistentPlatformInterface {
     }
 
     /**
-     * Indicate an intent to query something (e.g. get room attendance or room information).
+     * Query the account roster, room attendance, room information, or chat history.
      *
      * @param job - activity streams object
      * @param done - callback when job is done
@@ -765,7 +765,18 @@ export default class XMPP implements PersistentPlatformInterface {
             `sending ${queryType} query from ${job.actor.id} for ${job.target?.id}`,
         );
 
-        if (queryType === "room-info") {
+        if (queryType === "roster") {
+            this.__client
+                .send(
+                    this.__xml(
+                        "iq",
+                        { id: `roster_${randomUUID()}`, type: "get" },
+                        this.__xml("query", { xmlns: "jabber:iq:roster" }),
+                    ),
+                )
+                .then(() => done())
+                .catch(done);
+        } else if (queryType === "room-info") {
             const queryId = `room_info_${randomUUID()}`;
 
             this.__client
