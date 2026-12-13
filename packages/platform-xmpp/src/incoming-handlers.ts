@@ -763,6 +763,32 @@ export class IncomingHandlers {
             this.notifyRoster(stanza);
             return;
         }
+        if (stanza.is("presence") && stanza.attrs.from) {
+            const [room, nick] = stanza.attrs.from.split("/");
+            const finish = this.session?.__pendingJoins.get(room);
+            if (finish && stanza.attrs.type === "error") {
+                const condition = stanza
+                    .getChild("error")
+                    ?.children.find(
+                        (child): child is XmppElement =>
+                            typeof child !== "string" && child.name !== "text",
+                    );
+                finish(new Error(condition?.name ?? "Room join failed"));
+                return;
+            }
+            // XEP-0045 §7.2: status 110 identifies us even if the room changed our nick.
+            if (
+                finish &&
+                nick &&
+                !stanza.attrs.type &&
+                stanza
+                    .getChild("x", "http://jabber.org/protocol/muc#user")
+                    ?.getChildren("status")
+                    .some((status) => status.attrs.code === "110")
+            ) {
+                finish();
+            }
+        }
         if (stanza.is("message")) {
             this.message(stanza);
         } else if (stanza.attrs.type === "error") {

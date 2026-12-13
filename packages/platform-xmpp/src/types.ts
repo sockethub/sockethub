@@ -38,6 +38,7 @@ export interface XmppHandlerSession {
     log: Logger;
     sendToClient: PlatformSendToClient;
     __knownRooms: Set<string>;
+    __pendingJoins: Map<string, (error?: Error) => void>;
     /** Bare JID of the authenticated account, set on connect. */
     __bareJid?: string;
     /** In-flight MAM queries keyed by their `mam_` id, for result correlation. */

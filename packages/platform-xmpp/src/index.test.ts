@@ -644,6 +644,15 @@ describe("XMPP", () => {
             xp.connect(job.join as never, credentials as never, () => done());
         });
 
+        const room = target.partyroom.id;
+        function receive(stanza: XmppElement) {
+            clientObjectFake.on.getCalls().find(call => call.args[0] === "stanza")!.args[1](stanza);
+        }
+        function confirm(from = room + "/" + actor.name, ...extra: string[]) {
+            receive(xml("presence", { from }, xml("x", { xmlns: "http://jabber.org/protocol/muc#user" },
+                ...["110", ...extra].map(code => xml("status", { code })))));
+        }
+
         describe("#join", () => {
             test("calls xmpp.js correctly", (done) => {
                 expect(xp.__client!.send).toBeInstanceOf(Function);
@@ -659,26 +668,54 @@ describe("XMPP", () => {
 
                     done();
                 });
+                confirm();
             });
 
-            test("registers room bare JID in __knownRooms", (done) => {
-                expect(xp.__knownRooms.has("partyroom@jabber.net")).toBeFalse();
-                xp.join(job.join as never, () => {
-                    expect(xp.__knownRooms.has("partyroom@jabber.net")).toBeTrue();
-                    done();
-                });
+            it("waits for the room's own available presence", async () => {
+                const done = sinon.fake();
+                const joining = xp.join(job.join as never, done);
+                await Promise.resolve();
+                receive(xml("presence", { from: room + "/other" }));
+                confirm("other@jabber.net/nick");
+                sinon.assert.notCalled(done);
+                expect(xp.__knownRooms.has(room)).toBeFalse();
+                confirm();
+                await joining;
+                sinon.assert.calledOnceWithExactly(done);
+                expect(xp.__knownRooms.has(room)).toBeTrue();
             });
 
-            test("strips resource from target JID before registering", (done) => {
-                const jobWithResource = {
-                    ...job.join,
-                    target: { type: "room", id: "partyroom@jabber.net/someroom" },
-                };
-                xp.join(jobWithResource as never, () => {
-                    expect(xp.__knownRooms.has("partyroom@jabber.net")).toBeTrue();
-                    expect(xp.__knownRooms.has("partyroom@jabber.net/someroom")).toBeFalse();
-                    done();
-                });
+            it("accepts a changed nick and strips the target resource", async () => {
+                const done = sinon.fake();
+                const joining = xp.join({ ...job.join, target: target.roomuser } as never, done);
+                confirm(room + "/assigned", "210");
+                await joining;
+                sinon.assert.calledOnceWithExactly(done);
+                expect([...xp.__knownRooms]).toEqual([room]);
+            });
+
+            it("reports a room refusal only through the join callback", async () => {
+                const done = sinon.fake();
+                const joining = xp.join(job.join as never, done);
+                receive(xml("presence", { from: room + "/nick", type: "error" },
+                    xml("error", { type: "cancel" }, xml("conflict", { xmlns: "urn:ietf:params:xml:ns:xmpp-stanzas" }))));
+                await joining;
+                sinon.assert.calledOnce(done);
+                expect(done.firstCall.args[0].message).toBe("conflict");
+                sinon.assert.notCalled(xp.sendToClient as sinon.SinonSpy);
+                expect(xp.__knownRooms.has(room)).toBeFalse();
+            });
+
+            it("times out and ignores late confirmation", async () => {
+                const clock = sinon.useFakeTimers();
+                const done = sinon.fake();
+                const joining = xp.join(job.join as never, done);
+                clock.tick(10000);
+                await joining;
+                confirm();
+                sinon.assert.calledOnce(done);
+                expect(done.firstCall.args[0].message).toContain("timed out");
+                expect(xp.__knownRooms.has(room)).toBeFalse();
             });
 
             test("suppresses discussion history when object.history is false", (done) => {
@@ -691,6 +728,7 @@ describe("XMPP", () => {
                         done();
                     },
                 );
+                confirm();
             });
 
             test("does not request history by default", (done) => {
@@ -698,6 +736,7 @@ describe("XMPP", () => {
                     sinon.assert.neverCalledWith(xmlFake, "history");
                     done();
                 });
+                confirm();
             });
         });
 
@@ -1346,6 +1385,7 @@ describe("XMPP", () => {
 
                     done();
                 });
+                confirm(joinJob.target.id + "/Testing Ham");
             });
         });
     });

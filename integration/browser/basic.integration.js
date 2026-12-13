@@ -152,6 +152,7 @@ describe(`Sockethub Basic Integration Tests at ${config.sockethub.url}`, () => {
         });
 
         const jid = utils.createXmppJid();
+        const chatRoom = `basic-${Date.now()}@conference.prosody`;
         const actorObject = {
             id: jid,
             type: "person",
@@ -183,7 +184,7 @@ describe(`Sockethub Basic Integration Tests at ${config.sockethub.url}`, () => {
 
             describe("Join", () => {
                 it("should be successful", async () => {
-                    const msg = await joinXMPPRoom(sc, jid, "test@prosody");
+                    const msg = await joinXMPPRoom(sc, jid, chatRoom);
                     expect(msg).to.deep.include({
                         type: "join",
                         actor: {
@@ -191,7 +192,7 @@ describe(`Sockethub Basic Integration Tests at ${config.sockethub.url}`, () => {
                             type: actorObject.type,
                         },
                         target: {
-                            id: "test@prosody",
+                            id: chatRoom,
                             type: "room",
                         },
                     });
@@ -206,7 +207,7 @@ describe(`Sockethub Basic Integration Tests at ${config.sockethub.url}`, () => {
                     const msg = await sendXMPPMessage(
                         sc,
                         jid,
-                        "test@prosody",
+                        chatRoom,
                         "Hello, world!",
                     );
                     expect(msg).to.deep.include({
@@ -220,7 +221,7 @@ describe(`Sockethub Basic Integration Tests at ${config.sockethub.url}`, () => {
                             content: "Hello, world!",
                         },
                         target: {
-                            id: "test@prosody",
+                            id: chatRoom,
                             type: "room",
                         },
                     });
@@ -376,8 +377,8 @@ describe(`Sockethub Basic Integration Tests at ${config.sockethub.url}`, () => {
         describe("Incoming Message queue", () => {
             it("should only contain known server-pushed messages", () => {
                 // The server may push unsolicited messages during the test:
-                // - XMPP service-unavailable errors from non-MUC joins or failed connects
-                // - Presence updates from MUC room joins (actor-type test)
+                // - XMPP errors from failed connects
+                // - Room presence updates and the room echo of our message
                 expect(incomingMessages.length).to.be.at.most(4);
                 for (const msg of incomingMessages) {
                     expect(platformIdFromContext(msg["@context"])).to.equal(
@@ -387,8 +388,12 @@ describe(`Sockethub Basic Integration Tests at ${config.sockethub.url}`, () => {
                     const isPresenceUpdate =
                         msg.type === "update" &&
                         msg.object?.type === "presence";
+                    const isRoomEcho =
+                        msg.type === "send" &&
+                        msg.target?.id === chatRoom &&
+                        msg.object?.content === "Hello, world!";
                     expect(
-                        hasError || isPresenceUpdate,
+                        hasError || isPresenceUpdate || isRoomEcho,
                         `unexpected message: ${JSON.stringify(msg)}`,
                     ).to.be.true;
                 }
