@@ -1240,6 +1240,27 @@ describe("XMPP", () => {
                 expect(sid.attrs?.by).toEqual(actor.id);
             });
 
+            test("refuses an object.room that is not the target's room", () => {
+                for (const id of ["friend@example.org/phone", "other@conf.example.org/alice"]) {
+                    const { instance, send, done } = setup();
+                    instance.update(
+                        {
+                            actor,
+                            target: { id, type: "person" },
+                            object: {
+                                type: "displayed",
+                                stanzaId: "sid-mismatch",
+                                room: "room@conf.example.org",
+                                publishOptions: true,
+                            },
+                        } as never,
+                        done,
+                    );
+                    expect(send.called).toBe(false);
+                    expect(String(done.getCall(0).args[0])).toContain("does not match");
+                }
+            });
+
             test("keeps the full JID when the client names the room via object.room", () => {
                 const { instance, send, done } = setup();
                 // No room joined in this session: the explicit `room` is the

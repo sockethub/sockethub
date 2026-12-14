@@ -818,6 +818,16 @@ export default class XMPP implements PersistentPlatformInterface {
             done("displayed publish requires a target chat JID");
             return;
         }
+        // A wrong room would file the marker under the wrong chat, possibly
+        // overwriting another one, so refuse it rather than guess.
+        if (
+            object?.room &&
+            object.room.split("/")[0].toLowerCase() !==
+                rawTarget.split("/")[0].toLowerCase()
+        ) {
+            done("displayed publish object.room does not match the target");
+            return;
+        }
         if (typeof stanzaId !== "string" || stanzaId.length === 0) {
             done("displayed publish requires a non-empty object.stanzaId");
             return;
