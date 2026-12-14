@@ -795,7 +795,7 @@ export default class XMPP implements PersistentPlatformInterface {
         // even before this client has (re-)joined the room; the rooms joined
         // earlier in the session (`__mucRooms`, kept across a reconnect) are the
         // fallback for clients that do not name it.
-        const { jid: chatJid } = classifyDisplayedChat(
+        const { itemId: chatJid } = classifyDisplayedChat(
             rawTarget,
             undefined,
             this.__bareJid,
@@ -921,6 +921,9 @@ export default class XMPP implements PersistentPlatformInterface {
                 }
                 clearTimeout(entry.timer);
                 this.__displayedPublishes.delete(queryId);
+                this.log.warn(
+                    `displayed publish ${queryId} for ${job.actor.id} to ${chatJid} failed: ${toError(err)}`,
+                );
                 done(toError(err));
             });
     }
@@ -1224,6 +1227,7 @@ export default class XMPP implements PersistentPlatformInterface {
             this.__sendAccountQuery(
                 queryId,
                 entry,
+                job.actor.id,
                 this.__xml(
                     "iq",
                     {
@@ -1246,6 +1250,7 @@ export default class XMPP implements PersistentPlatformInterface {
             this.__sendAccountQuery(
                 queryId,
                 entry,
+                job.actor.id,
                 this.__xml(
                     "iq",
                     { id: queryId, type: "get", from: job.actor.id },
@@ -1345,6 +1350,7 @@ export default class XMPP implements PersistentPlatformInterface {
     private __sendAccountQuery(
         queryId: string,
         entry: XmppAccountQuery,
+        actorId: string,
         stanza: XmppElement,
         done: PlatformCallback,
     ): void {
@@ -1361,6 +1367,9 @@ export default class XMPP implements PersistentPlatformInterface {
             .catch((err: unknown) => {
                 clearTimeout(entry.timer);
                 this.__accountQueries.delete(queryId);
+                this.log.warn(
+                    `sending ${entry.object.type} query ${queryId} for ${actorId} failed: ${toError(err)}`,
+                );
                 done(toError(err));
             });
     }

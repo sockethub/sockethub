@@ -1557,61 +1557,49 @@ describe("XMPP", () => {
                 });
             });
 
-            test("clears the in-flight account query when the send fails", async () => {
-                xp.__client!.send = sinon.fake.rejects(
-                    new Error("boom"),
-                ) as never;
-                await new Promise<void>((resolve) =>
-                    xp.query(job.queryServerInfo as never, () => resolve()),
-                );
-                expect(xp.__accountQueries.size).toEqual(0);
-            });
+            // Both account-self queries share the send/cleanup/timeout paths, so
+            // exercise each type rather than only one of them.
+            const accountQueries: Array<[string, unknown]> = [
+                ["server-info", job.queryServerInfo],
+                ["displayed", job.queryDisplayed],
+            ];
 
-            test("clears the in-flight displayed query when the send fails", async () => {
-                xp.__client!.send = sinon.fake.rejects(
-                    new Error("boom"),
-                ) as never;
-                await new Promise<void>((resolve) =>
-                    xp.query(job.queryDisplayed as never, () => resolve()),
-                );
-                expect(xp.__accountQueries.size).toEqual(0);
-            });
-
-            test("times out a server-info query the server never answers", () => {
-                const clock = sinon.useFakeTimers();
-                try {
-                    xp.query(job.queryServerInfo as never, () => {});
-                    expect(xp.__accountQueries.size).toEqual(1);
-                    clock.tick(31000);
+            for (const [objectType, queryJob] of accountQueries) {
+                test(`clears the in-flight ${objectType} query when the send fails`, async () => {
+                    xp.__client!.send = sinon.fake.rejects(
+                        new Error("boom"),
+                    ) as never;
+                    await new Promise<void>((resolve) =>
+                        xp.query(queryJob as never, () => resolve()),
+                    );
                     expect(xp.__accountQueries.size).toEqual(0);
-                    const sent = xp.sendToClient as ReturnType<typeof sinon.fake>;
-                    const call = sent
-                        .getCalls()
-                        .find((c) => c.args[0]?.object?.type === "server-info");
-                    expect(call).toBeDefined();
-                    expect(String(call?.args[0].error)).toContain("timed out");
-                } finally {
-                    clock.restore();
-                }
-            });
+                });
 
-            test("times out a displayed catch-up query the server never answers", () => {
-                const clock = sinon.useFakeTimers();
-                try {
-                    xp.query(job.queryDisplayed as never, () => {});
-                    expect(xp.__accountQueries.size).toEqual(1);
-                    clock.tick(31000);
-                    expect(xp.__accountQueries.size).toEqual(0);
-                    const sent = xp.sendToClient as ReturnType<typeof sinon.fake>;
-                    const call = sent
-                        .getCalls()
-                        .find((c) => c.args[0]?.object?.type === "displayed");
-                    expect(call).toBeDefined();
-                    expect(String(call?.args[0].error)).toContain("timed out");
-                } finally {
-                    clock.restore();
-                }
-            });
+                test(`times out a ${objectType} query the server never answers`, () => {
+                    const clock = sinon.useFakeTimers();
+                    try {
+                        xp.query(queryJob as never, () => {});
+                        expect(xp.__accountQueries.size).toEqual(1);
+                        clock.tick(31000);
+                        expect(xp.__accountQueries.size).toEqual(0);
+                        const sent = xp.sendToClient as ReturnType<
+                            typeof sinon.fake
+                        >;
+                        const call = sent
+                            .getCalls()
+                            .find(
+                                (c) =>
+                                    c.args[0]?.object?.type === objectType,
+                            );
+                        expect(call).toBeDefined();
+                        expect(String(call?.args[0].error)).toContain(
+                            "timed out",
+                        );
+                    } finally {
+                        clock.restore();
+                    }
+                });
+            }
 
             test("cleanup drops the in-flight account queries", async () => {
                 await new Promise<void>((resolve) =>

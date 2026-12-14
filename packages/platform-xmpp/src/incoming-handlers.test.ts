@@ -1248,10 +1248,12 @@ describe("Incoming handlers", () => {
             });
         });
 
-        test("types a MUC private message from its stanza-id issuer before joining", () => {
+        test("preserves a MUC private message's full JID before this device joins", () => {
+            // `by` is the account (a MUC PM is an ordinary chat stanza), so only
+            // the item id carries the occupant: it must be kept verbatim.
             ih.stanza(
                 parse(
-                    `<message from="user@example.org" type="headline"><event xmlns="http://jabber.org/protocol/pubsub#event"><items node="urn:xmpp:mds:displayed:0"><item id="room@conference.example.org/alice"><displayed xmlns="urn:xmpp:mds:displayed:0"><stanza-id xmlns="urn:xmpp:sid:0" by="room@conference.example.org" id="mds-pm-early"/></displayed></item></items></event></message>`,
+                    `<message from="user@example.org" type="headline"><event xmlns="http://jabber.org/protocol/pubsub#event"><items node="urn:xmpp:mds:displayed:0"><item id="room@conference.example.org/alice"><displayed xmlns="urn:xmpp:mds:displayed:0"><stanza-id xmlns="urn:xmpp:sid:0" by="user@example.org" id="mds-pm-early"/></displayed></item></items></event></message>`,
                 ),
             );
             expect(sendToClient.getCall(0).args[0].target).toEqual({
@@ -1260,16 +1262,41 @@ describe("Incoming handlers", () => {
             });
         });
 
-        test("normalizes a resource-qualified ordinary chat to its bare JID", () => {
+        test("does not collapse two occupants of the same room into one chat", () => {
+            for (const occupant of ["alice", "bob"]) {
+                ih.stanza(
+                    parse(
+                        `<message from="user@example.org" type="headline"><event xmlns="http://jabber.org/protocol/pubsub#event"><items node="urn:xmpp:mds:displayed:0"><item id="room@conference.example.org/${occupant}"><displayed xmlns="urn:xmpp:mds:displayed:0"><stanza-id xmlns="urn:xmpp:sid:0" by="user@example.org" id="mds-${occupant}"/></displayed></item></items></event></message>`,
+                    ),
+                );
+            }
+            expect(
+                sendToClient.getCalls().map((c) => c.args[0].target.id),
+            ).toEqual([
+                "room@conference.example.org/alice",
+                "room@conference.example.org/bob",
+            ]);
+        });
+
+        test("preserves the incoming item ID for a resource-qualified ordinary chat", () => {
             ih.stanza(
                 parse(
                     `<message from="user@example.org" type="headline"><event xmlns="http://jabber.org/protocol/pubsub#event"><items node="urn:xmpp:mds:displayed:0"><item id="friend@example.org/phone"><displayed xmlns="urn:xmpp:mds:displayed:0"><stanza-id xmlns="urn:xmpp:sid:0" by="user@example.org" id="mds-contact"/></displayed></item></items></event></message>`,
                 ),
             );
             expect(sendToClient.getCall(0).args[0].target).toEqual({
-                id: "friend@example.org",
+                id: "friend@example.org/phone",
                 type: "person",
             });
+        });
+
+        test("skips an item with more than one displayed payload", () => {
+            ih.stanza(
+                parse(
+                    `<message from="user@example.org" type="headline"><event xmlns="http://jabber.org/protocol/pubsub#event"><items node="urn:xmpp:mds:displayed:0"><item id="romeo@montegue.lit"><displayed xmlns="urn:xmpp:mds:displayed:0"><stanza-id xmlns="urn:xmpp:sid:0" by="user@example.org" id="one"/></displayed><displayed xmlns="urn:xmpp:mds:displayed:0"><stanza-id xmlns="urn:xmpp:sid:0" by="user@example.org" id="two"/></displayed></item></items></event></message>`,
+                ),
+            );
+            sinon.assert.notCalled(sendToClient);
         });
 
         test("skips an item with more than one stanza-id", () => {

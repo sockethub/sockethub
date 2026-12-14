@@ -1,10 +1,14 @@
 /**
- * A XEP-0490 chat item, resolved to the item id to store and the ActivityStreams
- * target type to report.
+ * A XEP-0490 chat item, resolved to the item id to publish and the
+ * ActivityStreams target type to report.
  */
 export interface DisplayedChat {
-    /** The chat's item id (bare JID for a chat/room, full JID for a MUC PM). */
-    jid: string;
+    /**
+     * The item id to publish for this chat (bare JID for a chat/room, full JID
+     * for a MUC PM). A received item's id is authoritative and must be kept
+     * verbatim, so the receive path uses the incoming id rather than this.
+     */
+    itemId: string;
     /**
      * Whether the chat is a room rather than a private conversation. A private
      * message in a group chat is a `person` target (it is a 1:1 conversation),
@@ -51,8 +55,8 @@ export function classifyDisplayedChat(
         // A private message in a group chat keeps the full occupant JID; an
         // ordinary resource-qualified chat is normalized to its bare JID.
         return groupChat
-            ? { jid: chat, type: "person" }
-            : { jid: chat.slice(0, slash), type: "person" };
+            ? { itemId: chat, type: "person" }
+            : { itemId: chat.slice(0, slash), type: "person" };
     }
-    return { jid: chat, type: groupChat ? "room" : "person" };
+    return { itemId: chat, type: groupChat ? "room" : "person" };
 }

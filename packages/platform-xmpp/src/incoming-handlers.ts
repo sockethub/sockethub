@@ -113,16 +113,19 @@ function isDisplayedEvent(stanza: XmppElement): boolean {
  * (which may be wrapped in an `<item>`), or `undefined` when it is absent or
  * malformed.
  *
- * The namespaces are enforced and exactly one stanza-id is required (XEP-0490
- * §4.1: the `<displayed/>` element MUST contain exactly one), so a stanza that
- * carries a stanza-id for something else — or several of them — cannot be
- * turned into a read position.
+ * The namespaces are enforced and exactly one `<displayed/>` payload holding
+ * exactly one stanza-id is required (XEP-0490 §4.1), so a stanza that carries a
+ * stanza-id for something else — or several, or several conflicting payloads —
+ * cannot be turned into a read position.
  */
 function displayedStanzaId(
     container: XmppElement | undefined,
 ): { stanzaId: string; by?: string } | undefined {
-    const displayed = container?.getChild("displayed", MDS_DISPLAYED_NS);
-    const stanzaIds = displayed?.getChildren("stanza-id", STANZA_ID_NS) ?? [];
+    const displayed = container?.getChildren("displayed", MDS_DISPLAYED_NS);
+    if (displayed?.length !== 1) {
+        return undefined;
+    }
+    const stanzaIds = displayed[0].getChildren("stanza-id", STANZA_ID_NS);
     if (stanzaIds.length !== 1) {
         return undefined;
     }
@@ -164,6 +167,16 @@ function errorCondition(stanza: XmppElement): string {
         error?.children.find((c): c is XmppElement => typeof c !== "string")
             ?.name ?? "unknown"
     );
+}
+
+/**
+ * The XML of an error stanza's `<error>` child, falling back to the whole
+ * stanza when it is absent (a malformed peer error). Serialized onto an outbound
+ * completion so the client can inspect the condition.
+ */
+function errorXml(stanza: XmppElement): string {
+    const error = stanza.getChild("error");
+    return error ? error.toString() : stanza.toString();
 }
 
 function getPresence(stanza: XmppElement): string {
@@ -538,8 +551,7 @@ export class IncomingHandlers {
     }
 
     notifyRoomInfoError(stanza: XmppElement): void {
-        const error = stanza.getChild("error");
-        const message = error ? error.toString() : stanza.toString();
+        const message = errorXml(stanza);
         this.session?.sendToClient({
             "@context": XMPP_CONTEXT,
             type: "query",
@@ -647,11 +659,12 @@ export class IncomingHandlers {
     }
 
     /**
-     * Whether an inbound IQ result/error is a legitimate reply to an account-self
-     * query we sent (`displayed_query_`/`server_info_`); see
-     * {@link __consumePending}. Consumes the query, so a replay is rejected.
+     * Consume an inbound IQ result/error if it is a legitimate reply to an
+     * account-self query we sent (`displayed_query_`/`server_info_`); see
+     * {@link __consumePending}. Returns whether the query was consumed, so a
+     * replay is rejected.
      */
-    private __isAccountQueryReply(stanza: XmppElement): boolean {
+    private __consumeAccountQueryReply(stanza: XmppElement): boolean {
         const queries = this.session?.__accountQueries;
         if (!queries) {
             return false;
@@ -937,7 +950,6 @@ export class IncomingHandlers {
         clearTimeout(entry.timer);
         this.session?.__mamQueries.delete(queryId);
 
-        const error = stanza.getChild("error");
         const object: ActivityObject = { type: "mam" };
         if (entry.queryId !== undefined) {
             object.queryId = entry.queryId;
@@ -948,7 +960,7 @@ export class IncomingHandlers {
         this.session?.sendToClient(
             mamCompletion(entry, object, {
                 targetId: stanza.attrs.to,
-                error: error ? error.toString() : stanza.toString(),
+                error: errorXml(stanza),
             }),
         );
     }
@@ -958,7 +970,7 @@ export class IncomingHandlers {
      * emitted as one completion activity for the client to apply.
      */
     notifyDisplayedItems(stanza: XmppElement): void {
-        if (!this.__isAccountQueryReply(stanza)) {
+        if (!this.__consumeAccountQueryReply(stanza)) {
             return;
         }
         const entries = parseDisplayedItems(
@@ -977,7 +989,7 @@ export class IncomingHandlers {
      * don't have to parse the error XML to discover there is nothing to sync.
      */
     notifyDisplayedItemsError(stanza: XmppElement): void {
-        if (!this.__isAccountQueryReply(stanza)) {
+        if (!this.__consumeAccountQueryReply(stanza)) {
             return;
         }
         const error = stanza.getChild("error");
@@ -992,10 +1004,7 @@ export class IncomingHandlers {
         this.session?.log.warn(
             `displayed catch-up ${stanza.attrs.id ?? ""} failed: ${condition}`,
         );
-        this.__accountCompletion(
-            { type: "displayed" },
-            error ? error.toString() : stanza.toString(),
-        );
+        this.__accountCompletion({ type: "displayed" }, errorXml(stanza));
     }
 
     /**
@@ -1015,12 +1024,15 @@ export class IncomingHandlers {
         );
         const rooms = this.session?.__mucRooms ?? new Set<string>();
         for (const { chat, stanzaId, by } of entries) {
-            // A full JID whose bare part is a room (a previously joined one, or
-            // the room that assigned the stanza-id) is a private message in a
-            // group chat (XEP-0490 §4.1); a bare room is a room; anything else
-            // is an ordinary chat. Using `by` keeps a room update a room even
-            // when it arrives before this device has joined it.
-            const { jid, type } = classifyDisplayedChat(
+            // A bare room (the room that assigned the stanza-id, or one joined
+            // earlier) is a `room`; anything else — including a private message
+            // in a group chat, whose full occupant JID we cannot tell from a
+            // resource-qualified ordinary chat without the room — is a
+            // `person`. The item id is authoritative and kept verbatim
+            // (XEP-0490 §4.1), exactly as the catch-up returns it, so distinct
+            // occupants never collapse into the same conversation. Using `by`
+            // keeps a room update a room even before this device has joined it.
+            const { type } = classifyDisplayedChat(
                 chat,
                 by,
                 this.session?.__bareJid,
@@ -1035,7 +1047,7 @@ export class IncomingHandlers {
                 "@context": XMPP_CONTEXT,
                 type: "update",
                 actor: { id: this.session?.__bareJid ?? "", type: "person" },
-                target: { id: jid, type },
+                target: { id: chat, type },
                 object,
             });
         }
@@ -1056,11 +1068,10 @@ export class IncomingHandlers {
             return;
         }
         if (stanza.attrs.type === "error") {
-            const error = stanza.getChild("error");
             session.log.warn(
                 `displayed publish ${stanza.attrs.id ?? ""} failed: ${errorCondition(stanza)}`,
             );
-            entry.settle(error ? error.toString() : stanza.toString());
+            entry.settle(errorXml(stanza));
         } else {
             entry.settle();
         }
@@ -1071,7 +1082,7 @@ export class IncomingHandlers {
      * client needs (XEP-0490 §7 requires confirming `pubsub#publish-options`).
      */
     notifyServerInfo(stanza: XmppElement): void {
-        if (!this.__isAccountQueryReply(stanza)) {
+        if (!this.__consumeAccountQueryReply(stanza)) {
             return;
         }
         const query = stanza.getChild("query");
@@ -1093,17 +1104,13 @@ export class IncomingHandlers {
     }
 
     notifyServerInfoError(stanza: XmppElement): void {
-        if (!this.__isAccountQueryReply(stanza)) {
+        if (!this.__consumeAccountQueryReply(stanza)) {
             return;
         }
-        const error = stanza.getChild("error");
         this.session?.log.warn(
             `server-info query ${stanza.attrs.id ?? ""} failed: ${errorCondition(stanza)}`,
         );
-        this.__accountCompletion(
-            { type: "server-info" },
-            error ? error.toString() : stanza.toString(),
-        );
+        this.__accountCompletion({ type: "server-info" }, errorXml(stanza));
     }
 
     online(): void {
