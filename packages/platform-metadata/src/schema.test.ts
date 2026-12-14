@@ -1,4 +1,4 @@
-import { describe, expect, it, mock, test } from "bun:test";
+import { describe, expect, it, mock } from "bun:test";
 import {
     addPlatformContext,
     addPlatformSchema,
@@ -50,7 +50,7 @@ function runFetch(result: Record<string, unknown>): Promise<unknown> {
 }
 
 describe("metadata responses schema", () => {
-    test("real fetch() output (fully populated) passes validation", async () => {
+    it("real fetch() output (fully populated) passes validation", async () => {
         const produced = await runFetch({
             ogTitle: "Example",
             ogDescription: "a description",
@@ -72,7 +72,7 @@ describe("metadata responses schema", () => {
         expect(validateActivityStreamResponse(produced as any)).toEqual("");
     });
 
-    test("real fetch() output with a schema.org Event passes validation", async () => {
+    it("real fetch() output with a schema.org Event passes validation", async () => {
         const produced = (await runFetch({
             ogTitle: "Event page",
             jsonLD: [
@@ -93,13 +93,13 @@ describe("metadata responses schema", () => {
         expect(validateActivityStreamResponse(produced)).toEqual("");
     });
 
-    test("real fetch() output (sparse scrape) passes validation", async () => {
+    it("real fetch() output (sparse scrape) passes validation", async () => {
         const produced = await runFetch({ ogTitle: "Only a title" });
         // biome-ignore lint/suspicious/noExplicitAny: assertion
         expect(validateActivityStreamResponse(produced as any)).toEqual("");
     });
 
-    test("rejects an unknown field on the page object", () => {
+    it("rejects an unknown field on the page object", () => {
         const msg = {
             "@context": CTX,
             type: "fetch",
@@ -110,7 +110,7 @@ describe("metadata responses schema", () => {
         expect(validateActivityStreamResponse(msg as any)).not.toEqual("");
     });
 
-    test("rejects an invalid actor type", () => {
+    it("rejects an invalid actor type", () => {
         const msg = {
             "@context": CTX,
             type: "fetch",

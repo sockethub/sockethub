@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { beforeEach, describe, expect, it, mock, test } from "bun:test";
+import { beforeEach, describe, expect, it, mock } from "bun:test";
 import type { ASCollection, PlatformSession } from "@sockethub/schemas";
 import type { ActivityStream } from "@sockethub/schemas";
 import {
@@ -161,7 +161,7 @@ describe("buildFeedItem", () => {
         expect(result.id).toEqual("guid-1");
     });
 
-    test("uses epoch timestamp in stable id when pubDate is Unix epoch", () => {
+    it("uses epoch timestamp in stable id when pubDate is Unix epoch", () => {
         const epoch = "1970-01-01T00:00:00.000Z";
         const { link: _link, guid: _guid, ...withoutLinkOrGuid } = baseItem;
         const result = buildFeedItem(
@@ -217,7 +217,7 @@ describe("feed fixture matrix", () => {
     ] as const;
 
     for (const fixture of fixtures) {
-        test(`parses ${fixture.file} through podparse and buildFeedItem`, () => {
+        it(`parses ${fixture.file} through podparse and buildFeedItem`, () => {
             const feed = getPodcastFromFeed(loadFixture(fixture.file));
             expect(feed.episodes).toHaveLength(fixture.expectedCount);
 
@@ -240,7 +240,7 @@ describe("feed fixture matrix", () => {
         });
     }
 
-    test("rejects a collection whose item object has an unknown type", () => {
+    it("rejects a collection whose item object has an unknown type", () => {
         const items = [
             {
                 type: "article",
@@ -258,7 +258,7 @@ describe("feed fixture matrix", () => {
         ).not.toEqual("");
     });
 
-    test("builds atom-like entries without per-entry link via buildFeedItem", () => {
+    it("builds atom-like entries without per-entry link via buildFeedItem", () => {
         const result = buildFeedItem(
             {
                 title: "Atom entry without link",
@@ -282,7 +282,7 @@ describe("buildFeedItem fuzz", () => {
         return values[Math.floor(Math.random() * values.length)];
     }
 
-    test("does not throw on random partial episode shapes", () => {
+    it("does not throw on random partial episode shapes", () => {
         for (let i = 0; i < 200; i++) {
             const partial = {
                 title: randomPick([undefined, "", "Title", "Episode"]),

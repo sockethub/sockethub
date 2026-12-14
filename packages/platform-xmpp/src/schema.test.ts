@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import Ajv from "ajv";
 import { validatePlatformSchema } from "@sockethub/schemas";
 
@@ -22,21 +22,21 @@ function withObject(extra: Record<string, unknown>) {
 }
 
 describe("PlatformSchema.credentials", () => {
-    test("is a valid Sockethub platform schema", () => {
+    it("is a valid Sockethub platform schema", () => {
         expect(validatePlatformSchema(PlatformSchema)).toBe("");
     });
 
-    test("accepts password-only credentials", () => {
+    it("accepts password-only credentials", () => {
         expect(validate(withObject({ password: "hunter2" }))).toBe(true);
     });
 
-    test("rejects credentials without a password", () => {
+    it("rejects credentials without a password", () => {
         expect(validate(base)).toBe(false);
     });
 });
 
 describe("PlatformSchema.messages", () => {
-    test("accepts a MAM history query from the most recent page", () => {
+    it("accepts a MAM history query from the most recent page", () => {
         expect(
             validateMessages({
                 type: "query",
@@ -45,7 +45,7 @@ describe("PlatformSchema.messages", () => {
         ).toBe(true);
     });
 
-    test("accepts a MAM query bounded by an RSM id", () => {
+    it("accepts a MAM query bounded by an RSM id", () => {
         expect(
             validateMessages({
                 type: "query",
@@ -54,7 +54,7 @@ describe("PlatformSchema.messages", () => {
         ).toBe(true);
     });
 
-    test("rejects a MAM query with an unknown field", () => {
+    it("rejects a MAM query with an unknown field", () => {
         expect(
             validateMessages({
                 type: "query",
@@ -63,7 +63,7 @@ describe("PlatformSchema.messages", () => {
         ).toBe(false);
     });
 
-    test("rejects an empty MAM with field", () => {
+    it("rejects an empty MAM with field", () => {
         expect(
             validateMessages({
                 type: "query",
@@ -72,7 +72,7 @@ describe("PlatformSchema.messages", () => {
         ).toBe(false);
     });
 
-    test("rejects a resource-only MAM with field", () => {
+    it("rejects a resource-only MAM with field", () => {
         expect(
             validateMessages({
                 type: "query",
@@ -81,7 +81,7 @@ describe("PlatformSchema.messages", () => {
         ).toBe(false);
     });
 
-    test("rejects a with with a localpart but no domain", () => {
+    it("rejects a with with a localpart but no domain", () => {
         for (const value of ["user@", "user@/nick", "@x"]) {
             expect(
                 validateMessages({
@@ -92,7 +92,7 @@ describe("PlatformSchema.messages", () => {
         }
     });
 
-    test("accepts a peer JID and a MUC occupant filter as with", () => {
+    it("accepts a peer JID and a MUC occupant filter as with", () => {
         expect(
             validateMessages({
                 type: "query",
@@ -107,7 +107,7 @@ describe("PlatformSchema.messages", () => {
         ).toBe(true);
     });
 
-    test("accepts a localpart-less component/gateway JID as with", () => {
+    it("accepts a localpart-less component/gateway JID as with", () => {
         expect(
             validateMessages({
                 type: "query",
@@ -116,7 +116,7 @@ describe("PlatformSchema.messages", () => {
         ).toBe(true);
     });
 
-    test("accepts a MAM query with a correlation queryId", () => {
+    it("accepts a MAM query with a correlation queryId", () => {
         expect(
             validateMessages({
                 type: "query",
@@ -125,7 +125,7 @@ describe("PlatformSchema.messages", () => {
         ).toBe(true);
     });
 
-    test("accepts a join with a history option", () => {
+    it("accepts a join with a history option", () => {
         expect(
             validateMessages({
                 type: "join",
@@ -134,11 +134,11 @@ describe("PlatformSchema.messages", () => {
         ).toBe(true);
     });
 
-    test("accepts a join without options", () => {
+    it("accepts a join without options", () => {
         expect(validateMessages({ type: "join" })).toBe(true);
     });
 
-    test("rejects a join with an unknown field", () => {
+    it("rejects a join with an unknown field", () => {
         expect(
             validateMessages({
                 type: "join",
@@ -146,7 +146,7 @@ describe("PlatformSchema.messages", () => {
             }),
         ).toBe(false);
     });
-    test("accepts a displayed publish", () => {
+    it("accepts a displayed publish", () => {
         expect(
             validateMessages({
                 type: "update",
@@ -155,7 +155,7 @@ describe("PlatformSchema.messages", () => {
         ).toBe(true);
     });
 
-    test("accepts a displayed publish naming a group chat", () => {
+    it("accepts a displayed publish naming a group chat", () => {
         expect(
             validateMessages({
                 type: "update",
@@ -169,13 +169,13 @@ describe("PlatformSchema.messages", () => {
         ).toBe(true);
     });
 
-    test("accepts a displayed catch-up query", () => {
+    it("accepts a displayed catch-up query", () => {
         expect(
             validateMessages({ type: "query", object: { type: "displayed" } }),
         ).toBe(true);
     });
 
-    test("rejects a displayed request with an unknown field", () => {
+    it("rejects a displayed request with an unknown field", () => {
         expect(
             validateMessages({
                 type: "update",
@@ -184,7 +184,7 @@ describe("PlatformSchema.messages", () => {
         ).toBe(false);
     });
 
-    test("accepts a server-info query", () => {
+    it("accepts a server-info query", () => {
         expect(
             validateMessages({ type: "query", object: { type: "server-info" } }),
         ).toBe(true);

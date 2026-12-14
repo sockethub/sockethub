@@ -81,18 +81,18 @@ try {
 
 ### Testing Standards
 - Test files named `*.test.ts` using Bun test framework
-- Use `describe` and `test` (not `it`)
+- Use `describe` and `it` (not `test`); `bun run lint` fails on `test(`
 - Mock external dependencies (Redis, network calls)
 - MUST test error paths, not just happy paths
 
 ```typescript
 // CORRECT pattern
 describe("platform initialization", () => {
-  test("connects successfully with valid credentials", async () => {
+  it("connects successfully with valid credentials", async () => {
     // test implementation
   });
 
-  test("handles connection timeout gracefully", async () => {
+  it("handles connection timeout gracefully", async () => {
     // test error case
   });
 });

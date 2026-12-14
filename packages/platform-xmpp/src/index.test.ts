@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { TLSSocket } from "node:tls";
 import type { EventEmitter } from "node:events";
 import sinon from "sinon";
@@ -258,7 +258,7 @@ describe("setTlsServername", () => {
         return { client: { transports: [Tls, Ws] } as unknown as XmppClientInstance, Tls, Ws };
     };
 
-    test("sets servername to the JID domain on object params, both call paths", () => {
+    it("sets servername to the JID domain on object params, both call paths", () => {
         const { client, Tls } = makeClient();
         setTlsServername(client, "example.org");
         setTlsServername(client, "example.org"); // idempotent
@@ -270,7 +270,7 @@ describe("setTlsServername", () => {
         expect(Tls.prototype.socketParameters("xmpp://1.2.3.4")).toBeUndefined();
     });
 
-    test("updates the servername when a later connection uses a different domain", () => {
+    it("updates the servername when a later connection uses a different domain", () => {
         const { client, Tls } = makeClient();
         setTlsServername(client, "first.example.org");
         setTlsServername(client, "second.example.org");
@@ -281,7 +281,7 @@ describe("setTlsServername", () => {
         });
     });
 
-    test("stops sending servername after an IP-literal domain", () => {
+    it("stops sending servername after an IP-literal domain", () => {
         const { client, Tls } = makeClient();
         setTlsServername(client, "example.org");
         setTlsServername(client, "10.0.0.5");
@@ -291,13 +291,13 @@ describe("setTlsServername", () => {
         });
     });
 
-    test("leaves string params (websocket) untouched", () => {
+    it("leaves string params (websocket) untouched", () => {
         const { client, Ws } = makeClient();
         setTlsServername(client, "example.org");
         expect(Ws.prototype.socketParameters("wss://example.org/ws")).toBe("wss://example.org/ws");
     });
 
-    test("skips IP-literal domains", () => {
+    it("skips IP-literal domains", () => {
         const { client, Tls } = makeClient();
         setTlsServername(client, "10.0.0.5");
         expect(Tls.prototype.socketParameters("xmpps://10.0.0.5")).toEqual({ host: "1.2.3.4", port: 5223 });
@@ -374,7 +374,7 @@ describe("XMPP", () => {
     });
 
     describe("Successful initialization", () => {
-        test("works as intended", (done) => {
+        it("works as intended", (done) => {
             xp.connect(job.connect, credentials as never, () => {
                 sinon.assert.calledOnce(clientFake);
                 expect(xp.__client!.on).toBeDefined();
@@ -606,7 +606,7 @@ describe("XMPP", () => {
     });
 
     describe("Bad initialization", () => {
-        test("returns the existing __client object", (done) => {
+        it("returns the existing __client object", (done) => {
             const dummyClient = {
                 foo: "bar",
                 socket: {
@@ -624,7 +624,7 @@ describe("XMPP", () => {
             });
         });
 
-        test("rejects a non-XMPP server override before creating a client", (done) => {
+        it("rejects a non-XMPP server override before creating a client", (done) => {
             const wsCredentials = {
                 ...credentials,
                 object: { ...credentials.object, server: "ws://127.0.0.1:8080/v-verifier/path?x=1" },
@@ -637,7 +637,7 @@ describe("XMPP", () => {
             });
         });
 
-        test("deletes the __client property on failed connect", (done) => {
+        it("deletes the __client property on failed connect", (done) => {
             clientObjectFake.start = sinon.fake.rejects("foo");
             xp.connect(job.connect, credentials as never, () => {
                 expect(xp.__client).toBeUndefined();
@@ -658,7 +658,7 @@ describe("XMPP", () => {
             processExitStub.restore();
         });
 
-        test("terminates process on TypeError (internal code error)", (done) => {
+        it("terminates process on TypeError (internal code error)", (done) => {
             xp.connect(job.connect, credentials as never, () => {
                 const errorHandler = clientObjectFake.on.getCalls().find(
                     (call: sinon.SinonSpyCall) => call.args[0] === "error",
@@ -683,7 +683,7 @@ describe("XMPP", () => {
             });
         });
 
-        test("terminates process on ReferenceError (internal code error)", (done) => {
+        it("terminates process on ReferenceError (internal code error)", (done) => {
             xp.connect(job.connect, credentials as never, () => {
                 const errorHandler = clientObjectFake.on.getCalls().find(
                     (call: sinon.SinonSpyCall) => call.args[0] === "error",
@@ -700,7 +700,7 @@ describe("XMPP", () => {
             });
         });
 
-        test("does NOT terminate process on network errors (recoverable)", (done) => {
+        it("does NOT terminate process on network errors (recoverable)", (done) => {
             xp.connect(job.connect, credentials as never, () => {
                 const errorHandler = clientObjectFake.on.getCalls().find(
                     (call: sinon.SinonSpyCall) => call.args[0] === "error",
@@ -733,7 +733,7 @@ describe("XMPP", () => {
                 .toBe("failed");
         });
 
-        test("does NOT terminate process on XMPP protocol errors (non-recoverable)", (done) => {
+        it("does NOT terminate process on XMPP protocol errors (non-recoverable)", (done) => {
             xp.connect(job.connect, credentials as never, () => {
                 const errorHandler = clientObjectFake.on.getCalls().find(
                     (call: sinon.SinonSpyCall) => call.args[0] === "error",
@@ -765,7 +765,7 @@ describe("XMPP", () => {
         }
 
         describe("#join", () => {
-            test("calls xmpp.js correctly", (done) => {
+            it("calls xmpp.js correctly", (done) => {
                 expect(xp.__client!.send).toBeInstanceOf(Function);
                 xp.join(job.join as never, () => {
                     sinon.assert.calledOnce(xp.__client!.send as ReturnType<typeof sinon.fake>);
@@ -831,7 +831,7 @@ describe("XMPP", () => {
                 expect(xp.__knownRooms.has(room)).toBeFalse();
             });
 
-            test("suppresses discussion history when object.history is false", (done) => {
+            it("suppresses discussion history when object.history is false", (done) => {
                 xp.join(
                     { ...job.join, object: { type: "join", history: false } } as never,
                     () => {
@@ -844,7 +844,7 @@ describe("XMPP", () => {
                 confirm();
             });
 
-            test("does not request history by default", (done) => {
+            it("does not request history by default", (done) => {
                 xp.join({ ...job.join, object: { type: "join" } } as never, () => {
                     sinon.assert.neverCalledWith(xmlFake, "history");
                     done();
@@ -854,7 +854,7 @@ describe("XMPP", () => {
         });
 
         describe("#leave", () => {
-            test("calls xmpp.js correctly", (done) => {
+            it("calls xmpp.js correctly", (done) => {
                 expect(xp.__client).toBeDefined();
                 expect(xp.__client!.send).toBeInstanceOf(Function);
                 xp.leave(job.leave as never, () => {
@@ -868,7 +868,7 @@ describe("XMPP", () => {
                 });
             });
 
-            test("removes room bare JID from __knownRooms but keeps __mucRooms", (done) => {
+            it("removes room bare JID from __knownRooms but keeps __mucRooms", (done) => {
                 xp.__knownRooms.add("partyroom@jabber.net");
                 xp.__mucRooms.add("partyroom@jabber.net");
                 xp.leave(job.leave as never, () => {
@@ -878,7 +878,7 @@ describe("XMPP", () => {
                 });
             });
 
-            test("strips resource from target JID before sending unavailable presence", (done) => {
+            it("strips resource from target JID before sending unavailable presence", (done) => {
                 const jobWithResource = {
                     ...job.leave,
                     target: { type: "room", id: "partyroom@jabber.net/someroom" },
@@ -896,7 +896,7 @@ describe("XMPP", () => {
         });
 
         describe("#send", () => {
-            test("calls xmpp.js correctly", (done) => {
+            it("calls xmpp.js correctly", (done) => {
                 expect(xp.__client).toBeDefined();
                 expect(xp.__client!.send).toBeInstanceOf(Function);
                 xp.send(job.send.chat as never, () => {
@@ -920,7 +920,7 @@ describe("XMPP", () => {
                 });
             });
 
-            test("calls xmpp.js correctly for a groupchat", (done) => {
+            it("calls xmpp.js correctly for a groupchat", (done) => {
                 xp.send(job.send.groupchat as never, () => {
                     sinon.assert.calledOnce(xp.__client!.send as ReturnType<typeof sinon.fake>);
                     expect(xmlFake.getCall(0).args).toEqual([
@@ -942,7 +942,7 @@ describe("XMPP", () => {
                 });
             });
 
-            test("calls xmpp.js correctly for a message correction", (done) => {
+            it("calls xmpp.js correctly for a message correction", (done) => {
                 xp.send(job.send.correction as never, () => {
                     sinon.assert.calledOnce(xp.__client!.send as ReturnType<typeof sinon.fake>);
                     expect(xmlFake.getCall(0).args).toEqual([
@@ -973,7 +973,7 @@ describe("XMPP", () => {
         });
 
         describe("#update", () => {
-            test("calls xml() correctly for available", (done) => {
+            it("calls xml() correctly for available", (done) => {
                 xp.update(job.update.presenceOnline as never, () => {
                     sinon.assert.calledOnce(xp.__client!.send as ReturnType<typeof sinon.fake>);
                     expect(xmlFake.getCall(1).args).toEqual([
@@ -986,7 +986,7 @@ describe("XMPP", () => {
                     done();
                 });
             });
-            test("calls xml() correctly for unavailable", (done) => {
+            it("calls xml() correctly for unavailable", (done) => {
                 xp.update(job.update.presenceUnavailable as never, () => {
                     sinon.assert.calledOnce(xp.__client!.send as ReturnType<typeof sinon.fake>);
                     expect(xmlFake.getCall(1).args).toEqual([
@@ -999,7 +999,7 @@ describe("XMPP", () => {
                     done();
                 });
             });
-            test("calls xml() correctly for offline", (done) => {
+            it("calls xml() correctly for offline", (done) => {
                 xp.update(job.update.presenceOffline as never, () => {
                     sinon.assert.calledOnce(xp.__client!.send as ReturnType<typeof sinon.fake>);
                     expect(xmlFake.getCall(1).args).toEqual([
@@ -1012,7 +1012,7 @@ describe("XMPP", () => {
                     done();
                 });
             });
-            test("advertises the displayed +notify capability (XEP-0115)", (done) => {
+            it("advertises the displayed +notify capability (XEP-0115)", (done) => {
                 xp.update(job.update.presenceOnline as never, () => {
                     const capsCall = xmlFake
                         .getCalls()
@@ -1051,7 +1051,7 @@ describe("XMPP", () => {
                 return { instance, send, done: sinon.fake(), iqCallee };
             }
 
-            test("publishes via pubsub with publish-options and registers the job", () => {
+            it("publishes via pubsub with publish-options and registers the job", () => {
                 const { instance, send, done } = setup();
                 instance.update(
                     {
@@ -1106,7 +1106,7 @@ describe("XMPP", () => {
                 expect(done.called).toBe(false);
             });
 
-            test("publishes a room target under the bare room JID even when it names an occupant", () => {
+            it("publishes a room target under the bare room JID even when it names an occupant", () => {
                 const { instance, send, done } = setup();
                 // The room is known, so an occupant JID on a `person` target
                 // would be a private message; on a `room` target it must not
@@ -1132,7 +1132,7 @@ describe("XMPP", () => {
                 expect(sid.attrs?.by).toEqual("partyroom@jabber.net");
             });
 
-            test("uses the own bare JID as `by` for a 1:1 target", () => {
+            it("uses the own bare JID as `by` for a 1:1 target", () => {
                 const { instance, send, done } = setup();
                 instance.update(
                     {
@@ -1161,7 +1161,7 @@ describe("XMPP", () => {
                 expect(sid.attrs?.by).toEqual(actor.id);
             });
 
-            test("rejects a publish without object.publishOptions", () => {
+            it("rejects a publish without object.publishOptions", () => {
                 const { instance, send, done } = setup();
                 instance.update(
                     {
@@ -1179,7 +1179,7 @@ describe("XMPP", () => {
                 expect(instance.__displayedPublishes.size).toEqual(0);
             });
 
-            test("rejects a publish without a stanzaId", () => {
+            it("rejects a publish without a stanzaId", () => {
                 const { instance, send, done } = setup();
                 instance.update(
                     {
@@ -1193,7 +1193,7 @@ describe("XMPP", () => {
                 expect(String(done.getCall(0).args[0])).toContain("stanzaId");
             });
 
-            test("rejects a publish without a target JID", () => {
+            it("rejects a publish without a target JID", () => {
                 const { instance, send, done } = setup();
                 instance.update(
                     {
@@ -1213,7 +1213,7 @@ describe("XMPP", () => {
                 );
             });
 
-            test("keeps the full occupant JID (with the account as `by`) for a MUC private message", () => {
+            it("keeps the full occupant JID (with the account as `by`) for a MUC private message", () => {
                 const { instance, send, done } = setup();
                 instance.__mucRooms.add("room@conf.example.org");
                 instance.update(
@@ -1240,7 +1240,7 @@ describe("XMPP", () => {
                 expect(sid.attrs?.by).toEqual(actor.id);
             });
 
-            test("refuses an object.room that is not the target's room", () => {
+            it("refuses an object.room that is not the target's room", () => {
                 for (const id of ["friend@example.org/phone", "other@conf.example.org/alice"]) {
                     const { instance, send, done } = setup();
                     instance.update(
@@ -1261,7 +1261,7 @@ describe("XMPP", () => {
                 }
             });
 
-            test("keeps the full JID when the client names the room via object.room", () => {
+            it("keeps the full JID when the client names the room via object.room", () => {
                 const { instance, send, done } = setup();
                 // No room joined in this session: the explicit `room` is the
                 // only signal, and it must keep the full occupant JID.
@@ -1286,7 +1286,7 @@ describe("XMPP", () => {
                 expect(item.attrs?.id).toEqual("room@conf.example.org/alice");
             });
 
-            test("keeps a MUC private message's full JID after a reconnect", () => {
+            it("keeps a MUC private message's full JID after a reconnect", () => {
                 const { instance, send, done } = setup();
                 instance.__mucRooms.add("room@conf.example.org");
                 // A reconnect tears the connection down (cleanup) but keeps the
@@ -1321,7 +1321,7 @@ describe("XMPP", () => {
                 expect(item.attrs?.id).toEqual("room@conf.example.org/alice");
             });
 
-            test("uses the bare JID for a resource-qualified ordinary contact", () => {
+            it("uses the bare JID for a resource-qualified ordinary contact", () => {
                 const { instance, send, done } = setup();
                 // A contact with a resource is not a group-chat private message.
                 instance.update(
@@ -1344,7 +1344,7 @@ describe("XMPP", () => {
                 expect(item.attrs?.id).toEqual("friend@example.org");
             });
 
-            test("fails the job and clears the entry when the send rejects", async () => {
+            it("fails the job and clears the entry when the send rejects", async () => {
                 const { instance, done } = setup(
                     sinon.fake.rejects(new Error("boom")),
                 );
@@ -1366,7 +1366,7 @@ describe("XMPP", () => {
                 expect(instance.__displayedPublishes.size).toEqual(0);
             });
 
-            test("times out a publish the server never answers", () => {
+            it("times out a publish the server never answers", () => {
                 const clock = sinon.useFakeTimers();
                 try {
                     const { instance, done } = setup();
@@ -1394,7 +1394,7 @@ describe("XMPP", () => {
                 }
             });
 
-            test("settles in-flight publishes on cleanup", () => {
+            it("settles in-flight publishes on cleanup", () => {
                 const { instance, done } = setup();
                 instance.update(
                     {
@@ -1417,7 +1417,7 @@ describe("XMPP", () => {
                 expect(instance.__displayedPublishes.size).toEqual(0);
             });
 
-            test("does not settle a publish twice when a send error follows cleanup", async () => {
+            it("does not settle a publish twice when a send error follows cleanup", async () => {
                 let rejectSend: ((err: unknown) => void) | undefined;
                 const send = sinon.fake(
                     () =>
@@ -1445,7 +1445,7 @@ describe("XMPP", () => {
                 sinon.assert.calledOnce(done);
             });
 
-            test("__discoInfoPayload mirrors the request node and advertises the caps", () => {
+            it("__discoInfoPayload mirrors the request node and advertises the caps", () => {
                 const { instance } = setup();
                 // No node in the request => none in the response (XEP-0030 §3.1).
                 const bare =
@@ -1473,7 +1473,7 @@ describe("XMPP", () => {
                 expect(vars).toContain("http://jabber.org/protocol/disco#info");
             });
 
-            test("registers the disco#info callee and rejects unknown nodes", () => {
+            it("registers the disco#info callee and rejects unknown nodes", () => {
                 const { instance, iqCallee } = setup();
                 instance.__registerDiscoInfo();
                 const getCall = (
@@ -1508,7 +1508,7 @@ describe("XMPP", () => {
         });
 
         describe("#request-friend", () => {
-            test("calls xmpp.js correctly", (done) => {
+            it("calls xmpp.js correctly", (done) => {
                 xp["request-friend"](job["request-friend"] as never, () => {
                     sinon.assert.calledOnce(xp.__client!.send as ReturnType<typeof sinon.fake>);
                     expect(xmlFake.getCall(0).args).toEqual([
@@ -1524,7 +1524,7 @@ describe("XMPP", () => {
         });
 
         describe("#remove-friend", () => {
-            test("calls xmpp.js correctly", (done) => {
+            it("calls xmpp.js correctly", (done) => {
                 xp["remove-friend"](job["remove-friend"] as never, () => {
                     sinon.assert.calledOnce(xp.__client!.send as ReturnType<typeof sinon.fake>);
                     expect(xmlFake.getCall(0).args).toEqual([
@@ -1540,7 +1540,7 @@ describe("XMPP", () => {
         });
 
         describe("#make-friend", () => {
-            test("calls xmpp.js correctly", (done) => {
+            it("calls xmpp.js correctly", (done) => {
                 xp["make-friend"](job["make-friend"] as never, () => {
                     sinon.assert.calledOnce(xp.__client!.send as ReturnType<typeof sinon.fake>);
                     expect(xmlFake.getCall(0).args).toEqual([
@@ -1566,7 +1566,7 @@ describe("XMPP", () => {
                 });
             });
 
-            test("calls xmpp.js correctly for attendance query", (done) => {
+            it("calls xmpp.js correctly for attendance query", (done) => {
                 xp.query(job.query as never, () => {
                     sinon.assert.calledOnce(xp.__client!.send as ReturnType<typeof sinon.fake>);
                     expect(xmlFake.getCall(0).args).toEqual([
@@ -1583,7 +1583,7 @@ describe("XMPP", () => {
                 });
             });
 
-            test("calls xmpp.js correctly for room-info query", (done) => {
+            it("calls xmpp.js correctly for room-info query", (done) => {
                 xp.query(job.queryRoomInfo as never, () => {
                     sinon.assert.calledOnce(xp.__client!.send as ReturnType<typeof sinon.fake>);
                     expect(xmlFake.getCall(0).args).toEqual([
@@ -1599,7 +1599,7 @@ describe("XMPP", () => {
                 });
             });
 
-            test("calls xmpp.js correctly for a server-info query", (done) => {
+            it("calls xmpp.js correctly for a server-info query", (done) => {
                 xp.query(job.queryServerInfo as never, () => {
                     sinon.assert.calledOnce(xp.__client!.send as ReturnType<typeof sinon.fake>);
                     expect(xmlFake.getCall(0).args).toEqual([
@@ -1614,7 +1614,7 @@ describe("XMPP", () => {
                 });
             });
 
-            test("calls xmpp.js correctly for a displayed catch-up query", (done) => {
+            it("calls xmpp.js correctly for a displayed catch-up query", (done) => {
                 xp.query(job.queryDisplayed as never, () => {
                     sinon.assert.calledOnce(xp.__client!.send as ReturnType<typeof sinon.fake>);
                     expect(xmlFake.getCall(0).args).toEqual([
@@ -1639,7 +1639,7 @@ describe("XMPP", () => {
             ];
 
             for (const [objectType, queryJob] of accountQueries) {
-                test(`clears the in-flight ${objectType} query when the send fails`, async () => {
+                it(`clears the in-flight ${objectType} query when the send fails`, async () => {
                     xp.__client!.send = sinon.fake.rejects(
                         new Error("boom"),
                     ) as never;
@@ -1650,7 +1650,7 @@ describe("XMPP", () => {
                     expect(xp.__accountQueries.size).toEqual(0);
                 });
 
-                test(`times out a ${objectType} query the server never answers`, () => {
+                it(`times out a ${objectType} query the server never answers`, () => {
                     const clock = sinon.useFakeTimers();
                     try {
                         xp.query(queryJob as never, () => {});
@@ -1676,7 +1676,7 @@ describe("XMPP", () => {
                 });
             }
 
-            test("cleanup drops the in-flight account queries", async () => {
+            it("cleanup drops the in-flight account queries", async () => {
                 await new Promise<void>((resolve) =>
                     xp.query(job.queryServerInfo as never, () => resolve()),
                 );
@@ -1706,7 +1706,7 @@ describe("XMPP", () => {
                 });
             }
 
-            test("a room query is addressed to the room with max and before", async () => {
+            it("a room query is addressed to the room with max and before", async () => {
                 const { instance, send } = setup();
                 await runQuery(instance, job.queryMam);
 
@@ -1729,7 +1729,7 @@ describe("XMPP", () => {
                 expect(child(set, "before").children).toEqual(["arch-xyz"]);
             });
 
-            test("records the client correlation queryId", async () => {
+            it("records the client correlation queryId", async () => {
                 const { instance, send } = setup();
                 await runQuery(instance, {
                     actor,
@@ -1742,7 +1742,7 @@ describe("XMPP", () => {
                 expect(entry?.queryId).toEqual("tok-9");
             });
 
-            test("stores the archive lowercased and keeps the IQ address as given", async () => {
+            it("stores the archive lowercased and keeps the IQ address as given", async () => {
                 const { instance, send } = setup();
                 await runQuery(instance, {
                     actor,
@@ -1756,7 +1756,7 @@ describe("XMPP", () => {
                 expect(entry?.archive).toEqual("partyroom@jabber.net");
             });
 
-            test("an unanswered query times out, is removed, and emits an error completion", async () => {
+            it("an unanswered query times out, is removed, and emits an error completion", async () => {
                 const clock = sinon.useFakeTimers();
                 try {
                     const { instance } = setup();
@@ -1790,7 +1790,7 @@ describe("XMPP", () => {
                 }
             });
 
-            test("a result re-arms the idle timeout so a slow page is not cut off", async () => {
+            it("a result re-arms the idle timeout so a slow page is not cut off", async () => {
                 const clock = sinon.useFakeTimers();
                 try {
                     const { instance, send } = setup();
@@ -1821,7 +1821,7 @@ describe("XMPP", () => {
                 }
             });
 
-            test("the latest-page query emits an empty before element", async () => {
+            it("the latest-page query emits an empty before element", async () => {
                 const { instance, send } = setup();
                 await runQuery(instance, job.queryMamLatest);
                 const iq = send.getCall(0).args[0] as FakeElement;
@@ -1829,7 +1829,7 @@ describe("XMPP", () => {
                 expect(child(set, "before").children).toEqual([]);
             });
 
-            test("a 1:1 query targets the own archive and filters by with", async () => {
+            it("a 1:1 query targets the own archive and filters by with", async () => {
                 const { instance, send } = setup();
                 await runQuery(instance, job.queryMamPerson);
 
@@ -1857,7 +1857,7 @@ describe("XMPP", () => {
                 ).toEqual(["mrfoobar@jabber.net"]);
             });
 
-            test("a conflicting `with` selects the peer conversation", async () => {
+            it("a conflicting `with` selects the peer conversation", async () => {
                 const { instance, send } = setup();
                 await runQuery(instance, {
                     actor,
@@ -1888,7 +1888,7 @@ describe("XMPP", () => {
                 expect(entry?.archive).toEqual(actor.id);
             });
 
-            test("a room target with a resource is addressed to the bare room", async () => {
+            it("a room target with a resource is addressed to the bare room", async () => {
                 const { instance, send } = setup();
                 await runQuery(instance, {
                     actor,
@@ -1907,7 +1907,7 @@ describe("XMPP", () => {
                 expect(entry?.archive).toEqual("partyroom@jabber.net");
             });
 
-            test("a room occupant `with` is passed through unchanged", async () => {
+            it("a room occupant `with` is passed through unchanged", async () => {
                 const { instance, send } = setup();
                 await runQuery(instance, {
                     actor,
@@ -1930,7 +1930,7 @@ describe("XMPP", () => {
                 ).toEqual(["partyroom@jabber.net/ms tut"]);
             });
 
-            test("rejects a MAM query with no room JID", async () => {
+            it("rejects a MAM query with no room JID", async () => {
                 const { instance, send } = setup();
 
                 let error: unknown;
@@ -1953,7 +1953,7 @@ describe("XMPP", () => {
                 expect(instance.__mamQueries.size).toEqual(0);
             });
 
-            test("a query with no target or with records no conversation", async () => {
+            it("a query with no target or with records no conversation", async () => {
                 const { instance, send } = setup();
                 await runQuery(instance, { actor, object: { type: "mam" } });
 
@@ -1965,7 +1965,7 @@ describe("XMPP", () => {
                 expect(entry?.archive).toEqual(actor.id);
             });
 
-            test("a rejected send reports the error and clears the query", async () => {
+            it("a rejected send reports the error and clears the query", async () => {
                 const send = sinon.fake.rejects(new Error("socket down"));
                 const { instance } = setup(send);
 
@@ -1983,7 +1983,7 @@ describe("XMPP", () => {
         });
 
         describe("#disconnect", () => {
-            test("calls cleanup", (done) => {
+            it("calls cleanup", (done) => {
                 let cleanupCalled = false;
                 xp.cleanup = (done) => {
                     cleanupCalled = true;
@@ -1997,7 +1997,7 @@ describe("XMPP", () => {
         });
 
         describe("#cleanup", () => {
-            test("calls client.stop", (done) => {
+            it("calls client.stop", (done) => {
                 expect(xp.isInitialized()).toEqual(true);
                 xp.__knownRooms.add("partyroom@jabber.net");
                 const clientBeforeCleanup = xp.__client;
@@ -2013,7 +2013,7 @@ describe("XMPP", () => {
                 });
             });
 
-            test("keeps the rooms ever joined so a MUC private message survives a reconnect", (done) => {
+            it("keeps the rooms ever joined so a MUC private message survives a reconnect", (done) => {
                 // `__mucRooms` is account-scoped, not connection-scoped: a
                 // caught-up marker for a private message must keep its full
                 // occupant JID after a reconnect, before the client rejoins.
@@ -2026,7 +2026,7 @@ describe("XMPP", () => {
         });
 
         describe("#join (MUC stanza)", () => {
-            test("creates correct MUC presence stanza with namespace", (done) => {
+            it("creates correct MUC presence stanza with namespace", (done) => {
                 const joinJob = {
                     actor: {
                         id: "testingham@jabber.net",
