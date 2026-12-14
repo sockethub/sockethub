@@ -1002,7 +1002,7 @@ export class IncomingHandlers {
         }
         const condition = errorCondition(stanza);
         this.session?.log.warn(
-            `displayed catch-up ${stanza.attrs.id ?? ""} failed: ${condition}`,
+            `displayed catch-up ${stanza.attrs.id ?? ""} for ${this.session?.__bareJid ?? "(unknown account)"} failed: ${condition}`,
         );
         this.__accountCompletion({ type: "displayed" }, errorXml(stanza));
     }
@@ -1069,7 +1069,7 @@ export class IncomingHandlers {
         }
         if (stanza.attrs.type === "error") {
             session.log.warn(
-                `displayed publish ${stanza.attrs.id ?? ""} failed: ${errorCondition(stanza)}`,
+                `displayed publish ${stanza.attrs.id ?? ""} for ${session.__bareJid ?? "(unknown account)"} failed: ${errorCondition(stanza)}`,
             );
             entry.settle(errorXml(stanza));
         } else {
@@ -1108,7 +1108,7 @@ export class IncomingHandlers {
             return;
         }
         this.session?.log.warn(
-            `server-info query ${stanza.attrs.id ?? ""} failed: ${errorCondition(stanza)}`,
+            `server-info query ${stanza.attrs.id ?? ""} for ${this.session?.__bareJid ?? "(unknown account)"} failed: ${errorCondition(stanza)}`,
         );
         this.__accountCompletion({ type: "server-info" }, errorXml(stanza));
     }

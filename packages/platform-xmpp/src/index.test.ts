@@ -192,6 +192,57 @@ const job = {
     },
 };
 
+/** A stanza built by {@link fakeXmlPlatform}'s `__xml`, as a plain object. */
+interface FakeElement {
+    name: string;
+    attrs?: Record<string, string | undefined>;
+    children: Array<FakeElement | string>;
+}
+
+function child(element: FakeElement, name: string): FakeElement {
+    const found = element.children.find(
+        (c): c is FakeElement => typeof c !== "string" && c.name === name,
+    );
+    if (!found) {
+        throw new Error(`no <${name}> child`);
+    }
+    return found;
+}
+
+/**
+ * A platform for `actor` whose `__xml` builds plain {@link FakeElement}s, so a
+ * test can walk the stanzas it sends. The caller attaches a fake `__client`.
+ */
+function fakeXmlPlatform(): XMPP {
+    const xmlFake = sinon.fake(
+        (
+            name: string,
+            attrs?: Record<string, string | undefined>,
+            ...children: unknown[]
+        ) => ({ name, attrs, children }) as unknown as FakeElement,
+    );
+
+    class TestXMPP extends XMPP {
+        protected createXml(): void {
+            this.__xml = xmlFake as unknown as typeof this.__xml;
+        }
+    }
+
+    const instance = new TestXMPP({
+        id: actor.id,
+        log: {
+            debug: sinon.fake(),
+            error: sinon.fake(),
+            warn: sinon.fake(),
+            info: sinon.fake(),
+        },
+        sendToClient: sinon.fake(),
+        updateActor: sinon.fake.resolves(),
+    });
+    instance.__bareJid = actor.id;
+    return instance;
+}
+
 describe("setTlsServername", () => {
     const makeClient = () => {
         class Tls {
@@ -369,6 +420,48 @@ describe("XMPP", () => {
                 expect(call?.args[0].type).toEqual("connect");
                 expect(call?.args[0].object.type).toEqual("connect");
                 expect(call?.args[0].actor.id).toEqual("testingham@jabber.net");
+                done();
+            });
+        });
+
+        it("settles pending displayed and account IQs when a fresh session comes online", (done) => {
+            xp.connect(job.connect, credentials as never, async () => {
+                const online = clientObjectFake.on
+                    .getCalls()
+                    .find((c) => c.args[0] === "online")!.args[1];
+                online({ toString: () => "testingham@jabber.net/one" });
+
+                await new Promise<void>((resolve) =>
+                    xp.query(job.queryServerInfo as never, () => resolve()),
+                );
+                const publishDone = sinon.fake();
+                xp.update(
+                    {
+                        actor,
+                        target: { id: "mrfoobar@jabber.net", type: "person" },
+                        object: {
+                            type: "displayed",
+                            stanzaId: "sid-reconnect",
+                            publishOptions: true,
+                        },
+                    } as never,
+                    publishDone,
+                );
+                expect(xp.__accountQueries.size).toEqual(1);
+                expect(xp.__displayedPublishes.size).toEqual(1);
+
+                // A new session: replies to the old one's IQs can't arrive.
+                online({ toString: () => "testingham@jabber.net/two" });
+                expect(xp.__accountQueries.size).toEqual(0);
+                expect(xp.__displayedPublishes.size).toEqual(0);
+                sinon.assert.calledOnceWithExactly(publishDone, "disconnected");
+                const sent = xp.sendToClient as ReturnType<typeof sinon.fake>;
+                const completion = sent
+                    .getCalls()
+                    .find((c) => c.args[0]?.object?.type === "server-info");
+                expect(String(completion?.args[0].error)).toContain(
+                    "interrupted by a reconnect",
+                );
                 done();
             });
         });
@@ -939,23 +1032,6 @@ describe("XMPP", () => {
         });
 
         describe("#update (XEP-0490 displayed publish)", () => {
-            interface FakeElement {
-                name: string;
-                attrs?: Record<string, string | undefined>;
-                children: Array<FakeElement | string>;
-            }
-
-            function child(element: FakeElement, name: string): FakeElement {
-                const found = element.children.find(
-                    (c): c is FakeElement =>
-                        typeof c !== "string" && c.name === name,
-                );
-                if (!found) {
-                    throw new Error(`no <${name}> child`);
-                }
-                return found;
-            }
-
             function fields(element: FakeElement): FakeElement[] {
                 return element.children.filter(
                     (c): c is FakeElement =>
@@ -964,33 +1040,8 @@ describe("XMPP", () => {
             }
 
             function setup(send = sinon.fake.resolves()) {
-                const xmlFake = sinon.fake(
-                    (
-                        name: string,
-                        attrs?: Record<string, string | undefined>,
-                        ...children: unknown[]
-                    ) => ({ name, attrs, children }) as unknown as FakeElement,
-                );
-
-                class TestXMPP extends XMPP {
-                    protected createXml(): void {
-                        this.__xml = xmlFake as unknown as typeof this.__xml;
-                    }
-                }
-
-                const instance = new TestXMPP({
-                    id: actor.id,
-                    log: {
-                        debug: sinon.fake(),
-                        error: sinon.fake(),
-                        warn: sinon.fake(),
-                        info: sinon.fake(),
-                    },
-                    sendToClient: sinon.fake(),
-                    updateActor: sinon.fake.resolves(),
-                });
-                instance.__bareJid = actor.id;
-                const iqCallee = { get: sinon.fake(), set: sinon.fake() };
+                const instance = fakeXmlPlatform();
+                const iqCallee = { get: sinon.fake() };
                 instance.__client = {
                     send,
                     stop: sinon.fake(),
@@ -1053,6 +1104,32 @@ describe("XMPP", () => {
 
                 expect(instance.__displayedPublishes.size).toEqual(1);
                 expect(done.called).toBe(false);
+            });
+
+            test("publishes a room target under the bare room JID even when it names an occupant", () => {
+                const { instance, send, done } = setup();
+                // The room is known, so an occupant JID on a `person` target
+                // would be a private message; on a `room` target it must not
+                // become one, or it would overwrite that private marker.
+                instance.__mucRooms.add("partyroom@jabber.net");
+                instance.update(
+                    {
+                        actor,
+                        target: { id: "partyroom@jabber.net/alice", type: "room" },
+                        object: {
+                            type: "displayed",
+                            stanzaId: "sid-room",
+                            publishOptions: true,
+                        },
+                    } as never,
+                    done,
+                );
+
+                const iq = send.getCall(0).args[0] as FakeElement;
+                const item = child(child(child(iq, "pubsub"), "publish"), "item");
+                expect(item.attrs?.id).toEqual("partyroom@jabber.net");
+                const sid = child(child(item, "displayed"), "stanza-id");
+                expect(sid.attrs?.by).toEqual("partyroom@jabber.net");
             });
 
             test("uses the own bare JID as `by` for a 1:1 target", () => {
@@ -1226,7 +1303,7 @@ describe("XMPP", () => {
                     send,
                     stop: sinon.fake(),
                     removeAllListeners: sinon.fake(),
-                    iqCallee: { get: sinon.fake(), set: sinon.fake() },
+                    iqCallee: { get: sinon.fake() },
                 } as unknown as XmppClientInstance;
                 instance.update(
                     {
@@ -1612,50 +1689,8 @@ describe("XMPP", () => {
         });
 
         describe("#query (MAM)", () => {
-            interface FakeElement {
-                name: string;
-                attrs?: Record<string, string | undefined>;
-                children: Array<FakeElement | string>;
-            }
-
-            function child(element: FakeElement, name: string): FakeElement {
-                const found = element.children.find(
-                    (c): c is FakeElement =>
-                        typeof c !== "string" && c.name === name,
-                );
-                if (!found) {
-                    throw new Error(`no <${name}> child`);
-                }
-                return found;
-            }
-
             function setup(send = sinon.fake.resolves()) {
-                const xmlFake = sinon.fake(
-                    (
-                        name: string,
-                        attrs?: Record<string, string | undefined>,
-                        ...children: unknown[]
-                    ) => ({ name, attrs, children }) as unknown as FakeElement,
-                );
-
-                class TestXMPP extends XMPP {
-                    protected createXml(): void {
-                        this.__xml = xmlFake as unknown as typeof this.__xml;
-                    }
-                }
-
-                const instance = new TestXMPP({
-                    id: actor.id,
-                    log: {
-                        debug: sinon.fake(),
-                        error: sinon.fake(),
-                        warn: sinon.fake(),
-                        info: sinon.fake(),
-                    },
-                    sendToClient: sinon.fake(),
-                    updateActor: sinon.fake.resolves(),
-                });
-                instance.__bareJid = actor.id;
+                const instance = fakeXmlPlatform();
                 // The server-bound full JID, as captured from the `online` event:
                 // the MAM timeout completion must address itself with it.
                 instance.__boundJid = `${actor.id}/home`;

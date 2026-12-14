@@ -39,13 +39,15 @@ export const CAPS_FEATURES: string[] = [
  */
 export function capsVerification(): string {
     const identity = `${CAPS_IDENTITY.category}/${CAPS_IDENTITY.type}//${CAPS_IDENTITY.name}`;
-    const s =
+    const verificationString =
         `${identity}<` +
         [...CAPS_FEATURES]
             .sort()
             .map((feature) => `${feature}<`)
             .join("");
-    return createHash("sha1").update(s, "utf8").digest("base64");
+    return createHash("sha1")
+        .update(verificationString, "utf8")
+        .digest("base64");
 }
 
 export const CAPS_VER = capsVerification();

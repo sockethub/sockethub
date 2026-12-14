@@ -49,13 +49,6 @@ declare module "@xmpp/client" {
                 ctx: XmppIqCalleeContext,
             ) => XmppElement | Promise<XmppElement>,
         ): void;
-        set(
-            namespace: string,
-            name: string,
-            handler: (
-                ctx: XmppIqCalleeContext,
-            ) => XmppElement | Promise<XmppElement>,
-        ): void;
     }
 
     export interface XmppClientInstance {
