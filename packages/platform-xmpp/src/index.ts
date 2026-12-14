@@ -76,7 +76,7 @@ import type {
     XmppMamQueryObject,
     XmppPlatformSession,
 } from "./types.js";
-import { utils } from "./utils.js";
+import { bareJidKey, utils } from "./utils.js";
 
 export type {
     XmppAccountQuery,
@@ -600,6 +600,9 @@ export default class XMPP implements PersistentPlatformInterface {
             return;
         }
         const roomJid = (job.target?.id ?? "").split("/")[0];
+        // A room reflects its canonical bare JID, which may differ in case
+        // from the address the client sent.
+        const roomKey = bareJidKey(roomJid);
         this.log.debug(
             `sending join from ${job.actor.id} to ` +
                 `${roomJid}/${job.actor.name}`,
@@ -625,7 +628,7 @@ export default class XMPP implements PersistentPlatformInterface {
             ),
         );
 
-        if (this.__pendingJoins.has(roomJid)) {
+        if (this.__pendingJoins.has(roomKey)) {
             done(new Error("Join already pending"));
             return;
         }
@@ -633,12 +636,12 @@ export default class XMPP implements PersistentPlatformInterface {
         const client = this.__client;
         const error = await new Promise<Error | undefined>((resolve) => {
             const finish = (error?: Error) => {
-                if (this.__pendingJoins.get(roomJid) !== finish) return;
+                if (this.__pendingJoins.get(roomKey) !== finish) return;
                 clearTimeout(timer);
-                this.__pendingJoins.delete(roomJid);
+                this.__pendingJoins.delete(roomKey);
                 if (!error) {
-                    this.__knownRooms.add(roomJid);
-                    this.__mucRooms.add(roomJid.toLowerCase());
+                    this.__knownRooms.add(roomKey);
+                    this.__mucRooms.add(roomKey);
                 }
                 resolve(error);
             };
@@ -646,7 +649,7 @@ export default class XMPP implements PersistentPlatformInterface {
                 () => finish(new Error(`Join timed out for ${roomJid}`)),
                 10000,
             );
-            this.__pendingJoins.set(roomJid, finish);
+            this.__pendingJoins.set(roomKey, finish);
             client.send(presence).catch((err: unknown) => finish(toError(err)));
         });
         if (error) done(error);
@@ -679,7 +682,7 @@ export default class XMPP implements PersistentPlatformInterface {
                 }),
             )
             .then(() => {
-                this.__knownRooms.delete(roomJid);
+                this.__knownRooms.delete(bareJidKey(roomJid));
                 done();
             })
             .catch((err: unknown) => done(toError(err)));

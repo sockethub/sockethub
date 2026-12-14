@@ -33,6 +33,15 @@ const INVALID_SERVER =
     "xmpp credentials.object.server must be a host name, or an xmpp:// or xmpps:// URI without a path";
 
 /**
+ * Key for a bare JID. RFC 7622 treats the localpart and domain as
+ * case-insensitive, and a server often reflects them in a canonical case
+ * that differs from the JID a client sent.
+ */
+export function bareJidKey(jid: string): string {
+    return jid.split("/")[0].toLowerCase();
+}
+
+/**
  * Turn the client-supplied `server` override into either a bare host (left to
  * SRV discovery) or an explicit `xmpp://` / `xmpps://` service URI.
  */
