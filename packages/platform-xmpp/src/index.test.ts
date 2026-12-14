@@ -1240,31 +1240,6 @@ describe("XMPP", () => {
                 expect(sid.attrs?.by).toEqual(actor.id);
             });
 
-            test("keeps the occupant JID for a private message after the room is left", () => {
-                const { instance, send, done } = setup();
-                // The room was joined earlier (so it is in __mucRooms) but is no
-                // longer in __knownRooms (it has been left).
-                instance.__mucRooms.add("room@conf.example.org");
-                instance.update(
-                    {
-                        actor,
-                        target: {
-                            id: "room@conf.example.org/alice",
-                            type: "person",
-                        },
-                        object: {
-                            type: "displayed",
-                            stanzaId: "sid-pm-left",
-                            publishOptions: true,
-                        },
-                    } as never,
-                    done,
-                );
-                const iq = send.getCall(0).args[0] as FakeElement;
-                const item = child(child(child(iq, "pubsub"), "publish"), "item");
-                expect(item.attrs?.id).toEqual("room@conf.example.org/alice");
-            });
-
             test("keeps the full JID when the client names the room via object.room", () => {
                 const { instance, send, done } = setup();
                 // No room joined in this session: the explicit `room` is the

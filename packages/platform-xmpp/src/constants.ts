@@ -26,6 +26,7 @@ export const PUBSUB_PUBLISH_OPTIONS_FEATURE =
 export const IQ_ID_ROOM_INFO = "room_info_";
 export const IQ_ID_MAM = "mam_";
 export const IQ_ID_ATTENDANCE = "attendance_";
+export const IQ_ID_ROSTER = "roster_";
 export const IQ_ID_DISPLAYED_QUERY = "displayed_query_";
 export const IQ_ID_DISPLAYED_PUBLISH = "displayed_publish_";
 export const IQ_ID_SERVER_INFO = "server_info_";

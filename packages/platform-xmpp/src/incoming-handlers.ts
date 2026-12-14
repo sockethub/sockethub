@@ -12,6 +12,7 @@ import {
     IQ_ID_DISPLAYED_QUERY,
     IQ_ID_MAM,
     IQ_ID_ROOM_INFO,
+    IQ_ID_ROSTER,
     IQ_ID_SERVER_INFO,
     MDS_DISPLAYED_NS,
     PUBSUB_PUBLISH_OPTIONS_FEATURE,
@@ -1155,7 +1156,7 @@ export class IncomingHandlers {
     stanza(stanza: XmppElement): void {
         if (
             stanza.is("iq") &&
-            stanza.attrs.id?.startsWith("roster_") &&
+            stanza.attrs.id?.startsWith(IQ_ID_ROSTER) &&
             (stanza.attrs.type === "result" || stanza.attrs.type === "error")
         ) {
             this.notifyRoster(stanza);

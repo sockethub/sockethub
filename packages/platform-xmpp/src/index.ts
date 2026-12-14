@@ -54,6 +54,7 @@ import {
     IQ_ID_DISPLAYED_QUERY,
     IQ_ID_MAM,
     IQ_ID_ROOM_INFO,
+    IQ_ID_ROSTER,
     IQ_ID_SERVER_INFO,
     MDS_DISPLAYED_NS,
     PUBSUB_NS,
@@ -1027,7 +1028,7 @@ export default class XMPP implements PersistentPlatformInterface {
                 .send(
                     this.__xml(
                         "iq",
-                        { id: `roster_${randomUUID()}`, type: "get" },
+                        { id: `${IQ_ID_ROSTER}${randomUUID()}`, type: "get" },
                         this.__xml("query", { xmlns: "jabber:iq:roster" }),
                     ),
                 )
