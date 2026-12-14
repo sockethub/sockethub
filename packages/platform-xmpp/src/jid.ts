@@ -49,7 +49,9 @@ export function classifyDisplayedChat(
     const byBare = by?.split("/")[0].toLowerCase();
     const roomAssigned =
         byBare !== undefined && byBare === bare && bare !== own;
-    const roomNamed = explicitRoom !== undefined && explicitRoom.length > 0;
+    // A named room counts only when it is this chat's room: a mismatched hint
+    // must not turn an ordinary contact into an occupant.
+    const roomNamed = explicitRoom?.split("/")[0].toLowerCase() === bare;
     const groupChat = roomNamed || roomAssigned || knownRooms.has(bare);
     if (slash >= 0) {
         // A private message in a group chat keeps the full occupant JID; an

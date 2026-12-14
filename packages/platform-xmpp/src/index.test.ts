@@ -1341,6 +1341,7 @@ describe("XMPP", () => {
                 );
                 await new Promise((resolve) => setTimeout(resolve, 0));
                 sinon.assert.calledOnce(done);
+                expect(String(done.getCall(0).args[0])).toContain("boom");
                 expect(instance.__displayedPublishes.size).toEqual(0);
             });
 
@@ -1621,9 +1622,10 @@ describe("XMPP", () => {
                     xp.__client!.send = sinon.fake.rejects(
                         new Error("boom"),
                     ) as never;
-                    await new Promise<void>((resolve) =>
-                        xp.query(queryJob as never, () => resolve()),
+                    const err = await new Promise((resolve) =>
+                        xp.query(queryJob as never, resolve),
                     );
+                    expect(String(err)).toContain("boom");
                     expect(xp.__accountQueries.size).toEqual(0);
                 });
 

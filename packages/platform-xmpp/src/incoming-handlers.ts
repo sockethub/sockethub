@@ -15,6 +15,7 @@ import {
     IQ_ID_ROSTER,
     IQ_ID_SERVER_INFO,
     MDS_DISPLAYED_NS,
+    PUBSUB_EVENT_NS,
     PUBSUB_PUBLISH_OPTIONS_FEATURE,
     STANZA_ID_NS,
 } from "./constants.js";
@@ -101,12 +102,20 @@ function isMamResult(stanza: XmppElement): boolean {
 }
 
 /**
+ * The `<items>` of a `<message>` stanza's PEP event (XEP-0163), if any. The
+ * namespace is required, so another extension's `<event>` is not mistaken for
+ * one and the message is still delivered as chat.
+ */
+function pepEventItems(stanza: XmppElement): XmppElement | undefined {
+    return stanza.getChild("event", PUBSUB_EVENT_NS)?.getChild("items");
+}
+
+/**
  * Whether a `<message>` stanza is an XEP-0490 PEP event for the displayed
  * node `urn:xmpp:mds:displayed:0`.
  */
 function isDisplayedEvent(stanza: XmppElement): boolean {
-    const items = stanza.getChild("event")?.getChild("items");
-    return items?.attrs.node === MDS_DISPLAYED_NS;
+    return pepEventItems(stanza)?.attrs.node === MDS_DISPLAYED_NS;
 }
 
 /**
@@ -1020,9 +1029,7 @@ export class IncomingHandlers {
             );
             return;
         }
-        const entries = parseDisplayedItems(
-            stanza.getChild("event")?.getChild("items"),
-        );
+        const entries = parseDisplayedItems(pepEventItems(stanza));
         const rooms = this.session?.__mucRooms ?? new Set<string>();
         for (const { chat, stanzaId, by } of entries) {
             // A bare room (the room that assigned the stanza-id, or one joined

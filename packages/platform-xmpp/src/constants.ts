@@ -13,6 +13,7 @@ export const STANZA_ID_NS = "urn:xmpp:sid:0";
 
 /** XEP-0060 pubsub namespace (used by the displayed catch-up and publish IQs). */
 export const PUBSUB_NS = "http://jabber.org/protocol/pubsub";
+export const PUBSUB_EVENT_NS = `${PUBSUB_NS}#event`;
 
 /** XEP-0060 publish-options feature; the client must confirm it before publishing (XEP-0490 §7). */
 export const PUBSUB_PUBLISH_OPTIONS_FEATURE =

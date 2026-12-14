@@ -6,7 +6,7 @@ export interface XmppElement {
     getText(): string;
     toString(): string;
     getChild(name: string, xmlns?: string): XmppElement | undefined;
-    getChildren(name: string): XmppElement[];
+    getChildren(name: string, xmlns?: string): XmppElement[];
     getChildText(name: string): string | null;
 }
 
@@ -19,7 +19,7 @@ declare module "@xmpp/client" {
         getText(): string;
         toString(): string;
         getChild(name: string, xmlns?: string): XmppElement | undefined;
-        getChildren(name: string): XmppElement[];
+        getChildren(name: string, xmlns?: string): XmppElement[];
         getChildText(name: string): string | null;
     }
 

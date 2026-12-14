@@ -128,7 +128,9 @@ non-recoverable connection error.
 Whenever the client reconnects after its initial connection — the initial one is
 reported via the `connect` job callback — the platform emits a `connect` activity
 with `object.status` `online`. A client uses it to re-join its rooms and backfill
-what it missed while disconnected (a reconnect drops the room membership).
+what it missed while disconnected (a reconnect drops the room membership). It must
+also send its presence again: until then the new session is unavailable, and the
+server pushes it no live [displayed-state](#displayed-state-xep-0490) changes.
 
 ### Send Message Example
 
