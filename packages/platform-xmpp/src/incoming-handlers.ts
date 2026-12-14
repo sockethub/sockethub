@@ -27,7 +27,7 @@ import type {
     XmppHandlerSession,
     XmppMamQuery,
 } from "./types.js";
-import { utils } from "./utils.js";
+import { bareJidKey, utils } from "./utils.js";
 
 const XMPP_CONTEXT = buildCanonicalContext(PlatformSchema.contextUrl);
 
@@ -255,7 +255,7 @@ export class IncomingHandlers {
 
     presence(stanza: XmppElement): void {
         const bareJid = (stanza.attrs.from ?? "").split("/")[0];
-        const actorType = this.session?.__knownRooms.has(bareJid)
+        const actorType = this.session?.__knownRooms.has(bareJidKey(bareJid))
             ? "room"
             : "person";
         const fromJid = stanza.attrs.from ?? "";
@@ -1171,7 +1171,7 @@ export class IncomingHandlers {
         }
         if (stanza.is("presence") && stanza.attrs.from) {
             const [room, nick] = stanza.attrs.from.split("/");
-            const finish = this.session?.__pendingJoins.get(room);
+            const finish = this.session?.__pendingJoins.get(bareJidKey(room));
             if (finish && stanza.attrs.type === "error") {
                 const condition = stanza
                     .getChild("error")

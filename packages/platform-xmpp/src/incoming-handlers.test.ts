@@ -466,6 +466,17 @@ describe("Incoming handlers", () => {
             );
         });
 
+        it("presence from a joined room is typed as room when only the case differs", () => {
+            session.__knownRooms.add(ROOM_JID);
+            const stanza = parse(
+                `<presence from="Test@Conference.Example.org/Nick" to="me@example.org"/>`,
+            );
+            ih.stanza(stanza);
+            expect((session.sendToClient as ReturnType<typeof sinon.fake>).getCall(0).args[0].actor.type).toEqual(
+                "room",
+            );
+        });
+
         it("strips resource from JID before looking up in __knownRooms", () => {
             session.__knownRooms.add(ROOM_JID);
             const stanza = parse(

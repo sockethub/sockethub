@@ -807,6 +807,47 @@ describe("XMPP", () => {
                 expect([...xp.__knownRooms]).toEqual([room]);
             });
 
+            it("confirms a join when the room reflects a different JID case", async () => {
+                const done = sinon.fake();
+                const joining = xp.join(
+                    { ...job.join, target: { type: "room", id: "PartyRoom@Jabber.net" } } as never,
+                    done,
+                );
+                confirm("partyroom@jabber.net/testing ham");
+                await joining;
+                sinon.assert.calledOnceWithExactly(done);
+                expect([...xp.__knownRooms]).toEqual(["partyroom@jabber.net"]);
+            });
+
+            it("treats a second join of the same room in another case as already pending", async () => {
+                const first = sinon.fake();
+                const joining = xp.join(job.join as never, first);
+                const second = sinon.fake();
+                const duplicate = xp.join(
+                    { ...job.join, target: { type: "room", id: "PartyRoom@Jabber.net" } } as never,
+                    second,
+                );
+                expect(second.firstCall.args[0].message).toBe("Join already pending");
+                confirm();
+                await joining;
+                await duplicate;
+                sinon.assert.calledOnceWithExactly(first);
+            });
+
+            it("reports a room refusal when the error JID differs only by case", async () => {
+                const done = sinon.fake();
+                const joining = xp.join(
+                    { ...job.join, target: { type: "room", id: "PartyRoom@Jabber.net" } } as never,
+                    done,
+                );
+                receive(xml("presence", { from: "partyroom@jabber.net/nick", type: "error" },
+                    xml("error", { type: "cancel" }, xml("conflict", { xmlns: "urn:ietf:params:xml:ns:xmpp-stanzas" }))));
+                await joining;
+                sinon.assert.calledOnce(done);
+                expect(done.firstCall.args[0].message).toBe("conflict");
+                expect(xp.__knownRooms.has("partyroom@jabber.net")).toBeFalse();
+            });
+
             it("reports a room refusal only through the join callback", async () => {
                 const done = sinon.fake();
                 const joining = xp.join(job.join as never, done);
@@ -876,6 +917,17 @@ describe("XMPP", () => {
                     expect(xp.__mucRooms.has("partyroom@jabber.net")).toBeTrue();
                     done();
                 });
+            });
+
+            it("removes the room when the leave target differs only by case", (done) => {
+                xp.__knownRooms.add("partyroom@jabber.net");
+                xp.leave(
+                    { ...job.leave, target: { type: "room", id: "PartyRoom@Jabber.net" } } as never,
+                    () => {
+                        expect(xp.__knownRooms.has("partyroom@jabber.net")).toBeFalse();
+                        done();
+                    },
+                );
             });
 
             it("strips resource from target JID before sending unavailable presence", (done) => {
