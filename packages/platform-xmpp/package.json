@@ -1,7 +1,7 @@
 {
   "name": "@sockethub/platform-xmpp",
   "description": "A sockethub platform module implementing XMPP functionality",
-  "version": "5.0.0-beta.7",
+  "version": "5.0.0-beta.8",
   "private": false,
   "type": "module",
   "author": "Nick Jennings <nick@silverbucket.net>",
@@ -45,8 +45,8 @@
     "doc": "typedoc --options typedoc.json"
   },
   "dependencies": {
-    "@sockethub/schemas": "^3.0.0-beta.7",
-    "@sockethub/util": "^1.0.0-beta.7",
+    "@sockethub/schemas": "^3.0.0-beta.8",
+    "@sockethub/util": "^1.0.0-beta.8",
     "@xmpp/client": "^0.13.6",
     "@xmpp/resolve": "^0.13.3"
   },
@@ -58,13 +58,13 @@
     "typedoc": "^0.28.14"
   },
   "peerDependencies": {
-    "@sockethub/server": "^5.0.0-beta.7"
+    "@sockethub/server": "^5.0.0-beta.8"
   },
   "peerDependenciesMeta": {
     "@sockethub/server": {
       "optional": true
     }
   },
-  "gitHead": "483bff5c43a92b8e17e7dbed00f91adba66e8b6c",
+  "gitHead": "b9b10ad8af0bd69a5ce9ec7e316200dfc21f92d8",
   "types": "./dist/index.d.ts"
 }

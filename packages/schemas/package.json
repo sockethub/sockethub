@@ -1,7 +1,7 @@
 {
   "name": "@sockethub/schemas",
   "description": "JSON schema files for validating Sockethub Activity Streams",
-  "version": "3.0.0-beta.7",
+  "version": "3.0.0-beta.8",
   "type": "module",
   "private": false,
   "author": "Nick Jennings <nick@silverbucket.net>",
@@ -71,6 +71,6 @@
     "ajv-formats": "^2.1.1",
     "ajv-formats-draft2019": "^1.6.1"
   },
-  "gitHead": "483bff5c43a92b8e17e7dbed00f91adba66e8b6c",
+  "gitHead": "b9b10ad8af0bd69a5ce9ec7e316200dfc21f92d8",
   "types": "./dist/index.d.ts"
 }
