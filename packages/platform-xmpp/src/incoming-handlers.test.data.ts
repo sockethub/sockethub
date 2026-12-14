@@ -8,6 +8,14 @@ export interface StanzaMamQuery {
 export interface StanzaSetup {
     /** In-flight MAM queries to register before feeding the stanza. */
     mam?: StanzaMamQuery[];
+    /** Room JIDs to register in `__knownRooms`, so actor/typing matches. */
+    knownRooms?: string[];
+    /**
+     * In-flight account-self queries (`displayed_query_`/`server_info_`) to
+     * register before feeding the stanza. The expected sender defaults to the
+     * session's own bare JID.
+     */
+    accountQueries?: string[];
 }
 
 export const stanzas: Array<
@@ -981,6 +989,102 @@ export const stanzas: Array<
                     archive: "room@conference.example.org",
                     queryId: "tok-456",
                 },
+            ],
+        },
+    ],
+    [
+        "displayed catch-up result (XEP-0490)",
+        `<iq to="user@example.org" type="result" id="displayed_query_00000000-0000-4000-8000-000000000000"><pubsub xmlns="http://jabber.org/protocol/pubsub"><items node="urn:xmpp:mds:displayed:0"><item id="romeo@montegue.lit"><displayed xmlns="urn:xmpp:mds:displayed:0"><stanza-id xmlns="urn:xmpp:sid:0" id="mds-1" by="user@example.org"/></displayed></item><item id="room@conference.example.org"><displayed xmlns="urn:xmpp:mds:displayed:0"><stanza-id xmlns="urn:xmpp:sid:0" id="mds-2" by="room@conference.example.org"/></displayed></item></items></pubsub></iq>`,
+        {
+            "@context": [
+                "https://www.w3.org/ns/activitystreams",
+                "https://sockethub.org/ns/context/v1.jsonld",
+                "https://sockethub.org/ns/context/platform/xmpp/v1.jsonld",
+            ],
+            type: "query",
+            actor: { id: "user@example.org", type: "person" },
+            target: { id: "user@example.org", type: "person" },
+            object: {
+                type: "displayed",
+                entries: [
+                    {
+                        chat: "romeo@montegue.lit",
+                        stanzaId: "mds-1",
+                        by: "user@example.org",
+                    },
+                    {
+                        chat: "room@conference.example.org",
+                        stanzaId: "mds-2",
+                        by: "room@conference.example.org",
+                    },
+                ],
+            },
+        },
+        {
+            accountQueries: [
+                "displayed_query_00000000-0000-4000-8000-000000000000",
+            ],
+        },
+    ],
+    [
+        "displayed notification (XEP-0490 PEP event)",
+        `<message from="user@example.org" to="user@example.org/balcony" type="headline" id="n1"><event xmlns="http://jabber.org/protocol/pubsub#event"><items node="urn:xmpp:mds:displayed:0"><item id="romeo@montegue.lit"><displayed xmlns="urn:xmpp:mds:displayed:0"><stanza-id xmlns="urn:xmpp:sid:0" by="user@example.org" id="mds-3"/></displayed></item></items></event></message>`,
+        {
+            "@context": [
+                "https://www.w3.org/ns/activitystreams",
+                "https://sockethub.org/ns/context/v1.jsonld",
+                "https://sockethub.org/ns/context/platform/xmpp/v1.jsonld",
+            ],
+            type: "update",
+            actor: { id: "user@example.org", type: "person" },
+            target: { id: "romeo@montegue.lit", type: "person" },
+            object: {
+                type: "displayed",
+                stanzaId: "mds-3",
+                by: "user@example.org",
+            },
+        },
+    ],
+    [
+        "displayed notification for a known room",
+        `<message from="user@example.org" to="user@example.org/balcony" type="headline" id="n2"><event xmlns="http://jabber.org/protocol/pubsub#event"><items node="urn:xmpp:mds:displayed:0"><item id="room@conference.example.org"><displayed xmlns="urn:xmpp:mds:displayed:0"><stanza-id xmlns="urn:xmpp:sid:0" by="room@conference.example.org" id="mds-4"/></displayed></item></items></event></message>`,
+        {
+            "@context": [
+                "https://www.w3.org/ns/activitystreams",
+                "https://sockethub.org/ns/context/v1.jsonld",
+                "https://sockethub.org/ns/context/platform/xmpp/v1.jsonld",
+            ],
+            type: "update",
+            actor: { id: "user@example.org", type: "person" },
+            target: { id: "room@conference.example.org", type: "room" },
+            object: {
+                type: "displayed",
+                stanzaId: "mds-4",
+                by: "room@conference.example.org",
+            },
+        },
+        { knownRooms: ["room@conference.example.org"] },
+    ],
+    [
+        "server-info result",
+        `<iq to="user@example.org/res" type="result" id="server_info_00000000-0000-4000-8000-000000000000"><query xmlns="http://jabber.org/protocol/disco#info"><identity category="server" type="im"/><feature var="http://jabber.org/protocol/pubsub#publish-options"/><feature var="urn:xmpp:mds:server-assist:0"/></query></iq>`,
+        {
+            "@context": [
+                "https://www.w3.org/ns/activitystreams",
+                "https://sockethub.org/ns/context/v1.jsonld",
+                "https://sockethub.org/ns/context/platform/xmpp/v1.jsonld",
+            ],
+            type: "query",
+            actor: { id: "user@example.org", type: "person" },
+            target: { id: "user@example.org", type: "person" },
+            object: {
+                type: "server-info",
+                "xmpp:displayed": { publishOptions: true },
+            },
+        },
+        {
+            accountQueries: [
+                "server_info_00000000-0000-4000-8000-000000000000",
             ],
         },
     ],

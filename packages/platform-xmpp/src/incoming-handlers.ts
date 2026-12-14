@@ -5,9 +5,28 @@ import type {
 } from "@sockethub/schemas";
 import { buildCanonicalContext } from "@sockethub/schemas";
 import type { XmppElement } from "@xmpp/client";
+import { accountCompletion } from "./account-completion.js";
+import {
+    IQ_ID_ATTENDANCE,
+    IQ_ID_DISPLAYED_PUBLISH,
+    IQ_ID_DISPLAYED_QUERY,
+    IQ_ID_MAM,
+    IQ_ID_ROOM_INFO,
+    IQ_ID_ROSTER,
+    IQ_ID_SERVER_INFO,
+    MDS_DISPLAYED_NS,
+    PUBSUB_EVENT_NS,
+    PUBSUB_PUBLISH_OPTIONS_FEATURE,
+    STANZA_ID_NS,
+} from "./constants.js";
+import { classifyDisplayedChat } from "./jid.js";
 import { mamCompletion } from "./mam-completion.js";
 import { PlatformSchema } from "./schema.js";
-import type { XmppHandlerSession, XmppMamQuery } from "./types.js";
+import type {
+    XmppDisplayedEntry,
+    XmppHandlerSession,
+    XmppMamQuery,
+} from "./types.js";
 import { utils } from "./utils.js";
 
 const XMPP_CONTEXT = buildCanonicalContext(PlatformSchema.contextUrl);
@@ -80,6 +99,94 @@ function isMamResult(stanza: XmppElement): boolean {
     const result = stanza.getChild("result");
     const xmlns = result?.attrs.xmlns;
     return typeof xmlns === "string" && xmlns.startsWith("urn:xmpp:mam");
+}
+
+/**
+ * The `<items>` of a `<message>` stanza's PEP event (XEP-0163), if any. The
+ * namespace is required, so another extension's `<event>` is not mistaken for
+ * one and the message is still delivered as chat.
+ */
+function pepEventItems(stanza: XmppElement): XmppElement | undefined {
+    return stanza.getChild("event", PUBSUB_EVENT_NS)?.getChild("items");
+}
+
+/**
+ * Whether a `<message>` stanza is an XEP-0490 PEP event for the displayed
+ * node `urn:xmpp:mds:displayed:0`.
+ */
+function isDisplayedEvent(stanza: XmppElement): boolean {
+    return pepEventItems(stanza)?.attrs.node === MDS_DISPLAYED_NS;
+}
+
+/**
+ * Extracts the XEP-0359 `<stanza-id/>` from an XEP-0490 `<displayed/>` item
+ * (which may be wrapped in an `<item>`), or `undefined` when it is absent or
+ * malformed.
+ *
+ * The namespaces are enforced and exactly one `<displayed/>` payload holding
+ * exactly one stanza-id is required (XEP-0490 §4.1), so a stanza that carries a
+ * stanza-id for something else — or several, or several conflicting payloads —
+ * cannot be turned into a read position.
+ */
+function displayedStanzaId(
+    container: XmppElement | undefined,
+): { stanzaId: string; by?: string } | undefined {
+    const displayed = container?.getChildren("displayed", MDS_DISPLAYED_NS);
+    if (displayed?.length !== 1) {
+        return undefined;
+    }
+    const stanzaIds = displayed[0].getChildren("stanza-id", STANZA_ID_NS);
+    if (stanzaIds.length !== 1) {
+        return undefined;
+    }
+    const sid = stanzaIds[0];
+    const id = sid.attrs.id;
+    if (typeof id !== "string" || id.length === 0) {
+        return undefined;
+    }
+    return sid.attrs.by ? { stanzaId: id, by: sid.attrs.by } : { stanzaId: id };
+}
+
+/**
+ * Turn a `<pubsub><items node=displayed>` (or the `<event>` equivalent) into the
+ * catch-up entries both the query completion and the live notification emit.
+ */
+function parseDisplayedItems(
+    items: XmppElement | undefined,
+): XmppDisplayedEntry[] {
+    const entries: XmppDisplayedEntry[] = [];
+    if (!items || items.attrs.node !== MDS_DISPLAYED_NS) {
+        return entries;
+    }
+    for (const item of items.getChildren("item")) {
+        const chat = item.attrs.id;
+        const sid = displayedStanzaId(item);
+        if (!chat || !sid) continue;
+        entries.push({ chat, ...sid });
+    }
+    return entries;
+}
+
+/**
+ * The XMPP error condition (e.g. `item-not-found`) of an error stanza, or
+ * `unknown`. The condition is the first child element of `<error>`.
+ */
+function errorCondition(stanza: XmppElement): string {
+    const error = stanza.getChild("error");
+    return (
+        error?.children.find((c): c is XmppElement => typeof c !== "string")
+            ?.name ?? "unknown"
+    );
+}
+
+/**
+ * The XML of an error stanza's `<error>` child, falling back to the whole
+ * stanza when it is absent (a malformed peer error). Serialized onto an outbound
+ * completion so the client can inspect the condition.
+ */
+function errorXml(stanza: XmppElement): string {
+    const error = stanza.getChild("error");
+    return error ? error.toString() : stanza.toString();
 }
 
 function getPresence(stanza: XmppElement): string {
@@ -206,10 +313,10 @@ export class IncomingHandlers {
             return;
         }
 
-        // Only route to the MAM path when the result envelope names an open
-        // query, so a live message carrying a stray MAM `<result>` child is
-        // still delivered (routing must not depend on sender-controlled
-        // children).
+        // Route on trusted criteria only: a MAM result must name an open
+        // query, and a displayed event must come from our own account. A live
+        // message carrying a stray `<result>` or `<event>` child (which any
+        // peer can attach) is then still delivered as chat, not swallowed.
         const result = stanza.getChild("result");
         const queryId = result?.attrs.queryid;
         if (
@@ -218,6 +325,13 @@ export class IncomingHandlers {
             this.session?.__mamQueries.has(queryId)
         ) {
             this.notifyMamMessage(stanza);
+            return;
+        }
+        if (
+            isDisplayedEvent(stanza) &&
+            this.__isOwnBareJid(stanza.attrs.from)
+        ) {
+            this.notifyDisplayed(stanza);
             return;
         }
 
@@ -447,8 +561,7 @@ export class IncomingHandlers {
     }
 
     notifyRoomInfoError(stanza: XmppElement): void {
-        const error = stanza.getChild("error");
-        const message = error ? error.toString() : stanza.toString();
+        const message = errorXml(stanza);
         this.session?.sendToClient({
             "@context": XMPP_CONTEXT,
             type: "query",
@@ -488,6 +601,157 @@ export class IncomingHandlers {
             return entry.archive === this.session?.__bareJid?.toLowerCase();
         }
         return stanza.attrs.from.toLowerCase() === entry.archive;
+    }
+
+    /**
+     * Whether a stanza's `from` is the account's own bare JID (or omitted, which
+     * RFC 6120 §8.1.2.1 only allows from the account's own server). JID
+     * localparts and domains are case-insensitive (RFC 7622), and a resource is
+     * stripped, so the checks for account-self replies, displayed notifications
+     * and publish results all agree.
+     */
+    private __isOwnSender(from: string | undefined): boolean {
+        if (from === undefined) {
+            return true;
+        }
+        return (
+            from.toLowerCase().split("/")[0] ===
+            this.session?.__bareJid?.toLowerCase()
+        );
+    }
+
+    /**
+     * Whether a stanza's `from` is exactly the account's own bare JID
+     * (case-folded). XEP-0490 §7 requires a displayed notification to originate
+     * from the user's bare JID, so — unlike `__isOwnSender` — a resource-qualified
+     * or absent `from` is rejected.
+     */
+    private __isOwnBareJid(from: string | undefined): boolean {
+        if (from === undefined) {
+            return false;
+        }
+        return from.toLowerCase() === this.session?.__bareJid?.toLowerCase();
+    }
+
+    /**
+     * Consume the pending entry a stanza's id names, after checking that the
+     * stanza is a legitimate reply: its id must name an in-flight request and
+     * `from` must be omitted or the account's own bare JID. RFC 6120 §8.1.2.1
+     * only allows an omitted `from` from the account's own server; the server
+     * stamps `from`, so a peer cannot forge it. This rejects unsolicited IQs (a
+     * client must ignore unmatched results, RFC 6120 §8.1.2.2) that could
+     * otherwise inject attacker-chosen state or a spoofed capability bit. The
+     * entry is removed (and its timer cancelled) so a replay is rejected.
+     * Returns the consumed entry, or `undefined` when the stanza is not a
+     * legitimate reply to a tracked request. Shared by the account-self queries
+     * and the displayed publishes so the two paths cannot drift apart.
+     */
+    private __consumePending<
+        T extends { timer: ReturnType<typeof setTimeout> },
+    >(map: Map<string, T>, stanza: XmppElement, label: string): T | undefined {
+        const queryId = stanza.attrs.id ?? "";
+        const entry = map.get(queryId);
+        if (!entry) {
+            this.session?.log.warn(
+                `ignoring ${label} for unknown id ${queryId || "(none)"}`,
+            );
+            return undefined;
+        }
+        if (!this.__isOwnSender(stanza.attrs.from)) {
+            this.session?.log.warn(
+                `ignoring ${label} ${queryId} from ${stanza.attrs.from}; expected ${this.session?.__bareJid ?? "(unknown)"}`,
+            );
+            return undefined;
+        }
+        clearTimeout(entry.timer);
+        map.delete(queryId);
+        return entry;
+    }
+
+    /**
+     * Consume an inbound IQ result/error if it is a legitimate reply to an
+     * account-self query we sent (`displayed_query_`/`server_info_`); see
+     * {@link __consumePending}. Returns whether the query was consumed, so a
+     * replay is rejected.
+     */
+    private __consumeAccountQueryReply(stanza: XmppElement): boolean {
+        const queries = this.session?.__accountQueries;
+        if (!queries) {
+            return false;
+        }
+        return (
+            this.__consumePending(queries, stanza, "account query reply") !==
+            undefined
+        );
+    }
+
+    /**
+     * Emit an account-self `query` completion (actor and target are the account's
+     * own bare JID), optionally carrying an `error`.
+     */
+    private __accountCompletion(object: ActivityObject, error?: string): void {
+        this.session?.sendToClient(
+            accountCompletion(this.session?.__bareJid ?? "", object, error),
+        );
+    }
+
+    /**
+     * The IQ replies we expect, keyed by their id prefix, with a `result` and an
+     * `error` handler. One table keeps the two dispatch directions in sync, so a
+     * new IQ type is added in one place.
+     */
+    private __iqRoutes: Record<
+        string,
+        {
+            result?: (stanza: XmppElement) => void;
+            error?: (stanza: XmppElement) => void;
+        }
+    > = {
+        [IQ_ID_ATTENDANCE]: {
+            result: (s) => this.notifyRoomAttendance(s),
+        },
+        [IQ_ID_ROOM_INFO]: {
+            result: (s) => this.notifyRoomInfo(s),
+            error: (s) => this.notifyRoomInfoError(s),
+        },
+        [IQ_ID_MAM]: {
+            result: (s) => this.notifyMamFin(s),
+            error: (s) => this.notifyMamError(s),
+        },
+        [IQ_ID_DISPLAYED_QUERY]: {
+            result: (s) => this.notifyDisplayedItems(s),
+            error: (s) => this.notifyDisplayedItemsError(s),
+        },
+        [IQ_ID_DISPLAYED_PUBLISH]: {
+            result: (s) => this.notifyDisplayedPublished(s),
+            error: (s) => this.notifyDisplayedPublished(s),
+        },
+        [IQ_ID_SERVER_INFO]: {
+            result: (s) => this.notifyServerInfo(s),
+            error: (s) => this.notifyServerInfoError(s),
+        },
+    };
+
+    /**
+     * Dispatch an inbound IQ result/error to the handler for its id prefix, and
+     * return whether one matched.
+     */
+    private __routeIq(stanza: XmppElement): boolean {
+        const id = stanza.attrs.id ?? "";
+        const route = Object.entries(this.__iqRoutes).find(([prefix]) =>
+            id.startsWith(prefix),
+        )?.[1];
+        const handler =
+            stanza.attrs.type === "error"
+                ? route?.error
+                : stanza.attrs.type === "result"
+                  ? route?.result
+                  : undefined;
+        if (!handler) {
+            return false;
+        }
+        handler(stanza);
+        return true;
     }
 
     /**
@@ -696,23 +960,165 @@ export class IncomingHandlers {
         clearTimeout(entry.timer);
         this.session?.__mamQueries.delete(queryId);
 
-        const error = stanza.getChild("error");
         const object: ActivityObject = { type: "mam" };
         if (entry.queryId !== undefined) {
             object.queryId = entry.queryId;
         }
-        const condition =
-            error?.children.find((c): c is XmppElement => typeof c !== "string")
-                ?.name ?? "unknown";
         this.session?.log.warn(
-            `MAM query ${queryId} failed for ${entry.target?.id ?? entry.archive ?? "(unknown archive)"}: ${condition}`,
+            `MAM query ${queryId} failed for ${entry.target?.id ?? entry.archive ?? "(unknown archive)"}: ${errorCondition(stanza)}`,
         );
         this.session?.sendToClient(
             mamCompletion(entry, object, {
                 targetId: stanza.attrs.to,
-                error: error ? error.toString() : stanza.toString(),
+                error: errorXml(stanza),
             }),
         );
+    }
+
+    /**
+     * A `query`/`displayed` catch-up result: every item of the XEP-0490 node,
+     * emitted as one completion activity for the client to apply.
+     */
+    notifyDisplayedItems(stanza: XmppElement): void {
+        if (!this.__consumeAccountQueryReply(stanza)) {
+            return;
+        }
+        const entries = parseDisplayedItems(
+            stanza.getChild("pubsub")?.getChild("items"),
+        );
+        this.session?.log.debug(
+            `displayed catch-up returned ${entries.length} item(s)`,
+        );
+        this.__accountCompletion({ type: "displayed", entries });
+    }
+
+    /**
+     * A failed `query`/`displayed` catch-up. An account that has never published
+     * has no PEP node yet, so the catch-up gets `item-not-found`; that common
+     * case is reported as an empty completion rather than an error, so clients
+     * don't have to parse the error XML to discover there is nothing to sync.
+     */
+    notifyDisplayedItemsError(stanza: XmppElement): void {
+        if (!this.__consumeAccountQueryReply(stanza)) {
+            return;
+        }
+        const error = stanza.getChild("error");
+        if (error?.getChild("item-not-found")) {
+            this.session?.log.debug(
+                "displayed catch-up: the node does not exist yet, reporting an empty state",
+            );
+            this.__accountCompletion({ type: "displayed", entries: [] });
+            return;
+        }
+        const condition = errorCondition(stanza);
+        this.session?.log.warn(
+            `displayed catch-up ${stanza.attrs.id ?? ""} for ${this.session?.__bareJid ?? "(unknown account)"} failed: ${condition}`,
+        );
+        this.__accountCompletion({ type: "displayed" }, errorXml(stanza));
+    }
+
+    /**
+     * A live XEP-0490 notification: another client of the same user moved the
+     * displayed state for a chat forward. Only accepted from the account's own
+     * bare JID (XEP-0490 §7).
+     */
+    notifyDisplayed(stanza: XmppElement): void {
+        if (!this.__isOwnBareJid(stanza.attrs.from)) {
+            this.session?.log.warn(
+                `ignoring displayed notification from ${stanza.attrs.from ?? "unknown sender"}; expected ${this.session?.__bareJid ?? "(unknown)"}`,
+            );
+            return;
+        }
+        const entries = parseDisplayedItems(pepEventItems(stanza));
+        const rooms = this.session?.__mucRooms ?? new Set<string>();
+        for (const { chat, stanzaId, by } of entries) {
+            // A bare room (the room that assigned the stanza-id, or one joined
+            // earlier) is a `room`; anything else — including a private message
+            // in a group chat, whose full occupant JID we cannot tell from a
+            // resource-qualified ordinary chat without the room — is a
+            // `person`. The item id is authoritative and kept verbatim
+            // (XEP-0490 §4.1), exactly as the catch-up returns it, so distinct
+            // occupants never collapse into the same conversation. Using `by`
+            // keeps a room update a room even before this device has joined it.
+            const { type } = classifyDisplayedChat(
+                chat,
+                by,
+                this.session?.__bareJid,
+                rooms,
+            );
+            const object: ActivityObject = {
+                type: "displayed",
+                stanzaId,
+            };
+            if (by) object.by = by;
+            this.session?.sendToClient({
+                "@context": XMPP_CONTEXT,
+                type: "update",
+                actor: { id: this.session?.__bareJid ?? "", type: "person" },
+                target: { id: chat, type },
+                object,
+            });
+        }
+    }
+
+    /**
+     * The result/error of an XEP-0490 publish IQ, settling the pending job.
+     */
+    notifyDisplayedPublished(stanza: XmppElement): void {
+        const session = this.session;
+        if (!session) return;
+        const entry = this.__consumePending(
+            session.__displayedPublishes,
+            stanza,
+            "displayed publish result",
+        );
+        if (!entry) {
+            return;
+        }
+        if (stanza.attrs.type === "error") {
+            session.log.warn(
+                `displayed publish ${stanza.attrs.id ?? ""} for ${session.__bareJid ?? "(unknown account)"} failed: ${errorCondition(stanza)}`,
+            );
+            entry.settle(errorXml(stanza));
+        } else {
+            entry.settle();
+        }
+    }
+
+    /**
+     * The account's own server features, normalized to the capabilities the
+     * client needs (XEP-0490 §7 requires confirming `pubsub#publish-options`).
+     */
+    notifyServerInfo(stanza: XmppElement): void {
+        if (!this.__consumeAccountQueryReply(stanza)) {
+            return;
+        }
+        const query = stanza.getChild("query");
+        const features =
+            query
+                ?.getChildren("feature")
+                .map((feature) => feature.attrs.var)
+                .filter(
+                    (value): value is string => typeof value === "string",
+                ) ?? [];
+        this.__accountCompletion({
+            type: "server-info",
+            "xmpp:displayed": {
+                publishOptions: features.includes(
+                    PUBSUB_PUBLISH_OPTIONS_FEATURE,
+                ),
+            },
+        });
+    }
+
+    notifyServerInfoError(stanza: XmppElement): void {
+        if (!this.__consumeAccountQueryReply(stanza)) {
+            return;
+        }
+        this.session?.log.warn(
+            `server-info query ${stanza.attrs.id ?? ""} for ${this.session?.__bareJid ?? "(unknown account)"} failed: ${errorCondition(stanza)}`,
+        );
+        this.__accountCompletion({ type: "server-info" }, errorXml(stanza));
     }
 
     online(): void {
@@ -757,7 +1163,7 @@ export class IncomingHandlers {
     stanza(stanza: XmppElement): void {
         if (
             stanza.is("iq") &&
-            stanza.attrs.id?.startsWith("roster_") &&
+            stanza.attrs.id?.startsWith(IQ_ID_ROSTER) &&
             (stanza.attrs.type === "result" || stanza.attrs.type === "error")
         ) {
             this.notifyRoster(stanza);
@@ -792,12 +1198,7 @@ export class IncomingHandlers {
         if (stanza.is("message")) {
             this.message(stanza);
         } else if (stanza.attrs.type === "error") {
-            if (stanza.is("iq") && stanza.attrs.id?.startsWith("room_info_")) {
-                this.notifyRoomInfoError(stanza);
-                return;
-            }
-            if (stanza.is("iq") && stanza.attrs.id?.startsWith("mam_")) {
-                this.notifyMamError(stanza);
+            if (stanza.is("iq") && this.__routeIq(stanza)) {
                 return;
             }
             this.notifyError(stanza);
@@ -819,30 +1220,7 @@ export class IncomingHandlers {
         } else if (stanza.is("presence")) {
             this.presence(stanza);
         } else if (stanza.is("iq")) {
-            if (
-                stanza.attrs.type === "result" &&
-                stanza.attrs.id?.startsWith("attendance_")
-            ) {
-                this.session?.log.debug("got room attendance list");
-                this.notifyRoomAttendance(stanza);
-                return;
-            }
-
-            if (
-                stanza.attrs.type === "result" &&
-                stanza.attrs.id?.startsWith("room_info_")
-            ) {
-                this.session?.log.debug("got room info response");
-                this.notifyRoomInfo(stanza);
-                return;
-            }
-
-            if (
-                stanza.attrs.type === "result" &&
-                stanza.attrs.id?.startsWith("mam_")
-            ) {
-                this.session?.log.debug("got MAM fin response");
-                this.notifyMamFin(stanza);
+            if (this.__routeIq(stanza)) {
                 return;
             }
 
