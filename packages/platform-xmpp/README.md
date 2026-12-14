@@ -12,7 +12,7 @@ updates through ActivityStreams messages.
 
 * **connect** - Establish a connection to the XMPP server
 * **disconnect** - Close the XMPP connection
-* **join** - Join an XMPP chat room (MUC)
+* **join** - Join an XMPP chat room (MUC). The job completes when the room confirms it
 * **leave** - Leave an XMPP chat room
 * **send** - Send messages to contacts or chat rooms
 * **update** - Update presence status and information, and publish the displayed
@@ -550,7 +550,8 @@ bare JID and returns normalized capabilities:
   "@context": sc.contextFor("xmpp"),
   actor: {
     id: "user@example.org",
-    type: "person"
+    type: "person",
+    name: "alice"
   },
   target: {
     id: "room@conference.example.org",
@@ -558,6 +559,43 @@ bare JID and returns normalized capabilities:
   }
 }
 ```
+
+`actor.name` is the nick in the join presence (`to` is `<room>/<nick>`). When
+`name` is omitted, the nick is the room's bare JID. The platform joins the
+bare JID of `target.id`.
+
+The join job stays open until the room confirms it. Confirmation is an
+available presence (no `type` attribute) whose `from` includes a resource and
+that carries `<status code="110"/>` in the
+`http://jabber.org/protocol/muc#user` extension (XEP-0045 §7.2). Code `110`
+identifies this occupant, including when the room assigns a different nick
+(status `210`).
+Presence for anyone else leaves the job open. The bare room JID is compared
+case-insensitively, so a server that reflects `Room@Conference.example.org`
+still confirms a join sent to `room@conference.example.org`. A second join of
+that room, including one spelled with a different case, fails while the first
+is open.
+
+The confirming presence is also delivered to the client, with `actor.type`
+`room` and `actor.id` set to the full JID the room sent. The room is recorded
+only after that confirmation. Presence that arrives earlier has `actor.type`
+`person`.
+
+On failure the room stays unrecorded. The original activity comes back with
+`error` set to one of:
+
+* `Error: <condition>` when the room returns an error presence. `<condition>`
+  is the stanza error element name, such as `conflict`. With no condition
+  element the text is `Error: Room join failed`. That acknowledgement is the
+  only notice of the refusal.
+* `Error: Join timed out for <room JID>` when 10 seconds pass with no
+  confirmation. `<room JID>` is the bare address from the request, in the
+  case you sent. A confirmation that arrives later is ignored.
+* `Error: Join already pending` when a join for the same room is already
+  waiting.
+* `Error: Disconnected` when `disconnect` or worker cleanup runs while the
+  join is waiting. A dropped socket does not finish the join on its own; the
+  job keeps waiting for a confirming presence until the 10 second timeout.
 
 Pass `object: { type: "join", history: false }` to skip the room's discussion
 history (XEP-0045 §7.2.14, sent as `<history maxchars="0"/>`) — useful when the
@@ -580,12 +618,25 @@ client backfills history from MAM and its own cache.
 }
 ```
 
+## Incoming chat
+
+A live message with a non-empty `<body>` is delivered as a `send`, in the same
+shape as the send examples above. MAM results and displayed-state events are
+routed on their own paths before this rule. A message with no `<body>`, or
+with an empty one (chat states, receipts, and similar payloads), is dropped.
+The platform logs it at debug level as
+`ignoring bodyless message (payloads: <names>)`, where `<names>` is the child
+element names separated by commas, or `none` when there are no element
+children.
+
 ## Incoming presence and roster
 
 Live presence arrives as an `update` with `object.type` `presence`. `actor.id`
-is the sender's full JID, with `actor.type` `room` for a joined room and
-`person` otherwise; when the stanza has no `to`, `actor.name` is the resource
-part. `object.presence` is the `<show>` value, `offline` for an `unavailable`
+is the sender's full JID. `actor.type` is `room` when that bare JID matches a
+room whose join has succeeded, compared case-insensitively, and `person`
+otherwise (including presence from a room that is still confirming). When the
+stanza has no `to`, `actor.name` is the resource part. `object.presence` is
+the `<show>` value, `offline` for an `unavailable`
 stanza, and `online` otherwise. A `<status>` element is copied to
 `object.content`. The responses schema accepts only `away`, `chat`, `dnd`,
 `xa`, `offline`, `online`, and `notauthorized`; a stanza with any other
