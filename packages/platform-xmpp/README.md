@@ -20,7 +20,8 @@ updates through ActivityStreams messages.
 * **request-friend** - Send a contact/buddy request
 * **remove-friend** - Remove a contact from the roster
 * **make-friend** - Accept a contact request
-* **query** - Query room attendance and room information (service discovery),
+* **query** - Query room attendance (moderators and room owners only),
+  retrieve room information via service discovery,
   fetch server-side chat history (MAM), fetch the displayed state (XEP-0490),
   and query the account's own server capabilities
 
@@ -224,6 +225,14 @@ An empty roster returns `items: []`. The server may omit `name` and `ask`.
 On failure the activity has a top-level `error` and no `object.items`.
 
 ### Query Room Attendance Response Example
+
+A query with `object.type: "attendance"` sends a `disco#items` request to the room JID.
+In semi-anonymous rooms, including Prosody's default configuration (`whois = moderators`),
+regular occupants receive `object.members: []` even when the room is populated.
+Reserve attendance queries for privileged clients such as administration interfaces.
+The `room-info` query uses `disco#info` and is unaffected by this restriction.
+
+A moderator or room owner can receive a populated response like this one.
 
 ```javascript
 {
@@ -558,6 +567,16 @@ bare JID and returns normalized capabilities:
   }
 }
 ```
+
+Under XEP-0045 §7.2, the room sends a presence stanza for each current occupant,
+followed by your own presence (self-presence) with status code `110`.
+Sockethub uses this code to mark the join as complete.
+
+Ordinary clients should build the occupant list from
+[incoming presence updates](#incoming-presence-and-roster). Track each occupant by
+`actor.id` and remove them when `object.presence` is `offline`. On reload, resend
+join presence to each previously joined room to receive the occupant list again.
+No attendance query is needed.
 
 Pass `object: { type: "join", history: false }` to skip the room's discussion
 history (XEP-0045 §7.2.14, sent as `<history maxchars="0"/>`) — useful when the
