@@ -20,8 +20,8 @@ updates through ActivityStreams messages.
 * **request-friend** - Send a contact/buddy request
 * **remove-friend** - Remove a contact from the roster
 * **make-friend** - Accept a contact request
-* **query** - Query room attendance (moderators and room owners only),
-  retrieve room information via service discovery,
+* **query** - Query room attendance via service discovery (`disco#items`,
+  server-dependent), retrieve room information via service discovery (`disco#info`),
   fetch server-side chat history (MAM), fetch the displayed state (XEP-0490),
   and query the account's own server capabilities
 
@@ -226,13 +226,16 @@ On failure the activity has a top-level `error` and no `object.items`.
 
 ### Query Room Attendance Response Example
 
-A query with `object.type: "attendance"` sends a `disco#items` request to the room JID.
-In semi-anonymous rooms, including Prosody's default configuration (`whois = moderators`),
-regular occupants receive `object.members: []` even when the room is populated.
-Reserve attendance queries for privileged clients such as administration interfaces.
-The `room-info` query uses `disco#info` and is unaffected by this restriction.
+A query with `object.type: "attendance"` sends a `disco#items` request to the room JID and
+collects the `name` attribute of each returned `<item>` into `object.members`.
+The server and room settings determine
+which occupants the room lists. Even moderators and room owners can receive
+`object.members: []` when people are in the room. To track occupants, use
+[incoming presence updates](#incoming-presence-and-roster) after joining (see
+[Join Chat Room Example](#join-chat-room-example)). The `room-info` query uses `disco#info`
+and is unaffected by this limitation.
 
-A moderator or room owner can receive a populated response like this one.
+Here is an example from a room that lists its occupants.
 
 ```javascript
 {
