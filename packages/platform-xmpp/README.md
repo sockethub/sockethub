@@ -20,7 +20,8 @@ updates through ActivityStreams messages.
 * **request-friend** - Send a contact/buddy request
 * **remove-friend** - Remove a contact from the roster
 * **make-friend** - Accept a contact request
-* **query** - Query room attendance and room information (service discovery),
+* **query** - Query room attendance via service discovery (`disco#items`,
+  server-dependent), retrieve room information via service discovery (`disco#info`),
   fetch server-side chat history (MAM), fetch the displayed state (XEP-0490),
   and query the account's own server capabilities
 
@@ -224,6 +225,17 @@ An empty roster returns `items: []`. The server may omit `name` and `ask`.
 On failure the activity has a top-level `error` and no `object.items`.
 
 ### Query Room Attendance Response Example
+
+A query with `object.type: "attendance"` sends a `disco#items` request to the room JID and
+collects the `name` attribute of each returned `<item>` into `object.members`.
+The server and room settings determine
+which occupants the room lists. Even moderators and room owners can receive
+`object.members: []` when people are in the room. To track occupants, use
+[incoming presence updates](#incoming-presence-and-roster) after joining (see
+[Join Chat Room Example](#join-chat-room-example)). The `room-info` query uses `disco#info`
+and is unaffected by this limitation.
+
+Here is an example from a room that lists its occupants.
 
 ```javascript
 {
@@ -558,6 +570,16 @@ bare JID and returns normalized capabilities:
   }
 }
 ```
+
+Under XEP-0045 §7.2, the room sends a presence stanza for each current occupant,
+followed by your own presence (self-presence) with status code `110`.
+Sockethub uses this code to mark the join as complete.
+
+Ordinary clients should build the occupant list from
+[incoming presence updates](#incoming-presence-and-roster). Track each occupant by
+`actor.id` and remove them when `object.presence` is `offline`. On reload, resend
+join presence to each previously joined room to receive the occupant list again.
+No attendance query is needed.
 
 Pass `object: { type: "join", history: false }` to skip the room's discussion
 history (XEP-0045 §7.2.14, sent as `<history maxchars="0"/>`) — useful when the
