@@ -255,9 +255,16 @@ export class IncomingHandlers {
 
     presence(stanza: XmppElement): void {
         const bareJid = (stanza.attrs.from ?? "").split("/")[0];
-        const actorType = this.session?.__knownRooms.has(bareJidKey(bareJid))
-            ? "room"
-            : "person";
+        // XEP-0045 §7.1 sends every occupant's presence before the joining
+        // user's own (status 110), and the room is only recorded once that
+        // confirmation arrives. Until then the join is still pending, and
+        // those occupants are the room's, not new direct contacts.
+        const roomKey = bareJidKey(bareJid);
+        const actorType =
+            this.session?.__knownRooms.has(roomKey) ||
+            this.session?.__pendingJoins.has(roomKey)
+                ? "room"
+                : "person";
         const fromJid = stanza.attrs.from ?? "";
         const statusText = stanza.getChildText("status");
 
