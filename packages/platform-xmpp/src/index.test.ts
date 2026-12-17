@@ -782,6 +782,29 @@ describe("XMPP", () => {
                 confirm();
             });
 
+            it("types occupant presence as the room before the join is confirmed", async () => {
+                const done = sinon.fake();
+                const joining = xp.join(job.join as never, done);
+                await Promise.resolve();
+                const sent = xp.sendToClient as sinon.SinonSpy;
+                const before = sent.callCount;
+                receive(xml("presence", { from: `${room}/other`, to: actor.id }));
+                expect(sent.callCount).toBe(before + 1);
+                const activity = sent.getCall(before).args[0];
+                expect(activity.actor).toEqual({
+                    type: "room",
+                    id: `${room}/other`,
+                });
+                expect(activity.object).toEqual({
+                    type: "presence",
+                    presence: "online",
+                });
+                expect(xp.__knownRooms.has(room)).toBeFalse();
+                confirm();
+                await joining;
+                sinon.assert.calledOnceWithExactly(done);
+            });
+
             it("waits for the room's own available presence", async () => {
                 const done = sinon.fake();
                 const joining = xp.join(job.join as never, done);

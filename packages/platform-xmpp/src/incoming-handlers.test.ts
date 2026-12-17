@@ -454,6 +454,31 @@ describe("Incoming handlers", () => {
             );
         });
 
+        it("presence from a room whose join is still pending is typed as room", () => {
+            // The occupant list arrives before status 110 confirms the join.
+            session.__pendingJoins.set(ROOM_JID, () => {});
+            const stanza = parse(
+                `<presence from="Test@Conference.Example.org/Nick" to="me@example.org"/>`,
+            );
+            ih.stanza(stanza);
+            const msg = (session.sendToClient as ReturnType<typeof sinon.fake>).getCall(0).args[0];
+            expect(msg.actor.type).toEqual("room");
+            expect(msg.actor.id).toEqual("Test@Conference.Example.org/Nick");
+            expect(msg.object.presence).toEqual("online");
+        });
+
+        it("presence from a room whose pending join was cleared is typed as person", () => {
+            session.__pendingJoins.set(ROOM_JID, () => {});
+            session.__pendingJoins.delete(ROOM_JID);
+            const stanza = parse(
+                `<presence from="${ROOM_JID}/Nick" to="me@example.org"/>`,
+            );
+            ih.stanza(stanza);
+            expect((session.sendToClient as ReturnType<typeof sinon.fake>).getCall(0).args[0].actor.type).toEqual(
+                "person",
+            );
+        });
+
         it("presence from a registered room JID is typed as room", () => {
             session.__knownRooms.add(ROOM_JID);
             const stanza = parse(
