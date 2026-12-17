@@ -1,5 +1,9 @@
-import { describe, expect, it } from "bun:test";
-import { validateServiceDescriptor } from "./service-descriptor.js";
+import { afterEach, describe, expect, it } from "bun:test";
+import { setCodegenAvailableForTesting } from "./helpers/codegen.js";
+import {
+    ServiceDescriptorSchema,
+    validateServiceDescriptor,
+} from "./service-descriptor.js";
 
 const validDescriptor = {
     name: "sockethub",
@@ -152,6 +156,94 @@ describe("validateServiceDescriptor endpoints", () => {
                     endpoints: { socketIO: "/sockethub", httpActions },
                 }),
             ).toBeFalse();
+        });
+    }
+});
+
+describe("validateServiceDescriptor Ajv / CSP fallback parity", () => {
+    afterEach(() => {
+        setCodegenAvailableForTesting(undefined);
+    });
+
+    const validWebPush = { publicKey: "BEl62iUYgUivxIkv69yViEuiBIa", scheduling: true };
+
+    // Each entry names the top-level schema property it exercises (or "root"
+    // for non-object / whole-descriptor shapes) so we can verify every property
+    // declared in ServiceDescriptorSchema.properties is covered.
+    const parityCases: Array<{
+        field: string;
+        label: string;
+        descriptor: unknown;
+        expected: boolean;
+    }> = [
+        // root
+        { field: "root", label: "minimal valid descriptor", descriptor: validDescriptor, expected: true },
+        { field: "root", label: "null", descriptor: null, expected: false },
+        { field: "root", label: "array", descriptor: [], expected: false },
+        { field: "root", label: "empty object", descriptor: {}, expected: false },
+
+        // name
+        { field: "name", label: "valid name", descriptor: { ...validDescriptor, name: "sockethub" }, expected: true },
+        { field: "name", label: "wrong name", descriptor: { ...validDescriptor, name: "other" }, expected: false },
+        { field: "name", label: "missing name", descriptor: { apiVersion: 5, platforms: [] }, expected: false },
+
+        // apiVersion
+        { field: "apiVersion", label: "zero apiVersion", descriptor: { ...validDescriptor, apiVersion: 0 }, expected: true },
+        { field: "apiVersion", label: "negative apiVersion", descriptor: { ...validDescriptor, apiVersion: -1 }, expected: false },
+        { field: "apiVersion", label: "float apiVersion", descriptor: { ...validDescriptor, apiVersion: 1.5 }, expected: false },
+        { field: "apiVersion", label: "string apiVersion", descriptor: { ...validDescriptor, apiVersion: "5" }, expected: false },
+
+        // platforms
+        { field: "platforms", label: "empty platforms", descriptor: { ...validDescriptor, platforms: [] }, expected: true },
+        { field: "platforms", label: "platform with extra member", descriptor: { ...validDescriptor, platforms: [{ id: "irc", apiVersion: 1, label: "IRC" }] }, expected: true },
+        { field: "platforms", label: "non-array platforms", descriptor: { ...validDescriptor, platforms: {} }, expected: false },
+        { field: "platforms", label: "platform array item", descriptor: { ...validDescriptor, platforms: [[]] }, expected: false },
+        { field: "platforms", label: "platform missing id", descriptor: { ...validDescriptor, platforms: [{ apiVersion: 1 }] }, expected: false },
+        { field: "platforms", label: "platform empty id", descriptor: { ...validDescriptor, platforms: [{ id: "", apiVersion: 1 }] }, expected: false },
+        { field: "platforms", label: "platform bad apiVersion", descriptor: { ...validDescriptor, platforms: [{ id: "irc", apiVersion: -1 }] }, expected: false },
+
+        // endpoints
+        { field: "endpoints", label: "endpoints absent", descriptor: validDescriptor, expected: true },
+        { field: "endpoints", label: "endpoints valid with httpActions and extra", descriptor: { ...validDescriptor, endpoints: { socketIO: "/sockethub", httpActions: "/http", extra: true } }, expected: true },
+        { field: "endpoints", label: "endpoints null", descriptor: { ...validDescriptor, endpoints: null }, expected: false },
+        { field: "endpoints", label: "endpoints array", descriptor: { ...validDescriptor, endpoints: [] }, expected: false },
+        { field: "endpoints", label: "endpoints missing socketIO", descriptor: { ...validDescriptor, endpoints: { httpActions: "/http" } }, expected: false },
+        { field: "endpoints", label: "endpoints protocol-relative socketIO", descriptor: { ...validDescriptor, endpoints: { socketIO: "//evil.example/x" } }, expected: false },
+        { field: "endpoints", label: "endpoints bad httpActions", descriptor: { ...validDescriptor, endpoints: { socketIO: "/sockethub", httpActions: "relative" } }, expected: false },
+
+        // webpush
+        { field: "webpush", label: "webpush absent", descriptor: validDescriptor, expected: true },
+        { field: "webpush", label: "webpush valid (scheduling true)", descriptor: { ...validDescriptor, webpush: validWebPush }, expected: true },
+        { field: "webpush", label: "webpush valid (scheduling false)", descriptor: { ...validDescriptor, webpush: { publicKey: "k", scheduling: false } }, expected: true },
+        { field: "webpush", label: "webpush with extra members", descriptor: { ...validDescriptor, webpush: { ...validWebPush, extra: "allowed" } }, expected: true },
+        { field: "webpush", label: "webpush empty object", descriptor: { ...validDescriptor, webpush: {} }, expected: false },
+        { field: "webpush", label: "webpush null", descriptor: { ...validDescriptor, webpush: null }, expected: false },
+        { field: "webpush", label: "webpush array", descriptor: { ...validDescriptor, webpush: [] }, expected: false },
+        { field: "webpush", label: "webpush missing publicKey", descriptor: { ...validDescriptor, webpush: { scheduling: true } }, expected: false },
+        { field: "webpush", label: "webpush empty publicKey", descriptor: { ...validDescriptor, webpush: { publicKey: "", scheduling: true } }, expected: false },
+        { field: "webpush", label: "webpush non-string publicKey", descriptor: { ...validDescriptor, webpush: { publicKey: 123, scheduling: true } }, expected: false },
+        { field: "webpush", label: "webpush missing scheduling", descriptor: { ...validDescriptor, webpush: { publicKey: "k" } }, expected: false },
+        { field: "webpush", label: "webpush non-boolean scheduling (string)", descriptor: { ...validDescriptor, webpush: { publicKey: "k", scheduling: "true" } }, expected: false },
+        { field: "webpush", label: "webpush non-boolean scheduling (number)", descriptor: { ...validDescriptor, webpush: { publicKey: "k", scheduling: 1 } }, expected: false },
+    ];
+
+    it("covers every top-level property declared in ServiceDescriptorSchema", () => {
+        const schemaProps = Object.keys(ServiceDescriptorSchema.properties).sort();
+        const coveredProps = [
+            ...new Set(parityCases.map((c) => c.field).filter((f) => f !== "root")),
+        ].sort();
+        expect(coveredProps).toEqual(schemaProps);
+    });
+
+    for (const { label, descriptor, expected } of parityCases) {
+        it(`matches between Ajv and fallback: ${label}`, () => {
+            setCodegenAvailableForTesting(true);
+            const ajvResult = validateServiceDescriptor(descriptor);
+            setCodegenAvailableForTesting(false);
+            const fallbackResult = validateServiceDescriptor(descriptor);
+
+            expect(ajvResult).toBe(expected);
+            expect(fallbackResult).toBe(ajvResult);
         });
     }
 });
