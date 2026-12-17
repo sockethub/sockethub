@@ -33,52 +33,71 @@ export function validateServiceDescriptor(
 
 /**
  * Structural fallback used when code generation (and therefore Ajv) is
- * unavailable. Mirrors the required members of ServiceDescriptorSchema.
+ * unavailable. Accepts and rejects the same descriptors as
+ * ServiceDescriptorSchema, including its optional members.
  */
 function isServiceDescriptorShape(
     descriptor: unknown,
 ): descriptor is ServiceDescriptor {
-    if (!descriptor || typeof descriptor !== "object") {
+    if (!isPlainObject(descriptor)) {
         return false;
     }
-    const value = descriptor as Record<string, unknown>;
-    if (value.name !== "sockethub") {
+    if (descriptor.name !== "sockethub") {
         return false;
     }
-    if (!isApiVersion(value.apiVersion)) {
+    if (!isApiVersion(descriptor.apiVersion)) {
         return false;
     }
-    if (!Array.isArray(value.platforms)) {
+    if (!Array.isArray(descriptor.platforms)) {
         return false;
     }
-    for (const platform of value.platforms) {
-        if (!platform || typeof platform !== "object") {
+    for (const platform of descriptor.platforms) {
+        if (!isPlainObject(platform)) {
             return false;
         }
-        const entry = platform as Record<string, unknown>;
-        if (typeof entry.id !== "string" || entry.id.length === 0) {
+        if (!isNonEmptyString(platform.id)) {
             return false;
         }
-        if (!isApiVersion(entry.apiVersion)) {
+        if (!isApiVersion(platform.apiVersion)) {
             return false;
         }
     }
-    if (value.endpoints !== undefined) {
-        if (!value.endpoints || typeof value.endpoints !== "object") {
+    if (descriptor.endpoints !== undefined) {
+        if (!isPlainObject(descriptor.endpoints)) {
             return false;
         }
-        const endpoints = value.endpoints as Record<string, unknown>;
-        if (!isAbsolutePath(endpoints.socketIO)) {
+        if (!isAbsolutePath(descriptor.endpoints.socketIO)) {
             return false;
         }
         if (
-            endpoints.httpActions !== undefined &&
-            !isAbsolutePath(endpoints.httpActions)
+            descriptor.endpoints.httpActions !== undefined &&
+            !isAbsolutePath(descriptor.endpoints.httpActions)
         ) {
             return false;
         }
     }
+    if (descriptor.webpush !== undefined) {
+        if (!isPlainObject(descriptor.webpush)) {
+            return false;
+        }
+        if (!isNonEmptyString(descriptor.webpush.publicKey)) {
+            return false;
+        }
+        if (typeof descriptor.webpush.scheduling !== "boolean") {
+            return false;
+        }
+    }
     return true;
+}
+
+/** A non-array, non-null object (matches the schema's `type: "object"`). */
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** A string of at least one character (matches the schema's `nonEmptyString`). */
+function isNonEmptyString(value: unknown): value is string {
+    return typeof value === "string" && value.length > 0;
 }
 
 /** Whether `value` is a Sockethub API version: a non-negative integer. */
