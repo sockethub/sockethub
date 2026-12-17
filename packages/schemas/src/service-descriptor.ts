@@ -33,7 +33,8 @@ export function validateServiceDescriptor(
 
 /**
  * Structural fallback used when code generation (and therefore Ajv) is
- * unavailable. Mirrors the required members of ServiceDescriptorSchema.
+ * unavailable. Accepts and rejects the same descriptors as
+ * ServiceDescriptorSchema, including its optional members.
  */
 function isServiceDescriptorShape(
     descriptor: unknown,
@@ -54,7 +55,7 @@ function isServiceDescriptorShape(
         if (!isPlainObject(platform)) {
             return false;
         }
-        if (typeof platform.id !== "string" || platform.id.length === 0) {
+        if (!isNonEmptyString(platform.id)) {
             return false;
         }
         if (!isApiVersion(platform.apiVersion)) {
@@ -79,10 +80,7 @@ function isServiceDescriptorShape(
         if (!isPlainObject(descriptor.webpush)) {
             return false;
         }
-        if (
-            typeof descriptor.webpush.publicKey !== "string" ||
-            descriptor.webpush.publicKey.length === 0
-        ) {
+        if (!isNonEmptyString(descriptor.webpush.publicKey)) {
             return false;
         }
         if (typeof descriptor.webpush.scheduling !== "boolean") {
@@ -92,8 +90,14 @@ function isServiceDescriptorShape(
     return true;
 }
 
+/** A non-array, non-null object (matches the schema's `type: "object"`). */
 function isPlainObject(value: unknown): value is Record<string, unknown> {
     return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** A string of at least one character (matches the schema's `nonEmptyString`). */
+function isNonEmptyString(value: unknown): value is string {
+    return typeof value === "string" && value.length > 0;
 }
 
 /** Whether `value` is a Sockethub API version: a non-negative integer. */

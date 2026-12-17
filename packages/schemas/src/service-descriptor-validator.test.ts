@@ -181,6 +181,7 @@ describe("validateServiceDescriptor Ajv / CSP fallback parity", () => {
         { field: "root", label: "null", descriptor: null, expected: false },
         { field: "root", label: "array", descriptor: [], expected: false },
         { field: "root", label: "empty object", descriptor: {}, expected: false },
+        { field: "root", label: "unknown top-level member", descriptor: { ...validDescriptor, futureField: { any: "thing" } }, expected: true },
 
         // name
         { field: "name", label: "valid name", descriptor: { ...validDescriptor, name: "sockethub" }, expected: true },
@@ -192,10 +193,12 @@ describe("validateServiceDescriptor Ajv / CSP fallback parity", () => {
         { field: "apiVersion", label: "negative apiVersion", descriptor: { ...validDescriptor, apiVersion: -1 }, expected: false },
         { field: "apiVersion", label: "float apiVersion", descriptor: { ...validDescriptor, apiVersion: 1.5 }, expected: false },
         { field: "apiVersion", label: "string apiVersion", descriptor: { ...validDescriptor, apiVersion: "5" }, expected: false },
+        { field: "apiVersion", label: "missing apiVersion", descriptor: { name: "sockethub", platforms: [] }, expected: false },
 
         // platforms
         { field: "platforms", label: "empty platforms", descriptor: { ...validDescriptor, platforms: [] }, expected: true },
         { field: "platforms", label: "platform with extra member", descriptor: { ...validDescriptor, platforms: [{ id: "irc", apiVersion: 1, label: "IRC" }] }, expected: true },
+        { field: "platforms", label: "missing platforms", descriptor: { name: "sockethub", apiVersion: 5 }, expected: false },
         { field: "platforms", label: "non-array platforms", descriptor: { ...validDescriptor, platforms: {} }, expected: false },
         { field: "platforms", label: "platform array item", descriptor: { ...validDescriptor, platforms: [[]] }, expected: false },
         { field: "platforms", label: "platform missing id", descriptor: { ...validDescriptor, platforms: [{ apiVersion: 1 }] }, expected: false },
@@ -227,12 +230,16 @@ describe("validateServiceDescriptor Ajv / CSP fallback parity", () => {
         { field: "webpush", label: "webpush non-boolean scheduling (number)", descriptor: { ...validDescriptor, webpush: { publicKey: "k", scheduling: 1 } }, expected: false },
     ];
 
-    it("covers every top-level property declared in ServiceDescriptorSchema", () => {
+    it("has a rejecting case for every top-level property declared in ServiceDescriptorSchema", () => {
         const schemaProps = Object.keys(ServiceDescriptorSchema.properties).sort();
-        const coveredProps = [
-            ...new Set(parityCases.map((c) => c.field).filter((f) => f !== "root")),
+        const rejectedProps = [
+            ...new Set(
+                parityCases
+                    .filter((c) => !c.expected && c.field !== "root")
+                    .map((c) => c.field),
+            ),
         ].sort();
-        expect(coveredProps).toEqual(schemaProps);
+        expect(rejectedProps).toEqual(schemaProps);
     });
 
     for (const { label, descriptor, expected } of parityCases) {
