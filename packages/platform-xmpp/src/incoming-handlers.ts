@@ -254,11 +254,14 @@ export class IncomingHandlers {
     }
 
     presence(stanza: XmppElement): void {
-        const bareJid = (stanza.attrs.from ?? "").split("/")[0];
-        const actorType = this.session?.__knownRooms.has(bareJidKey(bareJid))
-            ? "room"
-            : "person";
         const fromJid = stanza.attrs.from ?? "";
+        const roomKey = bareJidKey(fromJid);
+        // XEP-0045 §7.1 delivers occupant presence before status 110 confirms our join.
+        const actorType =
+            this.session?.__knownRooms.has(roomKey) ||
+            this.session?.__pendingJoins.has(roomKey)
+                ? "room"
+                : "person";
         const statusText = stanza.getChildText("status");
 
         const actor: ActivityActor = { type: actorType, id: fromJid };

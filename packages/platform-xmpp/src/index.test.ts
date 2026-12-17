@@ -875,7 +875,11 @@ describe("XMPP", () => {
                 const done = sinon.fake();
                 const joining = xp.join(job.join as never, done);
                 await Promise.resolve();
-                receive(xml("presence", { from: room + "/other" }));
+                const occupant = "PartyRoom@Jabber.net/other";
+                receive(xml("presence", { from: occupant, to: actor.id }));
+                const sent = xp.sendToClient as sinon.SinonSpy;
+                sinon.assert.calledOnce(sent);
+                expect(sent.firstCall.args[0].actor).toEqual({ type: "room", id: occupant });
                 confirm("other@jabber.net/nick");
                 sinon.assert.notCalled(done);
                 expect(xp.__knownRooms.has(room)).toBeFalse();
@@ -947,6 +951,9 @@ describe("XMPP", () => {
                 expect(done.firstCall.args[0].message).toBe("conflict");
                 sinon.assert.notCalled(xp.sendToClient as sinon.SinonSpy);
                 expect(xp.__knownRooms.has(room)).toBeFalse();
+
+                receive(xml("presence", { from: room + "/other" }));
+                expect((xp.sendToClient as sinon.SinonSpy).firstCall.args[0].actor.type).toBe("person");
             });
 
             it("times out and ignores late confirmation", async () => {
