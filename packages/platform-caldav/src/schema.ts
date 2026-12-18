@@ -216,6 +216,72 @@ const syncObject = {
     not: { required: ["syncToken", "tokenOnly"] },
 };
 const calendarItem = { oneOf: [eventObject, taskObject] };
+// AJV's date-time format requires a zone. Validate floating times separately.
+const localDate =
+    "(?:\\d{4}-(?:(?:0[13578]|1[02])-31|" +
+    "(?:0[13-9]|1[0-2])-(?:29|30)|" +
+    "(?:0[1-9]|1[0-2])-(?:0[1-9]|1\\d|2[0-8]))|" +
+    "(?:\\d{2}(?:0[48]|[2468][048]|[13579][26])|(?:[02468][048]|[13579][26])00)-02-29)";
+const occurrenceDate = {
+    type: "string",
+    anyOf: [
+        { format: "date", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
+        {
+            format: "date-time",
+            pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+        },
+        { pattern: `^${localDate}T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d$` },
+    ],
+};
+const occurrenceDates = { type: "array", items: occurrenceDate };
+const overrideFields = {
+    recurrenceId: occurrenceDate,
+    startTime: occurrenceDate,
+    allDay: { type: "boolean" },
+    timeZone: shared.timeZone,
+    name: shared.name,
+    content: shared.content,
+    location: shared.location,
+};
+function exceptionFields(properties: Record<string, unknown>) {
+    return {
+        exceptions: occurrenceDates,
+        recurrenceDates: occurrenceDates,
+        overrides: {
+            type: "array",
+            items: {
+                type: "object",
+                required: ["recurrenceId"],
+                additionalProperties: false,
+                properties: { ...overrideFields, ...properties },
+            },
+        },
+    };
+}
+const responseItem = {
+    oneOf: [
+        {
+            ...eventObject,
+            properties: {
+                ...eventObject.properties,
+                ...exceptionFields({
+                    endTime: occurrenceDate,
+                    status: eventObject.properties.status,
+                }),
+            },
+        },
+        {
+            ...taskObject,
+            properties: {
+                ...taskObject.properties,
+                ...exceptionFields({
+                    due: occurrenceDate,
+                    status: taskObject.properties.status,
+                }),
+            },
+        },
+    ],
+};
 const mutationObject = {
     type: "object",
     required: ["id", "type"],
@@ -412,7 +478,7 @@ export const PlatformCalDavSchema = {
                         type: "array",
                         items: {
                             oneOf: [
-                                calendarItem,
+                                responseItem,
                                 {
                                     type: "object",
                                     required: [
@@ -460,7 +526,7 @@ export const PlatformCalDavSchema = {
                     type: { const: "collection" },
                     summary: { type: "string" },
                     totalItems: { type: "integer", minimum: 0 },
-                    items: { type: "array", items: calendarItem },
+                    items: { type: "array", items: responseItem },
                     removed: { type: "array", items: shared.id },
                     syncToken,
                     truncated: { type: "boolean" },
