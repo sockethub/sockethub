@@ -413,3 +413,90 @@ it("normalizes valid WKST and preserves invalid WKST without exposing it", () =>
         expect(isRecurrenceUpdateSupported(stored, stored.replace("FREQ=WEEKLY", "FREQ=DAILY"))).toBe(weekStart === "su");
     }
 });
+
+describe("recurrence exceptions on reads", () => {
+    const id = "https://calendar.example/series.ics";
+    const event = (fields: string) =>
+        `BEGIN:VEVENT\nUID:weekly\n${fields}\nEND:VEVENT`;
+    const master = "SUMMARY:Review\nDTSTART:20260803T090000Z\nRRULE:FREQ=WEEKLY;BYDAY=MO";
+
+    it("keeps the original occurrence identifier when a meeting moves", () => {
+        const item = parseICalendar([
+            "BEGIN:VCALENDAR",
+            event(`${master}\nEXDATE:20260817T090000Z`),
+            event("RECURRENCE-ID:20260824T090000Z\nDTSTART:20260824T140000Z\nDTEND:20260824T150000Z\nSUMMARY:Later\nLOCATION:Room 2\nDESCRIPTION:Review"),
+            event("RECURRENCE-ID:20260831T090000Z\nSTATUS:CANCELLED"),
+            "END:VCALENDAR",
+        ].join("\r\n"), id);
+        expect(item.recurrence).toEqual({ frequency: "weekly", byDay: ["MO"] });
+        expect(item.exceptions).toEqual(["2026-08-17T09:00:00Z"]);
+        expect(item.overrides).toEqual([
+            {
+                recurrenceId: "2026-08-24T09:00:00Z",
+                startTime: "2026-08-24T14:00:00Z",
+                endTime: "2026-08-24T15:00:00Z",
+                name: "Later",
+                location: "Room 2",
+                content: "Review",
+            },
+            { recurrenceId: "2026-08-31T09:00:00Z", status: "cancelled" },
+        ]);
+        expect(item.updateSupported).toBeFalse();
+    });
+
+    it("reads repeated and folded date lists without a rule", () => {
+        const item = parseICalendar(event([
+            "SUMMARY:Days",
+            "DTSTART;VALUE=DATE:20260801",
+            "EXDATE;VALUE=DATE:20260802,",
+            " 20260803",
+            "EXDATE;TZID=Europe/Paris:20260804T093000",
+            "RDATE;TZID=Europe/Paris:20260805T093000,",
+            "\t20260806T093000",
+            "RDATE;VALUE=DATE:20260807",
+        ].join("\r\n")), id);
+        expect(item.exceptions).toEqual(["2026-08-02", "2026-08-03", "2026-08-04T09:30:00"]);
+        expect(item.recurrenceDates).toEqual(["2026-08-05T09:30:00", "2026-08-06T09:30:00", "2026-08-07"]);
+        expect(item.recurrence).toBeUndefined();
+        expect(item.updateSupported).toBeFalse();
+    });
+
+    it("matches earlier task overrides by component and UID", () => {
+        const item = parseICalendar([
+            "BEGIN:VTODO\nUID:weekly\nRECURRENCE-ID;VALUE=DATE:20260817\nDUE;VALUE=DATE:20260818\nEND:VTODO",
+            "BEGIN:VTODO\nUID:weekly\nSUMMARY:Pay bills\nRRULE:FREQ=WEEKLY\nEND:VTODO",
+            event("RECURRENCE-ID:20260817\nSTATUS:CANCELLED"),
+            "BEGIN:VTODO\nUID:other\nRECURRENCE-ID:20260817\nSTATUS:CANCELLED\nEND:VTODO",
+        ].join("\n"), id);
+        expect(item.name).toBe("Pay bills");
+        expect(item.overrides).toEqual([
+            { recurrenceId: "2026-08-17", due: "2026-08-18", allDay: true },
+        ]);
+    });
+
+    it("skips invalid dates, periods, alarm properties and incomplete components", () => {
+        const item = parseICalendar([
+            event([master, "EXDATE:bad,20260230,20260817T090000Z",
+                "RDATE;VALUE=PERIOD:20260818T090000Z/PT1H",
+                "RDATE:20260819T250000Z,20260820",
+                "BEGIN:VALARM\nEXDATE:20260821\nEND:VALARM"].join("\n")),
+            event("RECURRENCE-ID:invalid\nSTATUS:CANCELLED"),
+            "BEGIN:VEVENT\nUID:weekly\nRECURRENCE-ID:20260822\nEND:VTODO",
+        ].join("\n"), id);
+        expect(item.exceptions).toEqual(["2026-08-17T09:00:00Z"]);
+        expect(item.recurrenceDates).toEqual(["2026-08-20"]);
+        expect(item.overrides).toBeUndefined();
+    });
+
+    it("preserves ordinary series and standalone feed components", () => {
+        expect(JSON.parse(JSON.stringify(parseICalendar(event(master), id)))).toEqual({
+            id, type: "event", uid: "weekly", name: "Review", updateSupported: true,
+            startTime: "2026-08-03T09:00:00Z",
+            recurrence: { frequency: "weekly", byDay: ["MO"] },
+        });
+        const single = parseICalendar(event("RECURRENCE-ID:20260824T090000Z\nSUMMARY:Moved\nDTSTART:20260824T140000Z"), id);
+        expect(single.name).toBe("Moved");
+        expect(single.overrides).toBeUndefined();
+        expect(() => parseICalendar("BEGIN:VEVENT\nEND:VTODO", id)).toThrow("invalid calendar data");
+    });
+});

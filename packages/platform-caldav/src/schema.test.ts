@@ -16,6 +16,9 @@ const validateMessage = ajv.compile({
         PlatformCalDavSchema.messageConstraints,
     ],
 });
+const formatted = new Ajv({ strict: false, allErrors: true });
+addFormats(formatted);
+const validateResponse = formatted.compile(PlatformCalDavSchema.responses);
 const actor = { id: "caldav:alice", type: "person" };
 
 describe("CalDAV schema", () => {
@@ -174,9 +177,6 @@ describe("CalDAV schema", () => {
     });
 
     it("accepts a fetched all-day series whose UNTIL is a date", () => {
-        const formatted = new Ajv({ strict: false, allErrors: true });
-        addFormats(formatted);
-        const validateResponse = formatted.compile(PlatformCalDavSchema.responses);
         const validateUpdate = formatted.compile({
             allOf: [
                 { type: "object", ...PlatformCalDavSchema.messages },
@@ -265,4 +265,66 @@ it("validates recurrence weekStart as an unnumbered weekday", () => {
     for (const weekStart of ["MO", "TU", "WE", "TH", "FR", "SA", "SU", "1MO", "Sunday", ""]) {
         expect(validateObject({ type: "event", name: "Weeks", startTime: "2026-08-03T09:00:00Z", recurrence: { frequency: "weekly", weekStart } })).toBe(/^(MO|TU|WE|TH|FR|SA|SU)$/.test(weekStart));
     }
+});
+
+describe("read-only recurrence fields", () => {
+    const id = "https://calendar.example/cal/series.ics";
+    const event = parseICalendar([
+        "BEGIN:VEVENT", "UID:event", "SUMMARY:Meeting",
+        "DTSTART;TZID=Europe/Paris:20260803T090000",
+        "EXDATE:20260810T070000Z", "RDATE;TZID=Europe/Paris:20260811T090000",
+        "END:VEVENT", "BEGIN:VEVENT", "UID:event",
+        "RECURRENCE-ID;TZID=Europe/Paris:20260817T090000",
+        "DTSTART;TZID=Europe/Paris:20260817T140000", "END:VEVENT",
+        "BEGIN:VEVENT", "UID:event", "RECURRENCE-ID:20260824T070000Z",
+        "STATUS:CANCELLED", "END:VEVENT",
+    ].join("\n"), id);
+    const task = parseICalendar([
+        "BEGIN:VTODO", "UID:task", "SUMMARY:Report", "END:VTODO",
+        "BEGIN:VTODO", "UID:task", "RECURRENCE-ID;VALUE=DATE:20260817",
+        "DUE;VALUE=DATE:20260818", "STATUS:IN-PROCESS", "END:VTODO",
+    ].join("\n"), "https://calendar.example/cal/task.ics");
+    const collection = (...items: unknown[]) => ({
+        "@context": [], type: "collection", totalItems: items.length, items,
+    });
+
+    it("validates parsed event and task exceptions in query and sync results", () => {
+        expect(event.overrides).toHaveLength(2);
+        expect(task.overrides).toHaveLength(1);
+        expect(validateResponse(collection(event, task))).toBeTrue();
+        expect(validateResponse({
+            ...collection(event, task), removed: [], truncated: false, syncToken: "next",
+        })).toBeTrue();
+    });
+
+    it("rejects invalid dates, unknown fields and incompatible overrides", () => {
+        const recurrenceId = "2026-08-17";
+        for (const override of [
+            { status: "cancelled" }, { recurrenceId: "2026-02-30" },
+            { recurrenceId, startTime: "2026-08-17T25:30:00" },
+            { recurrenceId: "2026-02-29T09:00:00" },
+            { recurrenceId, status: "completed" }, { recurrenceId, id },
+            { recurrenceId, due: recurrenceId }, { recurrenceId, overrides: [] },
+        ]) {
+            expect(validateResponse(collection({ ...event, overrides: [override] }))).toBeFalse();
+        }
+        expect(validateResponse(collection({ ...event, exceptions: ["bad"] }))).toBeFalse();
+        expect(validateResponse(collection({ ...task, recurrenceDates: ["bad"] }))).toBeFalse();
+        expect(validateResponse(collection({
+            ...task, overrides: [{ recurrenceId, status: "confirmed" }],
+        }))).toBeFalse();
+    });
+
+    it("rejects each read-only field on create and update", () => {
+        const target = { type: "calendar", id: "https://calendar.example/cal/" };
+        const object = { type: "event", name: "Review", id, uid: "event", etag: "1", startTime: "2026-08-03T09:00:00Z" };
+        for (const type of ["create", "update"]) {
+            expect(validateMessage({ type, actor, target, object })).toBeTrue();
+            for (const field of ["exceptions", "recurrenceDates", "overrides"] as const) {
+                expect(validateMessage({
+                    type, actor, target, object: { ...object, [field]: event[field] },
+                })).toBeFalse();
+            }
+        }
+    });
 });

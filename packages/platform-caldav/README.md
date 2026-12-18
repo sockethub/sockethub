@@ -318,6 +318,36 @@ a `recipients` array. Events support `status` (`tentative`, `confirmed`, or
 `cancelled`). Tasks support `due`, `status`, `completedTime`, and
 `percentComplete`.
 
+### Recurrence exceptions on reads
+
+CalDAV `query` and `sync` return one item per resource. Clients expand the
+master's `recurrence` rule, add `recurrenceDates` (`RDATE`) and remove
+`exceptions` (`EXDATE`). Both lists can appear without a rule. Match each
+entry in `overrides` to its original `recurrenceId` before applying the
+supplied replacement fields. A moved meeting keeps its original identifier.
+Suppress the occurrence when its override has `status` set to `cancelled`.
+
+```json
+{
+  "type": "event",
+  "name": "Weekly review",
+  "startTime": "2026-08-03T09:00:00Z",
+  "recurrence": { "frequency": "weekly" },
+  "exceptions": ["2026-08-17T09:00:00Z"],
+  "recurrenceDates": ["2026-08-18T09:00:00Z"],
+  "overrides": [
+    { "recurrenceId": "2026-08-24T09:00:00Z", "startTime": "2026-08-24T14:00:00Z" },
+    { "recurrenceId": "2026-08-31T09:00:00Z", "status": "cancelled" }
+  ],
+  "updateSupported": false
+}
+```
+
+Dates use `YYYY-MM-DD`. Timed values use UTC with a trailing `Z` or local
+wall time such as `2026-08-24T09:00:00` for floating or `TZID` values.
+Period-valued `RDATE` entries are skipped. Empty lists are omitted. These
+three fields are read-only. Resources with exceptions cannot be updated.
+
 ### Update and delete
 
 Update sends the complete event or task returned by `query`, including `id`,
@@ -398,7 +428,7 @@ administrator must explicitly enable `allowPrivateAddresses` or
 | Calendar queries | Supported | Supports component and UTC time-range filters. Without a range, a query returns a calendar snapshot. |
 | Published iCalendar feeds | Read-only | Reads `.ics` and `webcal://` subscription links without credentials, with component and time-range filters. Recurrences are not expanded. |
 | Conditional create, update, and delete | Supported | Uses ETags with `If-None-Match` and `If-Match` to prevent accidental overwrites. |
-| Recurrence | Partially supported | Common recurrence rules are parsed and generated. Resources with recurrence exceptions, exclusion dates, or multiple primary components are readable but rejected for update when rewriting could lose data. |
+| Recurrence | Partially supported | Reads and writes common rules. CalDAV reads also expose exclusions, additional dates and detached overrides. Updates reject resources with exceptions or multiple components. |
 | Scheduling data | Partially supported | Organizer and attendee properties are represented, but CalDAV scheduling inbox/outbox delivery, invitation responses, and server-side email are not implemented. |
 | Shared and delegated calendars | Read-only discovery only | Calendars returned from the user's calendar home can be queried, but creating shares, accepting invitations, proxy delegation, and ACL management are not implemented. |
 | Calendar collection management | Not supported | The platform does not create, rename, or delete calendar collections. |

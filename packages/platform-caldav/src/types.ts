@@ -95,7 +95,25 @@ export interface CalendarObjectInput {
     lastModified?: string;
 }
 
+export type CalendarOverride = Partial<
+    Pick<
+        CalendarObjectInput,
+        | "startTime"
+        | "endTime"
+        | "due"
+        | "allDay"
+        | "timeZone"
+        | "name"
+        | "content"
+        | "location"
+        | "status"
+    >
+> & { recurrenceId: string };
+
 export interface CalendarItem extends CalendarObjectInput {
+    exceptions?: string[];
+    recurrenceDates?: string[];
+    overrides?: CalendarOverride[];
     id: string;
     uid: string;
     etag?: string;
