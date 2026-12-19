@@ -546,7 +546,11 @@ function componentFields({ component, first }: Section, detached = false) {
     return item;
 }
 
-function addExceptions(item: CalendarItem, master: Section, sections: Section[]) {
+function addExceptions(
+    item: CalendarItem,
+    master: Section,
+    sections: Section[],
+) {
     const exceptions = dateList(master, "EXDATE");
     const recurrenceDates = dateList(master, "RDATE");
     if (exceptions.length) item.exceptions = exceptions;
