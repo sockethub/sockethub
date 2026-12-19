@@ -276,7 +276,7 @@ describe("read-only recurrence fields", () => {
         "END:VEVENT", "BEGIN:VEVENT", "UID:event",
         "RECURRENCE-ID;TZID=Europe/Paris:20260817T090000",
         "DTSTART;TZID=Europe/Paris:20260817T140000", "END:VEVENT",
-        "BEGIN:VEVENT", "UID:event", "RECURRENCE-ID:20260824T070000Z",
+        "BEGIN:VEVENT", "UID:event", "RECURRENCE-ID;RANGE=THISANDFUTURE:20260824T070000Z",
         "STATUS:CANCELLED", "END:VEVENT",
     ].join("\n"), id);
     const task = parseICalendar([
@@ -317,6 +317,7 @@ describe("read-only recurrence fields", () => {
             { recurrenceId: "2026-02-29T09:00:00" },
             { recurrenceId, status: "completed" }, { recurrenceId, id },
             { recurrenceId, due: recurrenceId }, { recurrenceId, overrides: [] },
+            { recurrenceId, range: "thisandprior" },
         ]) {
             expect(validateResponse(collection({ ...event, overrides: [override] }))).toBeFalse();
         }

@@ -239,6 +239,7 @@ const occurrenceDates = { type: "array", items: occurrenceDate };
 // drop the whole query or sync collection over one long DESCRIPTION.
 const overrideFields = {
     recurrenceId: occurrenceDate,
+    range: { type: "string", enum: ["thisandfuture"] },
     startTime: occurrenceDate,
     allDay: { type: "boolean" },
     timeZone: { type: "string", minLength: 1 },
