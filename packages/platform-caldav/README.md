@@ -344,7 +344,10 @@ Suppress the occurrence when its override has `status` set to `cancelled`.
 ```
 
 Dates use `YYYY-MM-DD`. Timed values use UTC with a trailing `Z` or local
-wall time such as `2026-08-24T09:00:00` for floating or `TZID` values.
+wall time such as `2026-08-24T09:00:00`. Local wall time is either floating
+or in the item's own `timeZone` (for an override, the override's
+`timeZone`). A value with a different `TZID` is converted to UTC, and one
+whose `TZID` is not an IANA zone the server knows is skipped.
 Period-valued `RDATE` entries are skipped. Empty lists are omitted. These
 three fields are read-only. Resources with exceptions cannot be updated.
 
