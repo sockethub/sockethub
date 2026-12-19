@@ -326,6 +326,8 @@ master's `recurrence` rule, add `recurrenceDates` (`RDATE`) and remove
 entry in `overrides` to its original `recurrenceId` before applying the
 supplied replacement fields. A moved meeting keeps its original identifier.
 Suppress the occurrence when its override has `status` set to `cancelled`.
+An override with `range` set to `thisandfuture` (`RANGE=THISANDFUTURE`)
+applies to its occurrence and every later one in the series.
 
 ```json
 {

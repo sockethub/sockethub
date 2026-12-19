@@ -108,7 +108,11 @@ export type CalendarOverride = Partial<
         | "location"
         | "status"
     >
-> & { recurrenceId: string };
+> & {
+    recurrenceId: string;
+    /** Set when `RECURRENCE-ID;RANGE=THISANDFUTURE` applies the override to later occurrences too. */
+    range?: "thisandfuture";
+};
 
 export interface CalendarItem extends CalendarObjectInput {
     exceptions?: string[];

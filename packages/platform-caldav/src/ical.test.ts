@@ -426,6 +426,7 @@ describe("recurrence exceptions on reads", () => {
             event(`${master}\nEXDATE:20260817T090000Z`),
             event("RECURRENCE-ID:20260824T090000Z\nDTSTART:20260824T140000Z\nDTEND:20260824T150000Z\nSUMMARY:Later\nLOCATION:Room 2\nDESCRIPTION:Review"),
             event("RECURRENCE-ID:20260831T090000Z\nSTATUS:CANCELLED"),
+            event("RECURRENCE-ID;RANGE=THISANDFUTURE:20260907T090000Z\nDTSTART:20260907T140000Z"),
             "END:VCALENDAR",
         ].join("\r\n"), id);
         expect(item.recurrence).toEqual({ frequency: "weekly", byDay: ["MO"] });
@@ -440,6 +441,11 @@ describe("recurrence exceptions on reads", () => {
                 content: "Review",
             },
             { recurrenceId: "2026-08-31T09:00:00Z", status: "cancelled" },
+            {
+                recurrenceId: "2026-09-07T09:00:00Z",
+                range: "thisandfuture",
+                startTime: "2026-09-07T14:00:00Z",
+            },
         ]);
         expect(item.updateSupported).toBeFalse();
     });

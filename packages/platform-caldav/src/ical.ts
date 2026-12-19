@@ -639,6 +639,8 @@ function addExceptions(
             recurrenceId,
             ...componentFields(section, true),
         };
+        if (original.params.RANGE?.toUpperCase() === "THISANDFUTURE")
+            override.range = "thisandfuture";
         const summary = first("SUMMARY")?.value;
         if (summary) override.name = unescapeText(summary);
         item.overrides ??= [];
