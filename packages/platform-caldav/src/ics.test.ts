@@ -76,6 +76,21 @@ describe("iCalendar feed parsing", () => {
         for (const item of result.items) expect(item.etag).toBeUndefined();
     });
 
+    it("includes added dates outside the master and rule with the master duration", () => {
+        const body = feed.replace("SUMMARY:Standup", "SUMMARY:Standup\nRDATE;TZID=Europe/Paris:20260803T090000");
+        const window = { startTime: "2026-08-03T07:14:59Z", endTime: "2026-08-03T08:00:00Z" };
+        for (const input of [body, body.replace(/^RRULE:.*$/m, "")]) {
+            expect(parseICalendarFeed(input, source, window).items).toHaveLength(1);
+            expect(parseICalendarFeed(input, source, { ...window, startTime: "2026-08-03T07:15:00Z" }).items).toHaveLength(0);
+        }
+    });
+
+    it("bounds zoned recurrence work across components without returning a partial feed", () => {
+        const dates = Array(2049).fill("20260803T090000").join(",");
+        const body = feed.replaceAll("BEGIN:VEVENT", `BEGIN:VEVENT\nRDATE;TZID=Europe/Paris:${dates}`);
+        expect(() => parseICalendarFeed(body, source)).toThrow("recurrence limit");
+    });
+
     it("filters by component type and time range without expanding recurrences", () => {
         expect(parseICalendarFeed(feed, source, { type: "task" }).items.map((item) => item.uid)).toEqual(["task@example"]);
         const january = parseICalendarFeed(feed, source, {

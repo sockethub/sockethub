@@ -1,4 +1,8 @@
-import { parseICalendar } from "./ical.js";
+import {
+    parseICalendar,
+    RecurrenceLimitError,
+    RecurrenceZones,
+} from "./ical.js";
 import type { CalendarComponent, CalendarItem, QueryInput } from "./types.js";
 
 export interface ICalendarFeed {
@@ -213,6 +217,22 @@ export function matchesRange(item: CalendarItem, query: QueryInput): boolean {
             : undefined);
     const start = first ?? last;
     const end = last ?? first;
+    // RDATE can precede DTSTART or outlive a bounded rule. The parser
+    // normalizes zoned additions to UTC, so bare values are floating.
+    const duration = Math.max(0, (end ?? 0) - (start ?? 0));
+    for (const date of item.recurrenceDates ?? []) {
+        const added = instant(date);
+        if (
+            added === undefined ||
+            (rangeEnd !== undefined && added >= rangeEnd)
+        )
+            continue;
+        if (
+            rangeStart === undefined ||
+            (duration ? added + duration > rangeStart : added >= rangeStart)
+        )
+            return true;
+    }
     if (start === undefined || end === undefined) return false;
     if (rangeEnd !== undefined && start >= rangeEnd) return false;
     if (rangeStart === undefined) return true;
@@ -245,6 +265,7 @@ export function parseICalendarFeed(
         throw new Error("not an iCalendar document");
     const calendarName = propertyValue(unfolded, "X-WR-CALNAME");
     const items: CalendarItem[] = [];
+    const zones = new RecurrenceZones();
     let skipped = 0;
     for (const match of calendarComponents(unfolded)) {
         const component = COMPONENT_NAMES[match.name];
@@ -259,8 +280,11 @@ export function parseICalendarFeed(
             item = parseICalendar(
                 `BEGIN:VCALENDAR\r\n${match.block}\r\nEND:VCALENDAR\r\n`,
                 `${sourceUrl}#${fragment}`,
+                undefined,
+                zones,
             );
-        } catch {
+        } catch (error) {
+            if (error instanceof RecurrenceLimitError) throw error;
             skipped += 1;
             continue;
         }

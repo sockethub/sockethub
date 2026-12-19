@@ -13,6 +13,7 @@ import {
     isRecurrenceUpdateSupported,
     isUpdateSupported,
     parseICalendar,
+    RecurrenceZones,
 } from "./ical.js";
 import type {
     CalendarDescription,
@@ -59,12 +60,18 @@ function isICloudCalDavUrl(url: URL): boolean {
     );
 }
 
-function calendarItem(data: string, id: string, etag: unknown): CalendarItem {
+function calendarItem(
+    data: string,
+    id: string,
+    etag: unknown,
+    zones: RecurrenceZones,
+): CalendarItem {
     try {
         return parseICalendar(
             data,
             id,
             typeof etag === "string" ? etag : undefined,
+            zones,
         );
     } catch {
         throw new CalDavFailure("caldav:invalid-response");
@@ -207,6 +214,7 @@ export class CalDavClient extends DavClient {
     ): Promise<CalendarItem[]> {
         const types = query.type ? [query.type] : calendar.components;
         const items: CalendarItem[] = [];
+        const zones = new RecurrenceZones();
         for (const type of types) {
             const response = await this.request(new URL(calendar.id), {
                 method: "REPORT",
@@ -230,6 +238,7 @@ export class CalDavClient extends DavClient {
                         data,
                         new URL(itemHref, calendar.id).href,
                         props.getetag,
+                        zones,
                     ),
                 );
             }
@@ -254,12 +263,18 @@ export class CalDavClient extends DavClient {
             },
             syncToken,
         );
+        const zones = new RecurrenceZones();
         return {
             ...result,
             items: resources
                 .filter((resource) => HAS_EVENT_OR_TASK.test(resource.data))
                 .map((resource) =>
-                    calendarItem(resource.data, resource.id, resource.etag),
+                    calendarItem(
+                        resource.data,
+                        resource.id,
+                        resource.etag,
+                        zones,
+                    ),
                 ),
         };
     }
