@@ -234,14 +234,17 @@ const occurrenceDate = {
     ],
 };
 const occurrenceDates = { type: "array", items: occurrenceDate };
+// Overrides are output only and copy text from detached components as the
+// server stored it, so they carry no input length limits. A limit here would
+// drop the whole query or sync collection over one long DESCRIPTION.
 const overrideFields = {
     recurrenceId: occurrenceDate,
     startTime: occurrenceDate,
     allDay: { type: "boolean" },
-    timeZone: shared.timeZone,
-    name: shared.name,
-    content: shared.content,
-    location: shared.location,
+    timeZone: { type: "string", minLength: 1 },
+    name: { type: "string", minLength: 1 },
+    content: { type: "string" },
+    location: { type: "string" },
 };
 function exceptionFields(properties: Record<string, unknown>) {
     return {
