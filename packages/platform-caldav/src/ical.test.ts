@@ -453,7 +453,7 @@ describe("recurrence exceptions on reads", () => {
     it("reads repeated and folded date lists without a rule", () => {
         const item = parseICalendar(event([
             "SUMMARY:Days",
-            "DTSTART;VALUE=DATE:20260801",
+            "DTSTART;VALUE=date:20260801",
             "EXDATE;VALUE=DATE:20260802,",
             " 20260803",
             "EXDATE;TZID=Europe/Paris:20260804T093000",
@@ -463,6 +463,7 @@ describe("recurrence exceptions on reads", () => {
         ].join("\r\n")), id);
         expect(item.exceptions).toEqual(["2026-08-02", "2026-08-03", "2026-08-04T07:30:00Z"]);
         expect(item.recurrenceDates).toEqual(["2026-08-05T07:30:00Z", "2026-08-06T07:30:00Z", "2026-08-07"]);
+        expect(item.allDay).toBeTrue();
         expect(item.recurrence).toBeUndefined();
         expect(item.updateSupported).toBeFalse();
     });
@@ -516,7 +517,7 @@ describe("recurrence exceptions on reads", () => {
 
     it("matches earlier task overrides by component and UID", () => {
         const item = parseICalendar([
-            "BEGIN:VTODO\nUID:weekly\nRECURRENCE-ID;VALUE=DATE:20260817\nDUE;VALUE=DATE:20260818\nEND:VTODO",
+            "BEGIN:VTODO\nUID:weekly\nRECURRENCE-ID;VALUE=DATE:20260817\nDUE;VALUE=date:20260818\nEND:VTODO",
             "BEGIN:VTODO\nUID:weekly\nSUMMARY:Pay bills\nRRULE:FREQ=WEEKLY\nEND:VTODO",
             event("RECURRENCE-ID:20260817\nSTATUS:CANCELLED"),
             "BEGIN:VTODO\nUID:other\nRECURRENCE-ID:20260817\nSTATUS:CANCELLED\nEND:VTODO",

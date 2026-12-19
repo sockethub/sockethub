@@ -604,7 +604,7 @@ function componentFields({ component, first }: Section, detached = false) {
     if (component === "event" && endTime) item.endTime = endTime;
     if (component === "task" && dueTime) item.due = dueTime;
     if (temporal && (startTime || dueTime)) {
-        if (temporal.params.VALUE === "DATE") item.allDay = true;
+        if (temporal.params.VALUE?.toUpperCase() === "DATE") item.allDay = true;
         if (temporal.params.TZID) item.timeZone = temporal.params.TZID;
     }
     const status = first("STATUS")?.value.toLowerCase();
