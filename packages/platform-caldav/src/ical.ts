@@ -512,6 +512,7 @@ function zoneOffset(timeZone: string, instant: number): number | undefined {
     try {
         parts = new Intl.DateTimeFormat("en-US", {
             timeZone,
+            era: "short",
             year: "numeric",
             month: "2-digit",
             day: "2-digit",
@@ -525,24 +526,32 @@ function zoneOffset(timeZone: string, instant: number): number | undefined {
     }
     const field = (type: string) =>
         Number(parts.find((part) => part.type === type)?.value);
-    const wall = Date.UTC(
-        field("year"),
+    const wall = new Date(0);
+    const bc = parts.some((part) => part.type === "era" && part.value === "BC");
+    wall.setUTCFullYear(
+        bc ? 1 - field("year") : field("year"),
         field("month") - 1,
         field("day"),
-        field("hour"),
-        field("minute"),
-        field("second"),
     );
-    return wall - instant;
+    wall.setUTCHours(field("hour"), field("minute"), field("second"));
+    return wall.getTime() - instant;
 }
 
 /** A local wall time in an IANA zone as a UTC timestamp. */
 function zonedToUtc(local: string, timeZone: string): string | undefined {
     const wall = Date.parse(`${local}Z`);
-    const first = zoneOffset(timeZone, wall);
-    if (first === undefined) return undefined;
-    const second = zoneOffset(timeZone, wall - first) ?? first;
-    return new Date(wall - second).toISOString().replace(".000Z", "Z");
+    // RFC 5545 section 3.3.5 picks the earlier occurrence in a fold and
+    // the pre-transition offset in a gap. Try the prior day's offset first.
+    const before = zoneOffset(timeZone, wall - 86_400_000);
+    if (before === undefined) return undefined;
+    const current = zoneOffset(timeZone, wall - before);
+    if (current === undefined) return undefined;
+    // If neither candidate maps back to the wall time, it falls in a gap.
+    const offset =
+        current === before || zoneOffset(timeZone, wall - current) === current
+            ? current
+            : before;
+    return new Date(wall - offset).toISOString().replace(".000Z", "Z");
 }
 
 /**
@@ -555,8 +564,11 @@ function zonedDate(
 ): string | undefined {
     const date = recurrenceDate(value, params.VALUE);
     const zone = params.TZID;
-    if (!date || !zone || !LOCAL_DATE_TIME.test(date) || zone === referenceZone)
-        return date;
+    if (!date || !zone || !LOCAL_DATE_TIME.test(date)) return date;
+    if (zone === referenceZone)
+        return zoneOffset(zone, Date.parse(`${date}Z`)) === undefined
+            ? undefined
+            : date;
     return zonedToUtc(date, zone);
 }
 
@@ -596,7 +608,7 @@ function componentFields({ component, first }: Section, detached = false) {
     if (startTime) item.startTime = startTime;
     if (component === "event" && endTime) item.endTime = endTime;
     if (component === "task" && dueTime) item.due = dueTime;
-    if (temporal && (startTime || dueTime)) {
+    if (temporal && (temporal === start ? startTime : dueTime)) {
         if (temporal.params.VALUE?.toUpperCase() === "DATE") item.allDay = true;
         if (temporal.params.TZID) item.timeZone = temporal.params.TZID;
     }

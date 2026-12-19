@@ -468,6 +468,29 @@ describe("recurrence exceptions on reads", () => {
         expect(item.updateSupported).toBeFalse();
     });
 
+    it("uses the pre-transition offset for repeated and skipped times", () => {
+        const item = parseICalendar(event([
+            master,
+            "EXDATE;TZID=Europe/Paris:20261025T023000,20260329T023000",
+            "RDATE;TZID=America/New_York:20261101T013000,20260308T023000",
+        ].join("\n")), id);
+        expect(item.exceptions).toEqual(["2026-10-25T00:30:00Z", "2026-03-29T01:30:00Z"]);
+        expect(item.recurrenceDates).toEqual(["2026-11-01T05:30:00Z", "2026-03-08T07:30:00Z"]);
+    });
+
+    it("preserves years below 100 when converting a zoned date", () => {
+        const item = parseICalendar(event(`${master}\nRDATE;TZID=UTC:00500101T090000`), id);
+        expect(item.recurrenceDates).toEqual(["0050-01-01T09:00:00Z"]);
+    });
+
+    it("skips an unknown override zone without losing the recurrence id", () => {
+        const item = parseICalendar([
+            event(master),
+            event("RECURRENCE-ID:20260824T090000Z\nDTSTART;TZID=Mars/Olympus:20260824T140000"),
+        ].join("\n"), id);
+        expect(item.overrides).toEqual([{ recurrenceId: "2026-08-24T09:00:00Z" }]);
+    });
+
     it("distinguishes floating and series-zone values at the same wall time", () => {
         const item = parseICalendar([
             event([
