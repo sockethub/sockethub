@@ -297,6 +297,18 @@ describe("read-only recurrence fields", () => {
         })).toBeTrue();
     });
 
+    it("accepts override text longer than the input limits", () => {
+        const recurrenceId = "2026-08-17";
+        const override = {
+            recurrenceId,
+            name: "n".repeat(4097),
+            content: "c".repeat(65537),
+            location: "l".repeat(4097),
+            timeZone: "z".repeat(256),
+        };
+        expect(validateResponse(collection({ ...event, overrides: [override] }))).toBeTrue();
+    });
+
     it("rejects invalid dates, unknown fields and incompatible overrides", () => {
         const recurrenceId = "2026-08-17";
         for (const override of [
