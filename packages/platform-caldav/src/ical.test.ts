@@ -468,7 +468,27 @@ describe("recurrence exceptions on reads", () => {
         expect(item.updateSupported).toBeFalse();
     });
 
-    it("keeps dates in the series zone local and normalizes other zones to UTC", () => {
+    it("distinguishes floating and series-zone values at the same wall time", () => {
+        const item = parseICalendar([
+            event([
+                "SUMMARY:Review",
+                "DTSTART;TZID=Europe/Paris:20260803T090000",
+                "RRULE:FREQ=WEEKLY",
+                "EXDATE;TZID=Europe/Paris:20260810T090000",
+                "EXDATE:20260810T090000",
+                "RDATE;TZID=Europe/Paris:20260810T090000",
+                "RDATE:20260810T090000",
+            ].join("\n")),
+            event("RECURRENCE-ID;TZID=Europe/Paris:20260810T090000\nSTATUS:CANCELLED"),
+            event("RECURRENCE-ID:20260810T090000\nSTATUS:CANCELLED"),
+        ].join("\n"), id);
+        const expected = ["2026-08-10T07:00:00Z", "2026-08-10T09:00:00"];
+        expect(item.exceptions).toEqual(expected);
+        expect(item.recurrenceDates).toEqual(expected);
+        expect(item.overrides?.map((o) => o.recurrenceId)).toEqual(expected);
+    });
+
+    it("normalizes zoned recurrence dates to UTC and keeps override times local", () => {
         const zoned = parseICalendar([
             "BEGIN:VCALENDAR",
             event([
@@ -490,11 +510,11 @@ describe("recurrence exceptions on reads", () => {
         ].join("\r\n"), id);
         expect(zoned.timeZone).toBe("Europe/Paris");
         expect(zoned.exceptions).toEqual([
-            "2026-08-10T09:00:00",
+            "2026-08-10T07:00:00Z",
             "2026-08-17T07:00:00Z",
             "2026-08-24T09:00:00",
         ]);
-        expect(zoned.recurrenceDates).toEqual(["2026-11-01T09:00:00"]);
+        expect(zoned.recurrenceDates).toEqual(["2026-11-01T08:00:00Z"]);
         expect(zoned.overrides).toEqual([
             {
                 recurrenceId: "2026-09-07T07:00:00Z",

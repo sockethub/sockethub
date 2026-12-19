@@ -346,10 +346,12 @@ applies to its occurrence and every later one in the series.
 ```
 
 Dates use `YYYY-MM-DD`. Timed values use UTC with a trailing `Z` or local
-wall time such as `2026-08-24T09:00:00`. Local wall time is either floating
-or in the item's own `timeZone` (for an override, the override's
-`timeZone`). A value with a different `TZID` is converted to UTC, and one
-whose `TZID` is not an IANA zone the server knows is skipped.
+wall time such as `2026-08-24T09:00:00`. In `exceptions`, `recurrenceDates` and
+`recurrenceId`, a local time is always floating. Values with a `TZID` are
+converted to UTC even when the zone matches the series. For example,
+09:00 in Paris in August becomes `07:00:00Z`, while floating 09:00 stays
+`09:00:00`. An override's own start, end and due times use its `timeZone`
+when present. Values requiring conversion from an unknown zone are skipped.
 Period-valued `RDATE` entries are skipped. Empty lists are omitted. These
 three fields are read-only. Resources with exceptions cannot be updated.
 

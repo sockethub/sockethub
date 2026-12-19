@@ -546,15 +546,12 @@ function zonedToUtc(local: string, timeZone: string): string | undefined {
 }
 
 /**
- * A recurrence date with its own TZID kept meaningful. A value in the
- * reference zone (the zone its owning DTSTART uses) stays as local wall time,
- * like that DTSTART. A value in any other zone is converted to UTC, and one
- * in a zone the runtime cannot resolve is dropped rather than misread.
- * Floating, UTC and date-only values are returned as written.
+ * Normalize zoned values to UTC unless a detached component supplies its
+ * own timeZone for local display. Keep floating, UTC and date-only values.
  */
 function zonedDate(
     { params, value }: { params: Record<string, string>; value: string },
-    referenceZone: string | undefined,
+    referenceZone?: string,
 ): string | undefined {
     const date = recurrenceDate(value, params.VALUE);
     const zone = params.TZID;
@@ -563,15 +560,11 @@ function zonedDate(
     return zonedToUtc(date, zone);
 }
 
-function dateList(
-    { values }: Section,
-    name: string,
-    referenceZone: string | undefined,
-): string[] {
+function dateList({ values }: Section, name: string): string[] {
     const dates: string[] = [];
     for (const { params, value } of values.get(name) ?? []) {
         for (const part of value.split(",")) {
-            const date = zonedDate({ params, value: part }, referenceZone);
+            const date = zonedDate({ params, value: part });
             if (date) dates.push(date);
         }
     }
@@ -619,11 +612,10 @@ function addExceptions(
     master: Section,
     sections: Section[],
 ) {
-    // Values in the item's own timeZone stay local like its startTime;
-    // values in any other zone are normalized to UTC.
-    const masterZone = item.timeZone;
-    const exceptions = dateList(master, "EXDATE", masterZone);
-    const recurrenceDates = dateList(master, "RDATE", masterZone);
+    // Recurrence keys have no per-value timeZone. Reserve bare times for
+    // floating values even when a TZID matches the series.
+    const exceptions = dateList(master, "EXDATE");
+    const recurrenceDates = dateList(master, "RDATE");
     if (exceptions.length) item.exceptions = exceptions;
     if (recurrenceDates.length) item.recurrenceDates = recurrenceDates;
     if (master.first("RECURRENCE-ID")) return;
@@ -633,7 +625,7 @@ function addExceptions(
         const { first } = section;
         const original = first("RECURRENCE-ID");
         if (!original || first("UID")?.value !== uid) continue;
-        const recurrenceId = zonedDate(original, masterZone);
+        const recurrenceId = zonedDate(original);
         if (!recurrenceId) continue;
         const override: CalendarOverride = {
             recurrenceId,
