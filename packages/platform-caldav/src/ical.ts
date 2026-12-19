@@ -506,11 +506,72 @@ function recurrenceDate(value: string, kind?: string): string | undefined {
     return utcTimestamp(utc) ? parseDate(value) : undefined;
 }
 
-function dateList({ values }: Section, name: string): string[] {
+/** Milliseconds a zone is ahead of UTC at an instant, or undefined for an unknown zone. */
+function zoneOffset(timeZone: string, instant: number): number | undefined {
+    let parts: Intl.DateTimeFormatPart[];
+    try {
+        parts = new Intl.DateTimeFormat("en-US", {
+            timeZone,
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+            hourCycle: "h23",
+        }).formatToParts(new Date(instant));
+    } catch {
+        return undefined;
+    }
+    const field = (type: string) =>
+        Number(parts.find((part) => part.type === type)?.value);
+    const wall = Date.UTC(
+        field("year"),
+        field("month") - 1,
+        field("day"),
+        field("hour"),
+        field("minute"),
+        field("second"),
+    );
+    return wall - instant;
+}
+
+/** A local wall time in an IANA zone as a UTC timestamp. */
+function zonedToUtc(local: string, timeZone: string): string | undefined {
+    const wall = Date.parse(`${local}Z`);
+    const first = zoneOffset(timeZone, wall);
+    if (first === undefined) return undefined;
+    const second = zoneOffset(timeZone, wall - first) ?? first;
+    return new Date(wall - second).toISOString().replace(".000Z", "Z");
+}
+
+/**
+ * A recurrence date with its own TZID kept meaningful. A value in the
+ * reference zone (the zone its owning DTSTART uses) stays as local wall time,
+ * like that DTSTART. A value in any other zone is converted to UTC, and one
+ * in a zone the runtime cannot resolve is dropped rather than misread.
+ * Floating, UTC and date-only values are returned as written.
+ */
+function zonedDate(
+    { params, value }: { params: Record<string, string>; value: string },
+    referenceZone: string | undefined,
+): string | undefined {
+    const date = recurrenceDate(value, params.VALUE);
+    const zone = params.TZID;
+    if (!date || !zone || !LOCAL_DATE_TIME.test(date) || zone === referenceZone)
+        return date;
+    return zonedToUtc(date, zone);
+}
+
+function dateList(
+    { values }: Section,
+    name: string,
+    referenceZone: string | undefined,
+): string[] {
     const dates: string[] = [];
     for (const { params, value } of values.get(name) ?? []) {
         for (const part of value.split(",")) {
-            const date = recurrenceDate(part, params.VALUE);
+            const date = zonedDate({ params, value: part }, referenceZone);
             if (date) dates.push(date);
         }
     }
@@ -528,10 +589,17 @@ function componentFields({ component, first }: Section, detached = false) {
         item.content = unescapeText(first("DESCRIPTION")?.value ?? "");
     if (first("LOCATION"))
         item.location = unescapeText(first("LOCATION")?.value ?? "");
-    const date = detached ? recurrenceDate : parseDate;
-    const startTime = start && date(start.value, start.params.VALUE);
-    const endTime = end && date(end.value, end.params.VALUE);
-    const dueTime = due && date(due.value, due.params.VALUE);
+    // A detached override reports times in its own DTSTART (or DUE) zone;
+    // an end or due in a different zone is converted to UTC.
+    const zone = temporal?.params.TZID;
+    const date = (
+        property: { params: Record<string, string>; value: string } | undefined,
+    ) =>
+        property &&
+        (detached ? zonedDate(property, zone) : parseDate(property.value));
+    const startTime = date(start);
+    const endTime = date(end);
+    const dueTime = date(due);
     if (startTime) item.startTime = startTime;
     if (component === "event" && endTime) item.endTime = endTime;
     if (component === "task" && dueTime) item.due = dueTime;
@@ -551,8 +619,11 @@ function addExceptions(
     master: Section,
     sections: Section[],
 ) {
-    const exceptions = dateList(master, "EXDATE");
-    const recurrenceDates = dateList(master, "RDATE");
+    // Values in the item's own timeZone stay local like its startTime;
+    // values in any other zone are normalized to UTC.
+    const masterZone = item.timeZone;
+    const exceptions = dateList(master, "EXDATE", masterZone);
+    const recurrenceDates = dateList(master, "RDATE", masterZone);
     if (exceptions.length) item.exceptions = exceptions;
     if (recurrenceDates.length) item.recurrenceDates = recurrenceDates;
     if (master.first("RECURRENCE-ID")) return;
@@ -562,10 +633,7 @@ function addExceptions(
         const { first } = section;
         const original = first("RECURRENCE-ID");
         if (!original || first("UID")?.value !== uid) continue;
-        const recurrenceId = recurrenceDate(
-            original.value,
-            original.params.VALUE,
-        );
+        const recurrenceId = zonedDate(original, masterZone);
         if (!recurrenceId) continue;
         const override: CalendarOverride = {
             recurrenceId,
