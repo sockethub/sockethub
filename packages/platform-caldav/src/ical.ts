@@ -2,8 +2,10 @@ import { randomUUID } from "node:crypto";
 import { timeZoneLines } from "./timezone.js";
 import type {
     AttachmentInput,
+    CalendarComponent,
     CalendarItem,
     CalendarObjectInput,
+    CalendarOverride,
     PersonInput,
     RecurrenceInput,
     ReminderInput,
@@ -475,40 +477,7 @@ function splitAlarms(section: string): {
     return { alarmBlocks, componentLines };
 }
 
-/** Parse the interoperable item fields returned by CalDAV multiget/query responses. */
-export function parseICalendar(
-    body: string,
-    id: string,
-    etag?: string,
-): CalendarItem {
-    const unfolded = body.replace(/\r?\n[ \t]/g, "");
-    // The first event or task component, delimited by its own END line, found
-    // with one forward pass. A lazy BEGIN/END regex retries from every
-    // unclosed BEGIN and is quadratic on hostile input; choosing the type by
-    // searching the whole body also let an unclosed BEGIN:VTODO inside an
-    // event reclassify it.
-    const lines = unfolded.split(/\r?\n/);
-    let begin = -1;
-    let closing = -1;
-    let componentName: "VEVENT" | "VTODO" = "VEVENT";
-    for (let index = 0; index < lines.length; index += 1) {
-        const line = lines[index];
-        if (begin === -1) {
-            if (line === "BEGIN:VEVENT" || line === "BEGIN:VTODO") {
-                begin = index;
-                componentName = line.slice(
-                    "BEGIN:".length,
-                ) as typeof componentName;
-            }
-        } else if (line === `END:${componentName}`) {
-            closing = index;
-            break;
-        }
-    }
-    if (begin === -1 || closing === -1)
-        throw new Error("invalid calendar data");
-    const component = componentName === "VTODO" ? "task" : "event";
-    const section = lines.slice(begin + 1, closing).join("\n");
+function parseSection(component: CalendarComponent, section: string) {
     const { alarmBlocks, componentLines } = splitAlarms(section);
     const values = new Map<
         string,
@@ -522,14 +491,210 @@ export function parseICalendar(
         values.set(parsed.name, list);
     }
     const first = (name: string) => values.get(name)?.[0];
+    return { component, values, first, alarmBlocks };
+}
+
+type Section = ReturnType<typeof parseSection>;
+
+function recurrenceDate(value: string, kind?: string): string | undefined {
+    if (!/^\d{8}(?:T\d{6}Z?)?$/.test(value)) return undefined;
+    const dateOnly = value.length === 8;
+    const expected = dateOnly ? /^DATE$/i : /^DATE-TIME$/i;
+    if (kind && !expected.test(kind)) return undefined;
+    // Validate wall-clock fields without converting them to the host zone.
+    const utc = dateOnly ? `${value}T000000Z` : value.replace(/Z?$/, "Z");
+    return utcTimestamp(utc) ? parseDate(value) : undefined;
+}
+
+/** Milliseconds a zone is ahead of UTC at an instant, or undefined for an unknown zone. */
+function zoneOffset(timeZone: string, instant: number): number | undefined {
+    let parts: Intl.DateTimeFormatPart[];
+    try {
+        parts = new Intl.DateTimeFormat("en-US", {
+            timeZone,
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+            hourCycle: "h23",
+        }).formatToParts(new Date(instant));
+    } catch {
+        return undefined;
+    }
+    const field = (type: string) =>
+        Number(parts.find((part) => part.type === type)?.value);
+    const wall = Date.UTC(
+        field("year"),
+        field("month") - 1,
+        field("day"),
+        field("hour"),
+        field("minute"),
+        field("second"),
+    );
+    return wall - instant;
+}
+
+/** A local wall time in an IANA zone as a UTC timestamp. */
+function zonedToUtc(local: string, timeZone: string): string | undefined {
+    const wall = Date.parse(`${local}Z`);
+    const first = zoneOffset(timeZone, wall);
+    if (first === undefined) return undefined;
+    const second = zoneOffset(timeZone, wall - first) ?? first;
+    return new Date(wall - second).toISOString().replace(".000Z", "Z");
+}
+
+/**
+ * A recurrence date with its own TZID kept meaningful. A value in the
+ * reference zone (the zone its owning DTSTART uses) stays as local wall time,
+ * like that DTSTART. A value in any other zone is converted to UTC, and one
+ * in a zone the runtime cannot resolve is dropped rather than misread.
+ * Floating, UTC and date-only values are returned as written.
+ */
+function zonedDate(
+    { params, value }: { params: Record<string, string>; value: string },
+    referenceZone: string | undefined,
+): string | undefined {
+    const date = recurrenceDate(value, params.VALUE);
+    const zone = params.TZID;
+    if (!date || !zone || !LOCAL_DATE_TIME.test(date) || zone === referenceZone)
+        return date;
+    return zonedToUtc(date, zone);
+}
+
+function dateList(
+    { values }: Section,
+    name: string,
+    referenceZone: string | undefined,
+): string[] {
+    const dates: string[] = [];
+    for (const { params, value } of values.get(name) ?? []) {
+        for (const part of value.split(",")) {
+            const date = zonedDate({ params, value: part }, referenceZone);
+            if (date) dates.push(date);
+        }
+    }
+    return dates;
+}
+
+function componentFields({ component, first }: Section, detached = false) {
+    const item: Omit<CalendarOverride, "recurrenceId"> = {};
+    const start = first("DTSTART");
+    const end = first("DTEND");
+    const due = first("DUE");
+    const temporal =
+        start ?? (detached && component === "task" ? due : undefined);
+    if (first("DESCRIPTION"))
+        item.content = unescapeText(first("DESCRIPTION")?.value ?? "");
+    if (first("LOCATION"))
+        item.location = unescapeText(first("LOCATION")?.value ?? "");
+    // A detached override reports times in its own DTSTART (or DUE) zone;
+    // an end or due in a different zone is converted to UTC.
+    const zone = temporal?.params.TZID;
+    const date = (
+        property: { params: Record<string, string>; value: string } | undefined,
+    ) =>
+        property &&
+        (detached ? zonedDate(property, zone) : parseDate(property.value));
+    const startTime = date(start);
+    const endTime = date(end);
+    const dueTime = date(due);
+    if (startTime) item.startTime = startTime;
+    if (component === "event" && endTime) item.endTime = endTime;
+    if (component === "task" && dueTime) item.due = dueTime;
+    if (temporal && (startTime || dueTime)) {
+        if (temporal.params.VALUE?.toUpperCase() === "DATE") item.allDay = true;
+        if (temporal.params.TZID) item.timeZone = temporal.params.TZID;
+    }
+    const status = first("STATUS")?.value.toLowerCase();
+    // Keep only values valid for this component so a fetched item still passes update validation.
+    if (status && STATUSES[component].includes(status))
+        item.status = status as CalendarItem["status"];
+    return item;
+}
+
+function addExceptions(
+    item: CalendarItem,
+    master: Section,
+    sections: Section[],
+) {
+    // Values in the item's own timeZone stay local like its startTime;
+    // values in any other zone are normalized to UTC.
+    const masterZone = item.timeZone;
+    const exceptions = dateList(master, "EXDATE", masterZone);
+    const recurrenceDates = dateList(master, "RDATE", masterZone);
+    if (exceptions.length) item.exceptions = exceptions;
+    if (recurrenceDates.length) item.recurrenceDates = recurrenceDates;
+    if (master.first("RECURRENCE-ID")) return;
+    const uid = master.first("UID")?.value;
+    for (const section of sections) {
+        if (section === master || section.component !== item.type) continue;
+        const { first } = section;
+        const original = first("RECURRENCE-ID");
+        if (!original || first("UID")?.value !== uid) continue;
+        const recurrenceId = zonedDate(original, masterZone);
+        if (!recurrenceId) continue;
+        const override: CalendarOverride = {
+            recurrenceId,
+            ...componentFields(section, true),
+        };
+        if (original.params.RANGE?.toUpperCase() === "THISANDFUTURE")
+            override.range = "thisandfuture";
+        const summary = first("SUMMARY")?.value;
+        if (summary) override.name = unescapeText(summary);
+        item.overrides ??= [];
+        item.overrides.push(override);
+    }
+}
+
+/** Parse the interoperable item fields returned by CalDAV multiget/query responses. */
+export function parseICalendar(
+    body: string,
+    id: string,
+    etag?: string,
+): CalendarItem {
+    const unfolded = body.replace(/\r?\n[ \t]/g, "");
+    // Collect disjoint sections, each delimited by its own END line,
+    // with one forward pass. A lazy BEGIN/END regex retries from every
+    // unclosed BEGIN and is quadratic on hostile input; choosing the type by
+    // searching the whole body also let an unclosed BEGIN:VTODO inside an
+    // event reclassify it.
+    const lines = unfolded.split(/\r?\n/);
+    let begin = -1;
+    let hasMethod = false;
+    const sections: Section[] = [];
+    let componentName: "VEVENT" | "VTODO" = "VEVENT";
+    for (let index = 0; index < lines.length; index += 1) {
+        const line = lines[index];
+        if (begin === -1) {
+            if (/^METHOD[;:]/i.test(line)) hasMethod = true;
+            if (line === "BEGIN:VEVENT" || line === "BEGIN:VTODO") {
+                begin = index;
+                componentName = line.slice(
+                    "BEGIN:".length,
+                ) as typeof componentName;
+            }
+        } else if (line === `END:${componentName}`) {
+            sections.push(
+                parseSection(
+                    componentName === "VTODO" ? "task" : "event",
+                    lines.slice(begin + 1, index).join("\n"),
+                ),
+            );
+            begin = -1;
+        }
+    }
+    // Published feeds also parse detached components on their own.
+    const master =
+        sections.find(({ values }) => !values.has("RECURRENCE-ID")) ??
+        sections[0];
+    if (!master) throw new Error("invalid calendar data");
+    const { component, values, first, alarmBlocks } = master;
     const uid = first("UID")?.value;
     const summary = first("SUMMARY")?.value;
     if (!uid || !summary)
         throw new Error("calendar item is missing UID or SUMMARY");
-    const start = first("DTSTART");
-    const end = first("DTEND");
-    const due = first("DUE");
-    const timeZone = start?.params.TZID;
     const item: CalendarItem = {
         id,
         etag,
@@ -541,28 +706,14 @@ export function parseICalendar(
     const created = utcTimestamp(first("CREATED")?.value);
     // DTSTAMP is the last revision time only when the resource carries no
     // METHOD; in a scheduling message it is when the message was sent.
-    const hasMethod = lines
-        .slice(0, begin)
-        .some((line) => /^METHOD[;:]/i.test(line));
     const lastModified =
         utcTimestamp(first("LAST-MODIFIED")?.value) ??
         (hasMethod ? undefined : utcTimestamp(first("DTSTAMP")?.value));
     if (created) item.created = created;
     if (lastModified) item.lastModified = lastModified;
-    if (first("DESCRIPTION"))
-        item.content = unescapeText(first("DESCRIPTION")?.value ?? "");
-    if (first("LOCATION"))
-        item.location = unescapeText(first("LOCATION")?.value ?? "");
+    Object.assign(item, componentFields(master));
     if (first("URL")) item.url = first("URL")?.value;
-    if (start) item.startTime = parseDate(start.value);
-    if (end) item.endTime = parseDate(end.value);
-    if (component === "task" && due) item.due = parseDate(due.value);
-    if (start?.params.VALUE === "DATE") item.allDay = true;
-    if (timeZone) item.timeZone = timeZone;
-    const status = first("STATUS")?.value.toLowerCase();
-    // Keep only values valid for this component so a fetched item still passes update validation.
-    if (status && STATUSES[component].includes(status))
-        item.status = status as CalendarItem["status"];
+    addExceptions(item, master, sections);
     if (component === "task" && first("COMPLETED"))
         item.completedTime = parseDate(first("COMPLETED")?.value ?? "");
     const percentComplete = Number(first("PERCENT-COMPLETE")?.value);
@@ -698,7 +849,7 @@ export function isUpdateSupported(body: string): boolean {
             if (line === `END:${open}`) {
                 components += 1;
                 open = undefined;
-            } else if (/^(?:RECURRENCE-ID|EXDATE|RDATE)(?:;|:)/.test(line))
+            } else if (/^(?:RECURRENCE-ID|EXDATE|RDATE)(?:;|:)/i.test(line))
                 supported = false;
         } else if (line === "BEGIN:VEVENT" || line === "BEGIN:VTODO")
             open = line.slice("BEGIN:".length);
