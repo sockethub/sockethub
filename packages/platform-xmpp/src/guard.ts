@@ -46,14 +46,17 @@ type XmppTransportClass = {
  * `_status`, `_attachSocket`, and `lib/dns.js`), so recheck it on every
  * `@xmpp/*` bump; `dist.test.ts` checks the built bundle.
  */
-export function resolveWithoutHostMeta(client: XmppClientInstance): void {
+export function resolveWithoutHostMeta(
+    client: XmppClientInstance,
+    resolve: typeof resolveDns = resolveDns,
+): void {
     const entity = client as ResolvingClient;
     const connectUri = entity.connect;
     entity.connect = async function (service: string) {
         if (!service || /:\/\//.test(service)) {
             return connectUri.call(this, service);
         }
-        const records = await resolveDns(service, {
+        const records = await resolve(service, {
             srv: [
                 { service: "xmpps-client", protocol: "tcp" },
                 { service: "xmpp-client", protocol: "tcp" },

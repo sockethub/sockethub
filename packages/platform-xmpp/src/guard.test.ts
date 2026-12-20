@@ -10,32 +10,87 @@ describe("resolveWithoutHostMeta", () => {
         globalThis.fetch = realFetch;
     });
 
-    it("resolves a bare host through DNS without fetching host-meta", async () => {
+    type Entity = XmppClientInstance & {
+        connect(service: string): Promise<unknown>;
+        reconnect: { stop(): void };
+    };
+
+    const freePort = async () => {
+        const server = createServer();
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+        const { port } = server.address() as { port: number };
+        await new Promise((resolve) => server.close(resolve));
+        return port;
+    };
+
+    const run = async (connectTo: (port: number, refused: number) => string) => {
         const fetches: string[] = [];
         globalThis.fetch = (async (input: string | URL | Request) => {
             fetches.push(String(input instanceof Request ? input.url : input));
             return new Response("<XRD/>");
         }) as typeof fetch;
+        let connections = 0;
+        const server = createServer((socket) => {
+            connections++;
+            socket.on("error", () => {});
+            socket.destroy();
+        });
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+        const { port } = server.address() as { port: number };
+        const refused = await freePort();
+        const lookups: unknown[][] = [];
+        // Controlled DNS: a refused candidate first, then the listener.
+        const resolve = async (...args: unknown[]) => {
+            lookups.push(args);
+            return [
+                { uri: `xmpp://127.0.0.1:${refused}` },
+                { uri: `xmpp://127.0.0.1:${port}` },
+                { uri: `xmpp://127.0.0.1:${port}` },
+            ];
+        };
         const xmpp = xmppClient({
-            service: "localhost",
-            domain: "localhost",
+            service: "example.org",
+            domain: "example.org",
             username: "u",
             password: "p",
             timeout: 2000,
-        }) as XmppClientInstance & {
-            connect(service: string): Promise<unknown>;
-            reconnect: { stop(): void };
-        };
+        }) as Entity;
         xmpp.reconnect.stop();
         xmpp.on("error", () => {});
-        const candidates: string[] = [];
-        xmpp.on("connecting", (uri) => candidates.push(String(uri)));
-        resolveWithoutHostMeta(xmpp);
+        resolveWithoutHostMeta(xmpp, resolve as never);
         guardXmppConnections(xmpp, true);
-        await xmpp.connect("localhost").catch(() => {});
-        await xmpp.stop().catch(() => {});
-        expect(fetches).toEqual([]);
-        expect(candidates.some((uri) => /^xmpps?:\/\/(127\.0\.0\.1|\[::1\]):522[23]$/.test(uri))).toBe(true);
+        try {
+            await xmpp.connect(connectTo(port, refused));
+        } finally {
+            await xmpp.stop().catch(() => {});
+            await new Promise((resolve) => server.close(resolve));
+        }
+        return { fetches, lookups, connections };
+    };
+
+    it("resolves a bare host through DNS without fetching host-meta", async () => {
+        const result = await run(() => "example.org");
+        expect(result.fetches).toEqual([]);
+        expect(result.lookups).toEqual([
+            [
+                "example.org",
+                {
+                    srv: [
+                        { service: "xmpps-client", protocol: "tcp" },
+                        { service: "xmpp-client", protocol: "tcp" },
+                    ],
+                },
+            ],
+        ]);
+        // The refused candidate is first, so connecting proves the failover.
+        expect(result.connections).toBe(1);
+    });
+
+    it("connects a URI service directly, without DNS", async () => {
+        const result = await run((port) => `xmpp://127.0.0.1:${port}`);
+        expect(result.fetches).toEqual([]);
+        expect(result.lookups).toEqual([]);
+        expect(result.connections).toBe(1);
     });
 });
 
