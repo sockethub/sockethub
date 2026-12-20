@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
+import { EventEmitter } from "node:events";
 import { createServer } from "node:net";
 import { client as xmppClient, type XmppClientInstance } from "@xmpp/client";
 
@@ -84,6 +85,52 @@ describe("resolveWithoutHostMeta", () => {
         ]);
         // The refused candidate is first, so connecting proves the failover.
         expect(result.connections).toBe(1);
+    });
+
+    it("drops a candidate that connects after the client was stopped", async () => {
+        class FakeSocket extends EventEmitter {
+            ended = false;
+            connect() {
+                sockets.push(this);
+            }
+            end() {
+                this.ended = true;
+            }
+        }
+        class FakeTransport {
+            socketParameters(uri: string) {
+                return uri.startsWith("xmpp:") ? { host: "192.0.2.1", port: 5222 } : undefined;
+            }
+        }
+        Object.assign(FakeTransport.prototype, { Socket: FakeSocket, Parser: class {} });
+        const sockets: FakeSocket[] = [];
+        const xmpp = xmppClient({
+            service: "example.org",
+            domain: "example.org",
+            username: "u",
+            password: "p",
+            timeout: 2000,
+        }) as Entity & { socket: unknown };
+        xmpp.reconnect.stop();
+        xmpp.on("error", () => {});
+        xmpp.transports.splice(0, xmpp.transports.length, FakeTransport as never);
+        resolveWithoutHostMeta(xmpp, (async () => [
+            { uri: "xmpp://192.0.2.1:5222" },
+            { uri: "xmpp://192.0.2.2:5222" },
+        ]) as never);
+
+        const connecting = xmpp.connect("example.org");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(sockets).toHaveLength(1);
+        await xmpp.stop();
+        sockets[0].emit("connect");
+
+        await expect(connecting).rejects.toThrow("stopped while connecting");
+        expect(sockets[0].ended).toBe(true);
+        // Neither attached nor replaced by the next candidate.
+        expect(sockets).toHaveLength(1);
+        expect(xmpp.socket).toBeNull();
+        expect(xmpp.status).toBe("offline");
     });
 
     it("connects a URI service directly, without DNS", async () => {

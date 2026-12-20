@@ -16,6 +16,7 @@ type ResolvingClient = XmppClientInstance & {
 
 type XmppTransportSocket = {
     connect(params: unknown): void;
+    end(): void;
     once(event: string, listener: (...args: unknown[]) => void): unknown;
     removeListener(
         event: string,
@@ -71,6 +72,11 @@ export function resolveWithoutHostMeta(
         try {
             await connectFirst(entity, uris);
         } catch (err) {
+            // A stopped client is already offline. Marking it disconnected
+            // again would arm the reconnect timer for it.
+            if (err instanceof StoppedWhileConnecting) {
+                throw err;
+            }
             await entity.disconnect();
             entity._status("disconnect");
             throw err;
@@ -78,12 +84,26 @@ export function resolveWithoutHostMeta(
     };
 }
 
-/** Connect to the first candidate that accepts, as `@xmpp/resolve` does. */
+class StoppedWhileConnecting extends Error {
+    constructor() {
+        super("XMPP client was stopped while connecting");
+    }
+}
+
+/**
+ * Connect to the first candidate that accepts, as `@xmpp/resolve` does, but
+ * give up if the client stops while a candidate is still dialing. Otherwise a
+ * late socket would attach to the stopped client, which would then open a
+ * stream and sign in with nobody holding it.
+ */
 async function connectFirst(
     entity: ResolvingClient,
     uris: string[],
 ): Promise<void> {
-    for (const uri of uris) {
+    for (const [index, uri] of uris.entries()) {
+        if (index > 0 && entity.status !== "connecting") {
+            throw new StoppedWhileConnecting();
+        }
         const Transport = entity._findTransport(uri);
         if (!Transport) {
             continue;
@@ -106,6 +126,10 @@ async function connectFirst(
             });
         } catch {
             continue;
+        }
+        if (entity.status !== "connecting") {
+            socket.end();
+            throw new StoppedWhileConnecting();
         }
         entity._attachSocket(socket);
         socket.emit("connect");
