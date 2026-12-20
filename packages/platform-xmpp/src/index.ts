@@ -61,7 +61,7 @@ import {
     PUBSUB_PUBLISH_OPTIONS_FEATURE,
     STANZA_ID_NS,
 } from "./constants.js";
-import { guardXmppConnections } from "./guard.js";
+import { guardXmppConnections, resolveWithoutHostMeta } from "./guard.js";
 import { IncomingHandlers } from "./incoming-handlers.js";
 import { classifyDisplayedChat } from "./jid.js";
 import { mamCompletion } from "./mam-completion.js";
@@ -252,6 +252,18 @@ export default class XMPP implements PersistentPlatformInterface {
 
         if (stopReconnection && this.__client) {
             this.log.debug(`stopping automatic reconnection for ${this.id}`);
+            // While it closes, xmpp.js writes the closing stream tag even when
+            // the server has already closed the connection (after a stream
+            // error such as `conflict`), and reports the failed write
+            // (`write EPIPE`) as an error. Keep that from reaching the client.
+            // The error being handled now still reaches every listener, since
+            // emit() works on a copy of the listener list.
+            this.__client.removeAllListeners("error");
+            this.__client.on("error", (err: unknown) => {
+                this.log.debug(
+                    `ignoring error from a closed XMPP client for ${this.id}: ${String(err)}`,
+                );
+            });
             this.__client.stop();
         }
 
@@ -388,7 +400,7 @@ export default class XMPP implements PersistentPlatformInterface {
             const xmppClient = this.__clientConstructor({
                 ...options,
                 timeout: this.config.connectTimeoutMs,
-                credentials: async (authenticate) => {
+                credentials: async (authenticate, mechanisms) => {
                     // Check this client's transport even if a later connect replaces it.
                     const socket = xmppClient.socket;
                     if (
@@ -400,17 +412,32 @@ export default class XMPP implements PersistentPlatformInterface {
                             "refusing to authenticate over an unencrypted XMPP stream",
                         );
                     }
+                    // xmpp.js leaves the choice to this callback; `mechanisms`
+                    // is in its priority order. These are an account's
+                    // credentials, so never fall back to ANONYMOUS.
+                    const mechanism = mechanisms.find(
+                        (name) => name !== "ANONYMOUS",
+                    );
+                    if (!mechanism) {
+                        throw new Error(
+                            "XMPP server offers no supported SASL mechanism for password login",
+                        );
+                    }
                     const previousListeners = new Set(
                         xmppClient.listeners("nonza"),
                     );
-                    const authentication = authenticate({ username, password });
-                    // xmpp.js leaves its SASL listener attached if the stream disconnects.
-                    const saslListeners = xmppClient
-                        .listeners("nonza")
-                        .filter((listener) => !previousListeners.has(listener));
+                    const authentication = authenticate(
+                        { username, password },
+                        mechanism,
+                    );
+                    // xmpp.js leaves its SASL listener attached if the stream
+                    // disconnects. It is added after an await, so look for it
+                    // when detaching rather than now.
                     const detachSasl = () => {
-                        for (const listener of saslListeners) {
-                            xmppClient.removeListener("nonza", listener);
+                        for (const listener of xmppClient.listeners("nonza")) {
+                            if (!previousListeners.has(listener)) {
+                                xmppClient.removeListener("nonza", listener);
+                            }
                         }
                     };
                     let onDisconnect: (() => void) | undefined;
@@ -446,6 +473,14 @@ export default class XMPP implements PersistentPlatformInterface {
                 },
             });
             this.__client = xmppClient;
+            // Ignore the server's FAST (XEP-0484) offer, so it never issues a
+            // login token: Sockethub keeps no credentials between sessions.
+            xmppClient.sasl2?.use(
+                "urn:xmpp:fast:0",
+                () => {},
+                () => {},
+            );
+            resolveWithoutHostMeta(this.__client);
             setTlsServername(this.__client, xmppCreds.domain);
             guardXmppConnections(
                 this.__client,

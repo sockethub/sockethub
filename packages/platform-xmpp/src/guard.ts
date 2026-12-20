@@ -1,23 +1,118 @@
 import { isIP } from "node:net";
 import { createGuardedLookup, isBlockedAddress } from "@sockethub/util/net";
 import type { XmppClientInstance } from "@xmpp/client";
-import hostMeta from "@xmpp/resolve/lib/http.js";
+import { resolve as resolveDns } from "@xmpp/resolve/lib/dns.js";
+
+type ResolvingClient = XmppClientInstance & {
+    connect(service: string): Promise<void>;
+    disconnect(): Promise<unknown>;
+    _findTransport(uri: string): XmppTransportClass | undefined;
+    _status(status: string, ...args: unknown[]): void;
+    _attachSocket(socket: XmppTransportSocket): void;
+    Transport?: XmppTransportClass;
+    Socket?: unknown;
+    Parser?: unknown;
+};
+
+type XmppTransportSocket = {
+    connect(params: unknown): void;
+    once(event: string, listener: (...args: unknown[]) => void): unknown;
+    removeListener(
+        event: string,
+        listener: (...args: unknown[]) => void,
+    ): unknown;
+    emit(event: string): boolean;
+};
+
+type XmppTransportClass = {
+    prototype: {
+        socketParameters(service: string): unknown;
+        Socket: new () => XmppTransportSocket;
+        Parser: unknown;
+    };
+};
 
 /**
- * Turn off `@xmpp/resolve`'s HTTP host-meta discovery. For a bare host it
- * makes an unguarded `fetch` to `https://<host>/.well-known/host-meta`, and
- * its links can switch the client onto the WebSocket transport. SRV and A
- * lookups are unaffected.
+ * Resolve a bare XMPP host through DNS only, without `@xmpp/resolve`'s HTTP
+ * host-meta discovery. For a bare host that discovery makes an unguarded
+ * `fetch` to `https://<host>/.well-known/host-meta`, and its links can switch
+ * the client onto the WebSocket transport.
  *
- * This patches xmpp.js internals, so recheck it on every `@xmpp/*` bump:
- * - it depends on the internal path `lib/http.js`, and on `resolve.js`
- *   reading `http.resolve` at call time;
- * - it only works if it modifies the same module copy the client uses. The
- *   platform's `dist` bundles `@xmpp/resolve`, so a `require` from
- *   `node_modules` would patch a copy nothing calls. `dist.test.ts` checks
- *   the built bundle.
+ * `@xmpp/resolve` is ESM, so its `http` module cannot be patched; this
+ * replaces the `connect` that its plugin installs instead. A service that is
+ * already a URI goes to that `connect` unchanged, and a bare host gets the
+ * same SRV and A/AAAA candidates and failover as `@xmpp/resolve`, minus the
+ * host-meta ones. It relies on xmpp.js internals (`_findTransport`,
+ * `_status`, `_attachSocket`, and `lib/dns.js`), so recheck it on every
+ * `@xmpp/*` bump; `dist.test.ts` checks the built bundle.
  */
-hostMeta.resolve = async () => [];
+export function resolveWithoutHostMeta(client: XmppClientInstance): void {
+    const entity = client as ResolvingClient;
+    const connectUri = entity.connect;
+    entity.connect = async function (service: string) {
+        if (!service || /:\/\//.test(service)) {
+            return connectUri.call(this, service);
+        }
+        const records = await resolveDns(service, {
+            srv: [
+                { service: "xmpps-client", protocol: "tcp" },
+                { service: "xmpp-client", protocol: "tcp" },
+            ],
+        });
+        const uris = [...new Set(records.map((record) => record.uri))].filter(
+            (uri) => entity._findTransport(uri),
+        );
+        if (uris.length === 0) {
+            throw new Error("No compatible transport found.");
+        }
+        try {
+            await connectFirst(entity, uris);
+        } catch (err) {
+            await entity.disconnect();
+            entity._status("disconnect");
+            throw err;
+        }
+    };
+}
+
+/** Connect to the first candidate that accepts, as `@xmpp/resolve` does. */
+async function connectFirst(
+    entity: ResolvingClient,
+    uris: string[],
+): Promise<void> {
+    for (const uri of uris) {
+        const Transport = entity._findTransport(uri);
+        if (!Transport) {
+            continue;
+        }
+        entity._status("connecting", uri);
+        const socket = new Transport.prototype.Socket();
+        try {
+            socket.connect(Transport.prototype.socketParameters(uri));
+            await new Promise<void>((resolve, reject) => {
+                const onConnect = () => {
+                    socket.removeListener("error", onError);
+                    resolve();
+                };
+                const onError = (err: unknown) => {
+                    socket.removeListener("connect", onConnect);
+                    reject(err);
+                };
+                socket.once("connect", onConnect);
+                socket.once("error", onError);
+            });
+        } catch {
+            continue;
+        }
+        entity._attachSocket(socket);
+        socket.emit("connect");
+        entity.Transport = Transport;
+        entity.Socket = Transport.prototype.Socket;
+        entity.Parser = Transport.prototype.Parser;
+        return;
+    }
+    throw new Error("Couldn't connect");
+}
 
 type SocketParams = { host?: unknown; lookup?: unknown };
 

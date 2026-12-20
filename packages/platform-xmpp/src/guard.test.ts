@@ -1,12 +1,42 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
 import { createServer } from "node:net";
 import { client as xmppClient, type XmppClientInstance } from "@xmpp/client";
-import hostMeta from "@xmpp/resolve/lib/http.js";
 
-import { guardXmppConnections } from "./guard.js";
+import { guardXmppConnections, resolveWithoutHostMeta } from "./guard.js";
 
-it("turns off host-meta discovery", async () => {
-    expect(await hostMeta.resolve("example.org")).toEqual([]);
+describe("resolveWithoutHostMeta", () => {
+    const realFetch = globalThis.fetch;
+    afterEach(() => {
+        globalThis.fetch = realFetch;
+    });
+
+    it("resolves a bare host through DNS without fetching host-meta", async () => {
+        const fetches: string[] = [];
+        globalThis.fetch = (async (input: string | URL | Request) => {
+            fetches.push(String(input instanceof Request ? input.url : input));
+            return new Response("<XRD/>");
+        }) as typeof fetch;
+        const xmpp = xmppClient({
+            service: "localhost",
+            domain: "localhost",
+            username: "u",
+            password: "p",
+            timeout: 2000,
+        }) as XmppClientInstance & {
+            connect(service: string): Promise<unknown>;
+            reconnect: { stop(): void };
+        };
+        xmpp.reconnect.stop();
+        xmpp.on("error", () => {});
+        const candidates: string[] = [];
+        xmpp.on("connecting", (uri) => candidates.push(String(uri)));
+        resolveWithoutHostMeta(xmpp);
+        guardXmppConnections(xmpp, true);
+        await xmpp.connect("localhost").catch(() => {});
+        await xmpp.stop().catch(() => {});
+        expect(fetches).toEqual([]);
+        expect(candidates.some((uri) => /^xmpps?:\/\/(127\.0\.0\.1|\[::1\]):522[23]$/.test(uri))).toBe(true);
+    });
 });
 
 describe("guardXmppConnections", () => {
