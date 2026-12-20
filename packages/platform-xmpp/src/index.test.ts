@@ -320,6 +320,7 @@ describe("XMPP", () => {
             join: sinon.fake.resolves(),
             stop: sinon.fake.resolves(),
             removeAllListeners: sinon.fake(),
+            hook: sinon.fake(),
         };
         clientFake = sinon.stub().returns(clientObjectFake);
 
@@ -469,6 +470,7 @@ describe("XMPP", () => {
 
     describe("Encrypted authentication", () => {
         const refusal = "refusing to authenticate over an unencrypted XMPP stream";
+        const mechanisms = ["SCRAM-SHA-1", "PLAIN", "ANONYMOUS"];
 
         async function authentication() {
             await new Promise<void>((resolve) => {
@@ -486,7 +488,7 @@ describe("XMPP", () => {
             const send = sinon.fake.resolves();
             for (const socket of [undefined, { writable: true }, { writable: true, url: "ws://localhost/xmpp" }]) {
                 clientObjectFake.socket = socket;
-                await expect(authenticate(send)).rejects.toThrow(refusal);
+                await expect(authenticate(send, mechanisms)).rejects.toThrow(refusal);
             }
             sinon.assert.notCalled(send);
         });
@@ -498,15 +500,15 @@ describe("XMPP", () => {
             try {
                 for (const socket of [tls, { writable: true, socket: tls }]) {
                     clientObjectFake.socket = socket;
-                    await authenticate(send);
+                    await authenticate(send, mechanisms);
                 }
                 sinon.assert.calledTwice(send);
                 sinon.assert.alwaysCalledWithExactly(send, {
                     username: "testingham",
                     password: "foobar",
-                });
+                }, "SCRAM-SHA-1");
                 clientObjectFake.socket = { writable: true };
-                await expect(authenticate(send)).rejects.toThrow(refusal);
+                await expect(authenticate(send, mechanisms)).rejects.toThrow(refusal);
                 sinon.assert.calledTwice(send);
             } finally {
                 tls.destroy();
@@ -527,11 +529,11 @@ describe("XMPP", () => {
             expect(xp.__client).toBe(replacement);
 
             const send = sinon.fake.resolves();
-            await expect(authenticateOld(send)).rejects.toThrow(refusal);
+            await expect(authenticateOld(send, mechanisms)).rejects.toThrow(refusal);
             sinon.assert.notCalled(send);
 
             const options = clientFake.secondCall.args[0] as XmppClientOptions;
-            await options.credentials(send);
+            await options.credentials(send, mechanisms);
             sinon.assert.calledOnce(send);
         });
 
@@ -581,11 +583,68 @@ describe("XMPP", () => {
             )).toBe(true);
         });
 
+        it("uses the server's preferred mechanism but never ANONYMOUS", async () => {
+            const authenticate = await authentication();
+            clientObjectFake.socket = { writable: true, url: "wss://jabber.net/xmpp" };
+            const send = sinon.fake.resolves();
+            await authenticate(send, ["PLAIN", "ANONYMOUS"]);
+            sinon.assert.calledOnceWithExactly(send, {
+                username: "testingham",
+                password: "foobar",
+            }, "PLAIN");
+            await expect(authenticate(send, ["ANONYMOUS"])).rejects.toThrow(
+                "no supported SASL mechanism",
+            );
+            sinon.assert.calledOnce(send);
+        });
+
+        it("does not request a FAST token when the server offers one", async () => {
+            const sent: XmppElement[] = [];
+            (clientFake as sinon.SinonStub).callsFake((options: XmppClientOptions) => {
+                const instance = client(options) as XmppClientInstance & {
+                    reconnect: { stop(): void };
+                };
+                instance.reconnect.stop();
+                instance.start = sinon.fake.resolves();
+                instance.stop = sinon.fake.resolves();
+                instance.send = sinon.fake((element: XmppElement) => {
+                    sent.push(element);
+                    return Promise.resolve();
+                });
+                instance.socket = { writable: true, url: "wss://jabber.net/xmpp" };
+                return instance;
+            });
+            await authentication();
+            const instance = xp.__client! as XmppClientInstance & EventEmitter;
+            instance.emit("element", xml("features", { xmlns: "http://etherx.jabber.org/streams" },
+                xml("authentication", { xmlns: "urn:xmpp:sasl:2" },
+                    xml("mechanism", {}, "PLAIN"),
+                    xml("inline", {},
+                        xml("fast", { xmlns: "urn:xmpp:fast:0" },
+                            xml("mechanism", {}, "HT-SHA-256-NONE"))))));
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            const request = sent.find((element) => element.name === "authenticate");
+            expect(request?.attrs.mechanism).toBe("PLAIN");
+            expect(request?.toString()).not.toContain("urn:xmpp:fast:0");
+
+            // A token the server sends anyway is not kept.
+            instance.emit("nonza", xml("success", { xmlns: "urn:xmpp:sasl:2" },
+                xml("authorization-identifier", {}, "testingham@jabber.net"),
+                xml("token", {
+                    xmlns: "urn:xmpp:fast:0",
+                    token: "unrequested",
+                    expiry: "2099-01-01T00:00:00Z",
+                })));
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            const { fast } = instance as unknown as { fast: { fetchToken(): Promise<unknown> } };
+            expect(await fast.fetchToken()).toBeUndefined();
+        });
+
         it("accepts a secure WebSocket transport", async () => {
             const authenticate = await authentication();
             clientObjectFake.socket = { writable: true, url: "wss://jabber.net/xmpp" };
             const send = sinon.fake.resolves();
-            await authenticate(send);
+            await authenticate(send, mechanisms);
             sinon.assert.calledOnce(send);
             const onDisconnect = (clientObjectFake.on as sinon.SinonSpy).getCalls()
                 .find((call) => call.args[0] === "disconnect")!.args[1];
@@ -596,7 +655,7 @@ describe("XMPP", () => {
         it("propagates authentication failures", async () => {
             const authenticate = await authentication();
             clientObjectFake.socket = { writable: true, url: "wss://jabber.net/xmpp" };
-            await expect(authenticate(sinon.fake.rejects(new Error("not-authorized"))))
+            await expect(authenticate(sinon.fake.rejects(new Error("not-authorized")), mechanisms))
                 .rejects.toThrow("not-authorized");
             const onDisconnect = (clientObjectFake.on as sinon.SinonSpy).getCalls()
                 .find((call) => call.args[0] === "disconnect")!.args[1];
@@ -731,6 +790,36 @@ describe("XMPP", () => {
             expect(xp.__client).toBeUndefined();
             expect((xp.sendToClient as sinon.SinonSpy).lastCall.args[0].object.status)
                 .toBe("failed");
+        });
+
+        it("ignores errors a stopped client emits while it closes", async () => {
+            (clientFake as sinon.SinonStub).callsFake((options: XmppClientOptions) => {
+                const instance = client(options) as XmppClientInstance & {
+                    reconnect: { stop(): void };
+                };
+                instance.reconnect.stop();
+                instance.start = sinon.fake.resolves();
+                instance.stop = sinon.fake.resolves();
+                return instance;
+            });
+            await new Promise<void>((resolve) => {
+                xp.connect(job.connect, credentials as never, () => resolve());
+            });
+            const instance = xp.__client! as XmppClientInstance & EventEmitter;
+            const sendToClient = xp.sendToClient as sinon.SinonSpy;
+            sendToClient.resetHistory();
+
+            instance.emit("error", Object.assign(new Error("Replaced by new connection"), {
+                condition: "conflict",
+            }));
+            sinon.assert.calledOnce(instance.stop as sinon.SinonSpy);
+            expect(sendToClient.getCalls().map((call) => call.args[0].type))
+                .toEqual(["connect", "error"]);
+            expect(sendToClient.firstCall.args[0].object.status).toBe("failed");
+
+            // Writing the closing stream tag fails on the closed socket.
+            instance.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+            sinon.assert.calledTwice(sendToClient);
         });
 
         it("does NOT terminate process on XMPP protocol errors (non-recoverable)", (done) => {

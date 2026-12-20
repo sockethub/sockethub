@@ -41,10 +41,13 @@ This requirement also applies to automatic reconnections.
 | --- | --- | --- | --- |
 | `type` | string | yes | Must be `"credentials"`. |
 | `userAddress` | string | yes | Bare JID, e.g. `user@jabber.net`. |
-| `resource` | string | yes | XMPP resource identifier (e.g. `"phone"`). |
+| `resource` | string | yes | XMPP resource identifier (e.g. `"phone"`). See below. |
 | `password` | string | yes | SASL password. Use this field for PLAIN-slot tokens too. |
 | `server` | string | no | Overrides the host from `userAddress`. Host name or `xmpp(s)://` URI. |
 | `port` | integer | no | Overrides the default port (1-65535). |
+
+A server that supports Bind 2 (XEP-0386) may add a suffix to the resource to
+keep it unique, so the bound resource can differ from the one requested.
 
 Without a `port`, a bare host is looked up through its `_xmpps-client` and
 `_xmpp-client` SRV records, and its own addresses on ports 5223 (direct TLS)
@@ -102,10 +105,10 @@ instance named `sc`.
 If your deployment expects a bearer-style token in the SASL PLAIN password
 slot, pass that token string as `password`. This is only a narrow
 compatibility mode. Dedicated token SASL mechanisms such as ejabberd
-`X-OAUTH2`, Prosody `OAUTHBEARER`, Prosody community `X-TOKEN`, and SASL2 FAST
-are not implemented by the bundled `@xmpp/client`, which only supports
-`SCRAM-SHA-1`, `PLAIN`, and `ANONYMOUS` and prefers `SCRAM-SHA-1` when both
-SCRAM and PLAIN are offered.
+`X-OAUTH2`, Prosody `OAUTHBEARER` and Prosody community `X-TOKEN` are not
+supported. The platform signs in with `SCRAM-SHA-1` or `PLAIN`, preferring
+`SCRAM-SHA-1` when both are offered, and never with `ANONYMOUS`. It ignores a
+server's SASL2 FAST offer, so the server never issues it a login token.
 
 A failed authentication with either a traditional password or a token string
 surfaces the same `SASLError: not-authorized` and is treated as a

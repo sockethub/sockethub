@@ -2,9 +2,8 @@ import { afterAll, beforeAll, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
-// The host-meta patch in guard.ts only works if it modifies the module copy
-// that the bundled client uses, so check it against a fresh build of the
-// published bundle rather than against src. It is built inside the package,
+// The host-meta guard in guard.ts depends on xmpp.js internals, so check it
+// against a fresh build of the published bundle as well as against src. It is built inside the package,
 // like dist/, so anything left unbundled resolves the same way.
 let outdir = "";
 const fetches: string[] = [];
@@ -21,7 +20,7 @@ beforeAll(async () => {
     if (!result.success) {
         throw new AggregateError(result.logs, "platform-xmpp build failed");
     }
-    // @xmpp/resolve reads globalThis.fetch once, when the bundle loads.
+    // @xmpp/resolve calls the global fetch for host-meta discovery.
     globalThis.fetch = (async (input: string | URL | Request) => {
         fetches.push(String(input instanceof Request ? input.url : input));
         return new Response("<XRD/>");

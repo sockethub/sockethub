@@ -1,23 +1,196 @@
 import { isIP } from "node:net";
 import { createGuardedLookup, isBlockedAddress } from "@sockethub/util/net";
 import type { XmppClientInstance } from "@xmpp/client";
-import hostMeta from "@xmpp/resolve/lib/http.js";
+import { resolve as resolveDns } from "@xmpp/resolve/lib/dns.js";
+
+type ResolvingClient = XmppClientInstance & {
+    connect(service: string): Promise<void>;
+    disconnect(): Promise<unknown>;
+    _findTransport(uri: string): XmppTransportClass | undefined;
+    _status(status: string, ...args: unknown[]): void;
+    _attachSocket(socket: XmppTransportSocket): void;
+    hook(event: "close", handler: () => void): void;
+    Transport?: XmppTransportClass;
+    Socket?: unknown;
+    Parser?: unknown;
+};
+
+type XmppTransportSocket = {
+    connect(params: unknown): void;
+    end(): void;
+    /** Plain TCP sockets are a `net.Socket`. */
+    destroy?(): void;
+    /** The TLS transport wraps a `tls.TLSSocket` here. */
+    socket?: { destroy(): void } | null;
+    on(event: string, listener: (...args: unknown[]) => void): unknown;
+    once(event: string, listener: (...args: unknown[]) => void): unknown;
+    removeListener(
+        event: string,
+        listener: (...args: unknown[]) => void,
+    ): unknown;
+    emit(event: string): boolean;
+};
+
+type XmppTransportClass = {
+    prototype: {
+        socketParameters(service: string): unknown;
+        Socket: new () => XmppTransportSocket;
+        Parser: unknown;
+    };
+};
 
 /**
- * Turn off `@xmpp/resolve`'s HTTP host-meta discovery. For a bare host it
- * makes an unguarded `fetch` to `https://<host>/.well-known/host-meta`, and
- * its links can switch the client onto the WebSocket transport. SRV and A
- * lookups are unaffected.
+ * Resolve a bare XMPP host through DNS only, without `@xmpp/resolve`'s HTTP
+ * host-meta discovery. For a bare host that discovery makes an unguarded
+ * `fetch` to `https://<host>/.well-known/host-meta`, and its links can switch
+ * the client onto the WebSocket transport.
  *
- * This patches xmpp.js internals, so recheck it on every `@xmpp/*` bump:
- * - it depends on the internal path `lib/http.js`, and on `resolve.js`
- *   reading `http.resolve` at call time;
- * - it only works if it modifies the same module copy the client uses. The
- *   platform's `dist` bundles `@xmpp/resolve`, so a `require` from
- *   `node_modules` would patch a copy nothing calls. `dist.test.ts` checks
- *   the built bundle.
+ * `@xmpp/resolve` is ESM, so its `http` module cannot be patched; this
+ * replaces the `connect` that its plugin installs instead. A service that is
+ * already a URI goes to that `connect` unchanged, and a bare host gets the
+ * same SRV and A/AAAA candidates and failover as `@xmpp/resolve`, minus the
+ * host-meta ones.
+ *
+ * Unlike `@xmpp/resolve`, it gives up once the client is stopped or
+ * disconnected: before each candidate and after each dial, and `stop()` aborts
+ * a dial in progress. Otherwise a late socket would attach to the stopped client, which
+ * would then open a stream and sign in with nobody holding it. A stopped
+ * attempt also leaves the client's status alone, since marking it
+ * disconnected would arm the reconnect timer.
+ *
+ * It relies on xmpp.js internals (`_findTransport`,
+ * `_status`, `_attachSocket`, and `lib/dns.js`), so recheck it on every
+ * `@xmpp/*` bump; `dist.test.ts` checks the built bundle.
  */
-hostMeta.resolve = async () => [];
+export function resolveWithoutHostMeta(
+    client: XmppClientInstance,
+    resolve: typeof resolveDns = resolveDns,
+): void {
+    const entity = client as ResolvingClient;
+    const connectUri = entity.connect;
+    // `stop()` and `disconnect()` run the `close` hooks first. Hooks are not
+    // event listeners, so the platform's removeAllListeners() keeps this one.
+    let closes = 0;
+    let dialing: XmppTransportSocket | undefined;
+    entity.hook("close", () => {
+        closes++;
+        if (dialing) {
+            abandon(dialing);
+        }
+    });
+    entity.connect = async function (service: string) {
+        if (!service || /:\/\//.test(service)) {
+            return connectUri.call(this, service);
+        }
+        const startedAt = closes;
+        const stopped = () => closes !== startedAt;
+        const records = await resolve(service, {
+            srv: [
+                { service: "xmpps-client", protocol: "tcp" },
+                { service: "xmpp-client", protocol: "tcp" },
+            ],
+        });
+        const uris = [...new Set(records.map((record) => record.uri))].filter(
+            (uri) => entity._findTransport(uri),
+        );
+        if (uris.length === 0) {
+            throw new Error("No compatible transport found.");
+        }
+        try {
+            await connectFirst(entity, uris, stopped, (socket) => {
+                dialing = socket;
+            });
+        } catch (err) {
+            if (stopped()) {
+                throw new StoppedWhileConnecting();
+            }
+            await entity.disconnect();
+            entity._status("disconnect");
+            throw err;
+        } finally {
+            dialing = undefined;
+        }
+    };
+}
+
+class StoppedWhileConnecting extends Error {
+    constructor() {
+        super("XMPP client was stopped while connecting");
+    }
+}
+
+/**
+ * Close a socket nothing will use. Its error handler stays, so a reset while
+ * it closes cannot become an unhandled `error`.
+ */
+function abandon(socket: XmppTransportSocket): void {
+    socket.on("error", () => {});
+    if (socket.destroy) {
+        socket.destroy();
+    } else if (socket.socket) {
+        socket.socket.destroy();
+    } else {
+        socket.end();
+    }
+}
+
+/** Connect to the first candidate that accepts, as `@xmpp/resolve` does. */
+async function connectFirst(
+    entity: ResolvingClient,
+    uris: string[],
+    stopped: () => boolean,
+    onDial: (socket: XmppTransportSocket | undefined) => void,
+): Promise<void> {
+    for (const uri of uris) {
+        if (stopped()) {
+            throw new StoppedWhileConnecting();
+        }
+        const Transport = entity._findTransport(uri);
+        if (!Transport) {
+            continue;
+        }
+        entity._status("connecting", uri);
+        const socket = new Transport.prototype.Socket();
+        onDial(socket);
+        try {
+            socket.connect(Transport.prototype.socketParameters(uri));
+            await new Promise<void>((resolve, reject) => {
+                const settle = (err?: unknown) => {
+                    socket.removeListener("connect", onConnect);
+                    socket.removeListener("error", onFail);
+                    socket.removeListener("close", onFail);
+                    if (err === undefined) {
+                        resolve();
+                    } else {
+                        reject(err);
+                    }
+                };
+                const onConnect = () => settle();
+                // A socket destroyed mid-dial emits only `close`.
+                const onFail = (err?: unknown) =>
+                    settle(err ?? new Error("socket closed"));
+                socket.once("connect", onConnect);
+                socket.once("error", onFail);
+                socket.once("close", onFail);
+            });
+        } catch {
+            continue;
+        } finally {
+            onDial(undefined);
+        }
+        if (stopped()) {
+            abandon(socket);
+            throw new StoppedWhileConnecting();
+        }
+        entity._attachSocket(socket);
+        socket.emit("connect");
+        entity.Transport = Transport;
+        entity.Socket = Transport.prototype.Socket;
+        entity.Parser = Transport.prototype.Parser;
+        return;
+    }
+    throw new Error("Couldn't connect");
+}
 
 type SocketParams = { host?: unknown; lookup?: unknown };
 

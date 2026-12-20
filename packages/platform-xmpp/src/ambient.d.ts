@@ -52,17 +52,24 @@ declare module "@xmpp/client" {
     }
 
     export interface XmppClientInstance {
-        socket?: XmppSocket;
+        socket?: XmppSocket | null;
         transports: XmppTransport[];
         status: string;
         iqCallee: XmppIqCallee;
+        sasl2?: {
+            use(
+                namespace: string,
+                request: (element: XmppElement) => unknown,
+                response: (element: XmppElement) => unknown,
+            ): void;
+        };
         on(event: string, handler: (...args: unknown[]) => void): void;
         listeners(event: string): Array<(...args: unknown[]) => void>;
         removeListener(
             event: string,
             handler: (...args: unknown[]) => void,
         ): void;
-        removeAllListeners(): void;
+        removeAllListeners(event?: string): void;
         start(): Promise<void>;
         stop(): Promise<void>;
         send(element: XmppElement): Promise<void>;
@@ -72,10 +79,14 @@ declare module "@xmpp/client" {
         service: string;
         domain?: string;
         credentials: (
-            authenticate: (credentials: {
-                username: string;
-                password: string;
-            }) => Promise<unknown>,
+            authenticate: (
+                credentials: {
+                    username: string;
+                    password: string;
+                },
+                mechanism: string,
+            ) => Promise<unknown>,
+            mechanisms: string[],
         ) => Promise<void>;
         resource?: string;
         timeout?: number;
