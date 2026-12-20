@@ -87,14 +87,17 @@ describe("resolveWithoutHostMeta", () => {
         expect(result.connections).toBe(1);
     });
 
-    it("drops a candidate that connects after the client was stopped", async () => {
+    describe("when the client is stopped mid-connect", () => {
         class FakeSocket extends EventEmitter {
-            ended = false;
+            destroyed = false;
             connect() {
-                sockets.push(this);
+                fakeSockets.push(this);
             }
-            end() {
-                this.ended = true;
+            end() {}
+            destroy() {
+                this.destroyed = true;
+                // A net.Socket destroyed mid-dial emits only `close`.
+                this.emit("close");
             }
         }
         class FakeTransport {
@@ -103,34 +106,62 @@ describe("resolveWithoutHostMeta", () => {
             }
         }
         Object.assign(FakeTransport.prototype, { Socket: FakeSocket, Parser: class {} });
-        const sockets: FakeSocket[] = [];
-        const xmpp = xmppClient({
-            service: "example.org",
-            domain: "example.org",
-            username: "u",
-            password: "p",
-            timeout: 2000,
-        }) as Entity & { socket: unknown };
-        xmpp.reconnect.stop();
-        xmpp.on("error", () => {});
-        xmpp.transports.splice(0, xmpp.transports.length, FakeTransport as never);
-        resolveWithoutHostMeta(xmpp, (async () => [
-            { uri: "xmpp://192.0.2.1:5222" },
-            { uri: "xmpp://192.0.2.2:5222" },
-        ]) as never);
+        let fakeSockets: FakeSocket[] = [];
 
-        const connecting = xmpp.connect("example.org");
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        expect(sockets).toHaveLength(1);
-        await xmpp.stop();
-        sockets[0].emit("connect");
+        const fakeClient = (resolve: () => Promise<Array<{ uri: string }>>) => {
+            fakeSockets = [];
+            const xmpp = xmppClient({
+                service: "example.org",
+                domain: "example.org",
+                username: "u",
+                password: "p",
+                timeout: 2000,
+            }) as Entity & { socket: unknown; stop(): Promise<unknown> };
+            xmpp.reconnect.stop();
+            xmpp.on("error", () => {});
+            xmpp.transports.splice(0, xmpp.transports.length, FakeTransport as never);
+            resolveWithoutHostMeta(xmpp, resolve as never);
+            return xmpp;
+        };
+        const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+        const settled = (connecting: Promise<unknown>) =>
+            Promise.race([
+                connecting,
+                new Promise((_resolve, reject) =>
+                    setTimeout(() => reject(new Error("connect never settled")), 500),
+                ),
+            ]);
 
-        await expect(connecting).rejects.toThrow("stopped while connecting");
-        expect(sockets[0].ended).toBe(true);
-        // Neither attached nor replaced by the next candidate.
-        expect(sockets).toHaveLength(1);
-        expect(xmpp.socket).toBeNull();
-        expect(xmpp.status).toBe("offline");
+        it.each([1, 2])("aborts the dial and tries no other candidate (%i candidates)", async (count) => {
+            const uris = ["xmpp://192.0.2.1:5222", "xmpp://192.0.2.2:5222"].slice(0, count);
+            const xmpp = fakeClient(async () => uris.map((uri) => ({ uri })));
+            const connecting = xmpp.connect("example.org");
+            await tick();
+            expect(fakeSockets).toHaveLength(1);
+
+            await xmpp.stop();
+            await expect(settled(connecting)).rejects.toThrow("stopped while connecting");
+            expect(fakeSockets[0].destroyed).toBe(true);
+            expect(fakeSockets).toHaveLength(1);
+            expect(xmpp.socket).toBeNull();
+            // Still offline, so the reconnect timer is not armed.
+            expect(xmpp.status).toBe("offline");
+            // A reset while the abandoned socket closes is handled.
+            expect(() => fakeSockets[0].emit("error", new Error("ECONNRESET"))).not.toThrow();
+        });
+
+        it("dials nothing when stopped during DNS", async () => {
+            let answer!: (records: Array<{ uri: string }>) => void;
+            const xmpp = fakeClient(() => new Promise((resolve) => { answer = resolve; }));
+            const connecting = xmpp.connect("example.org");
+            await tick();
+            await xmpp.stop();
+            answer([{ uri: "xmpp://192.0.2.1:5222" }]);
+
+            await expect(settled(connecting)).rejects.toThrow("stopped while connecting");
+            expect(fakeSockets).toHaveLength(0);
+            expect(xmpp.status).toBe("offline");
+        });
     });
 
     it("connects a URI service directly, without DNS", async () => {

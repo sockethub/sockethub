@@ -9,6 +9,7 @@ type ResolvingClient = XmppClientInstance & {
     _findTransport(uri: string): XmppTransportClass | undefined;
     _status(status: string, ...args: unknown[]): void;
     _attachSocket(socket: XmppTransportSocket): void;
+    hook(event: "close", handler: () => void): void;
     Transport?: XmppTransportClass;
     Socket?: unknown;
     Parser?: unknown;
@@ -17,6 +18,11 @@ type ResolvingClient = XmppClientInstance & {
 type XmppTransportSocket = {
     connect(params: unknown): void;
     end(): void;
+    /** Plain TCP sockets are a `net.Socket`. */
+    destroy?(): void;
+    /** The TLS transport wraps a `tls.TLSSocket` here. */
+    socket?: { destroy(): void } | null;
+    on(event: string, listener: (...args: unknown[]) => void): unknown;
     once(event: string, listener: (...args: unknown[]) => void): unknown;
     removeListener(
         event: string,
@@ -43,7 +49,16 @@ type XmppTransportClass = {
  * replaces the `connect` that its plugin installs instead. A service that is
  * already a URI goes to that `connect` unchanged, and a bare host gets the
  * same SRV and A/AAAA candidates and failover as `@xmpp/resolve`, minus the
- * host-meta ones. It relies on xmpp.js internals (`_findTransport`,
+ * host-meta ones.
+ *
+ * Unlike `@xmpp/resolve`, it gives up once the client is stopped or
+ * disconnected: before each candidate and after each dial, and `stop()` aborts
+ * a dial in progress. Otherwise a late socket would attach to the stopped client, which
+ * would then open a stream and sign in with nobody holding it. A stopped
+ * attempt also leaves the client's status alone, since marking it
+ * disconnected would arm the reconnect timer.
+ *
+ * It relies on xmpp.js internals (`_findTransport`,
  * `_status`, `_attachSocket`, and `lib/dns.js`), so recheck it on every
  * `@xmpp/*` bump; `dist.test.ts` checks the built bundle.
  */
@@ -53,10 +68,22 @@ export function resolveWithoutHostMeta(
 ): void {
     const entity = client as ResolvingClient;
     const connectUri = entity.connect;
+    // `stop()` and `disconnect()` run the `close` hooks first. Hooks are not
+    // event listeners, so the platform's removeAllListeners() keeps this one.
+    let closes = 0;
+    let dialing: XmppTransportSocket | undefined;
+    entity.hook("close", () => {
+        closes++;
+        if (dialing) {
+            abandon(dialing);
+        }
+    });
     entity.connect = async function (service: string) {
         if (!service || /:\/\//.test(service)) {
             return connectUri.call(this, service);
         }
+        const startedAt = closes;
+        const stopped = () => closes !== startedAt;
         const records = await resolve(service, {
             srv: [
                 { service: "xmpps-client", protocol: "tcp" },
@@ -70,16 +97,18 @@ export function resolveWithoutHostMeta(
             throw new Error("No compatible transport found.");
         }
         try {
-            await connectFirst(entity, uris);
+            await connectFirst(entity, uris, stopped, (socket) => {
+                dialing = socket;
+            });
         } catch (err) {
-            // A stopped client is already offline. Marking it disconnected
-            // again would arm the reconnect timer for it.
-            if (err instanceof StoppedWhileConnecting) {
-                throw err;
+            if (stopped()) {
+                throw new StoppedWhileConnecting();
             }
             await entity.disconnect();
             entity._status("disconnect");
             throw err;
+        } finally {
+            dialing = undefined;
         }
     };
 }
@@ -91,17 +120,29 @@ class StoppedWhileConnecting extends Error {
 }
 
 /**
- * Connect to the first candidate that accepts, as `@xmpp/resolve` does, but
- * give up if the client stops while a candidate is still dialing. Otherwise a
- * late socket would attach to the stopped client, which would then open a
- * stream and sign in with nobody holding it.
+ * Close a socket nothing will use. Its error handler stays, so a reset while
+ * it closes cannot become an unhandled `error`.
  */
+function abandon(socket: XmppTransportSocket): void {
+    socket.on("error", () => {});
+    if (socket.destroy) {
+        socket.destroy();
+    } else if (socket.socket) {
+        socket.socket.destroy();
+    } else {
+        socket.end();
+    }
+}
+
+/** Connect to the first candidate that accepts, as `@xmpp/resolve` does. */
 async function connectFirst(
     entity: ResolvingClient,
     uris: string[],
+    stopped: () => boolean,
+    onDial: (socket: XmppTransportSocket | undefined) => void,
 ): Promise<void> {
-    for (const [index, uri] of uris.entries()) {
-        if (index > 0 && entity.status !== "connecting") {
+    for (const uri of uris) {
+        if (stopped()) {
             throw new StoppedWhileConnecting();
         }
         const Transport = entity._findTransport(uri);
@@ -110,25 +151,35 @@ async function connectFirst(
         }
         entity._status("connecting", uri);
         const socket = new Transport.prototype.Socket();
+        onDial(socket);
         try {
             socket.connect(Transport.prototype.socketParameters(uri));
             await new Promise<void>((resolve, reject) => {
-                const onConnect = () => {
-                    socket.removeListener("error", onError);
-                    resolve();
-                };
-                const onError = (err: unknown) => {
+                const settle = (err?: unknown) => {
                     socket.removeListener("connect", onConnect);
-                    reject(err);
+                    socket.removeListener("error", onFail);
+                    socket.removeListener("close", onFail);
+                    if (err === undefined) {
+                        resolve();
+                    } else {
+                        reject(err);
+                    }
                 };
+                const onConnect = () => settle();
+                // A socket destroyed mid-dial emits only `close`.
+                const onFail = (err?: unknown) =>
+                    settle(err ?? new Error("socket closed"));
                 socket.once("connect", onConnect);
-                socket.once("error", onError);
+                socket.once("error", onFail);
+                socket.once("close", onFail);
             });
         } catch {
             continue;
+        } finally {
+            onDial(undefined);
         }
-        if (entity.status !== "connecting") {
-            socket.end();
+        if (stopped()) {
+            abandon(socket);
             throw new StoppedWhileConnecting();
         }
         entity._attachSocket(socket);

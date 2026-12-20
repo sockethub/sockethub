@@ -320,6 +320,7 @@ describe("XMPP", () => {
             join: sinon.fake.resolves(),
             stop: sinon.fake.resolves(),
             removeAllListeners: sinon.fake(),
+            hook: sinon.fake(),
         };
         clientFake = sinon.stub().returns(clientObjectFake);
 
