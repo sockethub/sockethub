@@ -626,6 +626,18 @@ describe("XMPP", () => {
             const request = sent.find((element) => element.name === "authenticate");
             expect(request?.attrs.mechanism).toBe("PLAIN");
             expect(request?.toString()).not.toContain("urn:xmpp:fast:0");
+
+            // A token the server sends anyway is not kept.
+            instance.emit("nonza", xml("success", { xmlns: "urn:xmpp:sasl:2" },
+                xml("authorization-identifier", {}, "testingham@jabber.net"),
+                xml("token", {
+                    xmlns: "urn:xmpp:fast:0",
+                    token: "unrequested",
+                    expiry: "2099-01-01T00:00:00Z",
+                })));
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            const { fast } = instance as unknown as { fast: { fetchToken(): Promise<unknown> } };
+            expect(await fast.fetchToken()).toBeUndefined();
         });
 
         it("accepts a secure WebSocket transport", async () => {

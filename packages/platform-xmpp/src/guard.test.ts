@@ -255,7 +255,11 @@ describe("guardXmppConnections", () => {
             reconnect: { stop(): void };
         };
 
-        const connectTo = async (service: string, allowPrivateAddresses: boolean) => {
+        const connectTo = async (
+            service: string,
+            allowPrivateAddresses: boolean,
+            candidates: string[] = [],
+        ) => {
             const xmpp = xmppClient({
                 service,
                 domain: "example.org",
@@ -265,6 +269,8 @@ describe("guardXmppConnections", () => {
             }) as Entity;
             xmpp.reconnect.stop();
             xmpp.on("error", () => {});
+            // As the platform does, with DNS controlled by the test.
+            resolveWithoutHostMeta(xmpp, (async () => candidates.map((uri) => ({ uri }))) as never);
             guardXmppConnections(xmpp, allowPrivateAddresses);
             try {
                 await xmpp.connect(service);
@@ -303,7 +309,10 @@ describe("guardXmppConnections", () => {
                     "blocked non-public address",
                 );
                 // A bare host resolves to IP literals, which are all refused.
-                expect(await connectTo("localhost", false)).toBeInstanceOf(Error);
+                const resolved = [`xmpps://127.0.0.1:${port}`, `xmpp://127.0.0.1:${port}`];
+                expect((await connectTo("localhost", false, resolved))?.message).toContain(
+                    "No compatible transport found",
+                );
             });
             expect(connections).toBe(0);
         });
