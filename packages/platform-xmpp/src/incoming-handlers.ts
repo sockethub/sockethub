@@ -26,6 +26,7 @@ import type {
     XmppDisplayedEntry,
     XmppHandlerSession,
     XmppMamQuery,
+    XmppRoomQuery,
 } from "./types.js";
 import { bareJidKey, utils } from "./utils.js";
 
@@ -443,6 +444,9 @@ export class IncomingHandlers {
     }
 
     notifyRoomAttendance(stanza: XmppElement): void {
+        if (!this.__consumeRoomQuery(stanza, "attendance")) {
+            return;
+        }
         const query = stanza.getChild("query");
         if (query) {
             const members: string[] = [];
@@ -474,6 +478,9 @@ export class IncomingHandlers {
     }
 
     notifyRoomInfo(stanza: XmppElement): void {
+        if (!this.__consumeRoomQuery(stanza, "room-info")) {
+            return;
+        }
         const query = stanza.getChild("query");
         if (
             query &&
@@ -559,11 +566,18 @@ export class IncomingHandlers {
                 object,
             });
         } else {
-            this.notifyRoomInfoError(stanza);
+            this.__emitRoomInfoError(stanza);
         }
     }
 
     notifyRoomInfoError(stanza: XmppElement): void {
+        if (!this.__consumeRoomQuery(stanza, "room-info")) {
+            return;
+        }
+        this.__emitRoomInfoError(stanza);
+    }
+
+    private __emitRoomInfoError(stanza: XmppElement): void {
         const message = errorXml(stanza);
         this.session?.sendToClient({
             "@context": XMPP_CONTEXT,
@@ -581,6 +595,38 @@ export class IncomingHandlers {
             },
             error: message,
         });
+    }
+
+    /**
+     * Accept a room disco reply only when it answers an in-flight attendance or
+     * room-info query and the server-stamped `from` is that room. A prefix match
+     * alone would let any peer inject a fake occupant list or room identity:
+     * the server stamps `from`, so a peer cannot pose as the room. The pending
+     * entry is left in place when the sender is wrong, so a spoof cannot drop
+     * the real reply. The room JID is compared case-insensitively (RFC 7622).
+     */
+    private __consumeRoomQuery(
+        stanza: XmppElement,
+        kind: XmppRoomQuery["kind"],
+    ): boolean {
+        const queryId = stanza.attrs.id ?? "";
+        const queries = this.session?.__roomQueries;
+        const entry = queries?.get(queryId);
+        if (!entry || entry.kind !== kind) {
+            this.session?.log.warn(
+                `ignoring ${kind} reply for unknown id ${queryId || "(none)"}`,
+            );
+            return false;
+        }
+        const from = stanza.attrs.from;
+        if (!from || bareJidKey(from) !== entry.room) {
+            this.session?.log.warn(
+                `ignoring ${kind} reply ${queryId} from ${from ?? "unknown sender"}; expected ${entry.room}`,
+            );
+            return false;
+        }
+        queries?.delete(queryId);
+        return true;
     }
 
     /**
@@ -712,6 +758,12 @@ export class IncomingHandlers {
     > = {
         [IQ_ID_ATTENDANCE]: {
             result: (s) => this.notifyRoomAttendance(s),
+            error: (s) => {
+                if (!this.__consumeRoomQuery(s, "attendance")) {
+                    return;
+                }
+                this.notifyError(s);
+            },
         },
         [IQ_ID_ROOM_INFO]: {
             result: (s) => this.notifyRoomInfo(s),

@@ -286,6 +286,7 @@ On failure the activity has a top-level `error` and no `object.items`.
 
 A query with `object.type: "attendance"` sends a `disco#items` request to the room JID and
 collects the `name` attribute of each returned `<item>` into `object.members`.
+The reply is accepted only when it matches that query's id and the room that was asked.
 The server and room settings determine
 which occupants the room lists. Even moderators and room owners can receive
 `object.members: []` when people are in the room. To track occupants, use

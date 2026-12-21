@@ -75,6 +75,7 @@ import type {
     XmppMamQuery,
     XmppMamQueryObject,
     XmppPlatformSession,
+    XmppRoomQuery,
 } from "./types.js";
 import { bareJidKey, utils } from "./utils.js";
 
@@ -191,6 +192,8 @@ export default class XMPP implements PersistentPlatformInterface {
     public __displayedPublishes: Map<string, XmppDisplayedPublish>;
     /** @internal In-flight account-self queries (`displayed_query_`/`server_info_`), by IQ id. */
     public __accountQueries: Map<string, XmppAccountQuery>;
+    /** @internal In-flight room attendance and room-info queries, by IQ id. */
+    public __roomQueries: Map<string, XmppRoomQuery>;
     /** @internal Bare JID of the authenticated account, used by IncomingHandlers. */
     public __bareJid: string | undefined;
     /**
@@ -231,6 +234,7 @@ export default class XMPP implements PersistentPlatformInterface {
         this.__mamQueries = new Map();
         this.__displayedPublishes = new Map();
         this.__accountQueries = new Map();
+        this.__roomQueries = new Map();
         this.createClient();
         this.createXml();
     }
@@ -1084,6 +1088,15 @@ export default class XMPP implements PersistentPlatformInterface {
                 .catch(done);
         } else if (queryType === "room-info") {
             const queryId = `${IQ_ID_ROOM_INFO}${randomUUID()}`;
+            const roomJid = (job.target?.id ?? "").split("/")[0];
+            if (!roomJid) {
+                done("room-info query target is missing a room JID");
+                return;
+            }
+            this.__roomQueries.set(queryId, {
+                kind: "room-info",
+                room: roomJid.toLowerCase(),
+            });
 
             this.__client
                 .send(
@@ -1101,7 +1114,10 @@ export default class XMPP implements PersistentPlatformInterface {
                     ),
                 )
                 .then(() => done())
-                .catch(done);
+                .catch((err: unknown) => {
+                    this.__roomQueries.delete(queryId);
+                    done(toError(err));
+                });
         } else if (queryType === "mam") {
             // XEP-0313 MAM history query. See the platform README.
             // `iqId` is the internal `mam_` IQ id that correlates the
@@ -1313,6 +1329,15 @@ export default class XMPP implements PersistentPlatformInterface {
             );
         } else {
             const queryId = `${IQ_ID_ATTENDANCE}${randomUUID()}`;
+            const roomJid = (job.target?.id ?? "").split("/")[0];
+            if (!roomJid) {
+                done("attendance query target is missing a room JID");
+                return;
+            }
+            this.__roomQueries.set(queryId, {
+                kind: "attendance",
+                room: roomJid.toLowerCase(),
+            });
 
             this.__client
                 .send(
@@ -1330,7 +1355,10 @@ export default class XMPP implements PersistentPlatformInterface {
                     ),
                 )
                 .then(() => done())
-                .catch(done);
+                .catch((err: unknown) => {
+                    this.__roomQueries.delete(queryId);
+                    done(toError(err));
+                });
         }
     }
 
@@ -1453,6 +1481,7 @@ export default class XMPP implements PersistentPlatformInterface {
             }
         }
         this.__accountQueries.clear();
+        this.__roomQueries.clear();
     }
 
     /**
@@ -1523,6 +1552,7 @@ export default class XMPP implements PersistentPlatformInterface {
             clearTimeout(query.timer);
         }
         this.__mamQueries.clear();
+        this.__roomQueries.clear();
         // The session is ending: fail pending publishes so their jobs don't
         // hang, and drop account queries without a completion.
         this.__abandonInflightIqs(false);

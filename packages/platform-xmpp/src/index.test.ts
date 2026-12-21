@@ -1727,6 +1727,10 @@ describe("XMPP", () => {
                     expect(xmlFake.getCall(1).args[1].to).toEqual("partyroom@jabber.net");
                     expect(xmlFake.getCall(1).args[1].id).toMatch(/^attendance_/);
                     expect(xmlFake.getCall(1).args[2]).toBeUndefined();
+                    expect(xp.__roomQueries.get(xmlFake.getCall(1).args[1].id)).toEqual({
+                        kind: "attendance",
+                        room: "partyroom@jabber.net",
+                    });
                     done();
                 });
             });
@@ -1743,6 +1747,10 @@ describe("XMPP", () => {
                     expect(xmlFake.getCall(1).args[1].from).toEqual("testingham@jabber.net");
                     expect(xmlFake.getCall(1).args[1].to).toEqual("partyroom@jabber.net");
                     expect(xmlFake.getCall(1).args[1].id).toMatch(/^room_info_/);
+                    expect(xp.__roomQueries.get(xmlFake.getCall(1).args[1].id)).toEqual({
+                        kind: "room-info",
+                        room: "partyroom@jabber.net",
+                    });
                     done();
                 });
             });

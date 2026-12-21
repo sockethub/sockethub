@@ -21,6 +21,7 @@ function makeSession(overrides: Partial<XmppHandlerSession> = {}): XmppHandlerSe
         __mamQueries: new Map(),
         __displayedPublishes: new Map(),
         __accountQueries: new Map(),
+        __roomQueries: new Map(),
         __bareJid: "user@example.org",
         actor: undefined,
         connection: undefined,
@@ -88,6 +89,12 @@ describe("Incoming handlers", () => {
                         timer: setTimeout(() => {}, 0),
                     });
                 }
+                for (const query of setup?.roomQueries ?? []) {
+                    ih.session?.__roomQueries.set(query.id, {
+                        kind: query.kind,
+                        room: query.room.toLowerCase(),
+                    });
+                }
                 ih.stanza(xmlObj);
                 sinon.assert.calledWith(sendToClient, asobject);
             });
@@ -134,6 +141,10 @@ describe("Incoming handlers", () => {
         });
 
         it("handles IQ error response for room-info query", () => {
+            ih.session?.__roomQueries.set("room_info_err1", {
+                kind: "room-info",
+                room: "noroom@conference.example.org",
+            });
             const stanza = parse(
                 `<iq from='noroom@conference.example.org' to='user@example.org' type='error' id='room_info_err1'>
                   <error type='cancel'><item-not-found xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error>
@@ -149,6 +160,10 @@ describe("Incoming handlers", () => {
         });
 
         it("routes IQ result with attendance ID prefix to attendance", () => {
+            ih.session?.__roomQueries.set("attendance_999", {
+                kind: "attendance",
+                room: "room@conference.example.org",
+            });
             const stanza = parse(
                 `<iq from='room@conference.example.org' to='user@example.org' type='result' id='attendance_999'>
                   <query xmlns='http://jabber.org/protocol/disco#info'>
@@ -290,6 +305,10 @@ describe("Incoming handlers", () => {
         });
 
         it("sends error response for disco#info result with wrong xmlns", () => {
+            ih.session?.__roomQueries.set("room_info_999", {
+                kind: "room-info",
+                room: "room@conference.example.org",
+            });
             const stanza = parse(
                 `<iq from='room@conference.example.org' to='user@example.org' type='result' id='room_info_999'>
                   <query xmlns='http://jabber.org/protocol/disco#items'>
@@ -306,6 +325,10 @@ describe("Incoming handlers", () => {
         });
 
         it("groups fields without 'muc#' prefix or underscore into 'custom'", () => {
+            ih.session?.__roomQueries.set("room_info_custom", {
+                kind: "room-info",
+                room: "room@conference.example.org",
+            });
             const stanza = parse(
                 `<iq from='room@conference.example.org' to='user@example.org' type='result' id='room_info_custom'>
                   <query xmlns='http://jabber.org/protocol/disco#info'>
@@ -335,6 +358,72 @@ describe("Incoming handlers", () => {
                 label: "Flat Key",
                 value: "flat_val",
             });
+        });
+
+        it("ignores a forged attendance reply from a peer", () => {
+            ih.session?.__roomQueries.set("attendance_live", {
+                kind: "attendance",
+                room: "room@conference.example.org",
+            });
+            ih.stanza(
+                parse(
+                    `<iq from='mallory@example.org/bot' to='user@example.org' type='result' id='attendance_live'>
+                      <query xmlns='http://jabber.org/protocol/disco#items'>
+                        <item name='admin'/>
+                      </query>
+                    </iq>`,
+                ),
+            );
+            sinon.assert.notCalled(sendToClient);
+            expect(ih.session?.__roomQueries.has("attendance_live")).toBe(true);
+        });
+
+        it("ignores an unsolicited attendance reply", () => {
+            ih.stanza(
+                parse(
+                    `<iq from='room@conference.example.org' to='user@example.org' type='result' id='attendance_unsolicited'>
+                      <query xmlns='http://jabber.org/protocol/disco#items'>
+                        <item name='admin'/>
+                      </query>
+                    </iq>`,
+                ),
+            );
+            sinon.assert.notCalled(sendToClient);
+        });
+
+        it("ignores a forged room-info reply from a peer", () => {
+            ih.session?.__roomQueries.set("room_info_live", {
+                kind: "room-info",
+                room: "room@conference.example.org",
+            });
+            ih.stanza(
+                parse(
+                    `<iq from='mallory@example.org/bot' to='user@example.org' type='result' id='room_info_live'>
+                      <query xmlns='http://jabber.org/protocol/disco#info'>
+                        <identity category='conference' type='text' name='Fake'/>
+                      </query>
+                    </iq>`,
+                ),
+            );
+            sinon.assert.notCalled(sendToClient);
+            expect(ih.session?.__roomQueries.has("room_info_live")).toBe(true);
+        });
+
+        it("accepts a room-info reply whose room JID differs only in case", () => {
+            ih.session?.__roomQueries.set("room_info_case", {
+                kind: "room-info",
+                room: "room@conference.example.org",
+            });
+            ih.stanza(
+                parse(
+                    `<iq from='ROOM@CONFERENCE.EXAMPLE.ORG' to='user@example.org' type='result' id='room_info_case'>
+                      <query xmlns='http://jabber.org/protocol/disco#info'>
+                        <identity category='conference' type='text' name='Room'/>
+                      </query>
+                    </iq>`,
+                ),
+            );
+            sinon.assert.calledOnce(sendToClient);
         });
     });
 
@@ -406,7 +495,16 @@ describe("Incoming handlers", () => {
             expect(firstId).not.toEqual(secondId);
 
             const sendToClient = sinon.fake();
-            const ih = new IncomingHandlers(makeSession({ sendToClient }));
+            const session = makeSession({ sendToClient });
+            session.__roomQueries.set(firstId, {
+                kind: "attendance",
+                room: "room@conference.example.org",
+            });
+            session.__roomQueries.set(secondId, {
+                kind: "attendance",
+                room: "room@conference.example.org",
+            });
+            const ih = new IncomingHandlers(session);
             ih.stanza(
                 parse(
                     `<iq from='room@conference.example.org' to='user@example.org' type='result' id='${firstId}'>

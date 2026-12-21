@@ -5,6 +5,12 @@ export interface StanzaMamQuery {
     queryId?: string;
 }
 
+export interface StanzaRoomQuery {
+    id: string;
+    kind: "attendance" | "room-info";
+    room: string;
+}
+
 export interface StanzaSetup {
     /** In-flight MAM queries to register before feeding the stanza. */
     mam?: StanzaMamQuery[];
@@ -16,6 +22,8 @@ export interface StanzaSetup {
      * session's own bare JID.
      */
     accountQueries?: string[];
+    /** In-flight attendance / room-info queries to register before the reply. */
+    roomQueries?: StanzaRoomQuery[];
 }
 
 export const stanzas: Array<
@@ -134,6 +142,15 @@ export const stanzas: Array<
                 type: "attendance",
                 members: ["ernie", "bert", "oscar", "big_bird", "elmo"],
             },
+        },
+        {
+            roomQueries: [
+                {
+                    id: "attendance_00000000-0000-4000-8000-000000000000",
+                    kind: "attendance",
+                    room: "PartyChatRoom@jabber.net",
+                },
+            ],
         },
     ],
     [
@@ -359,6 +376,15 @@ export const stanzas: Array<
                 ],
             },
         },
+        {
+            roomQueries: [
+                {
+                    id: "room_info_123456",
+                    kind: "room-info",
+                    room: "kosmos@kosmos.chat",
+                },
+            ],
+        },
     ],
     [
         "room info response without identity",
@@ -387,6 +413,15 @@ export const stanzas: Array<
                 type: "room-info",
                 features: ["http://jabber.org/protocol/muc"],
             },
+        },
+        {
+            roomQueries: [
+                {
+                    id: "room_info_789",
+                    kind: "room-info",
+                    room: "anonymous@conference.jabber.org",
+                },
+            ],
         },
     ],
     [
@@ -422,6 +457,15 @@ export const stanzas: Array<
                     },
                 ],
             },
+        },
+        {
+            roomQueries: [
+                {
+                    id: "room_info_000",
+                    kind: "room-info",
+                    room: "empty@conference.jabber.org",
+                },
+            ],
         },
     ],
     [
@@ -465,6 +509,15 @@ export const stanzas: Array<
                     },
                 ],
             },
+        },
+        {
+            roomQueries: [
+                {
+                    id: "room_info_multi",
+                    kind: "room-info",
+                    room: "multilang@conference.jabber.org",
+                },
+            ],
         },
     ],
     [
@@ -644,6 +697,15 @@ export const stanzas: Array<
                     },
                 },
             },
+        },
+        {
+            roomQueries: [
+                {
+                    id: "room_info_123456",
+                    kind: "room-info",
+                    room: "kosmos@kosmos.chat",
+                },
+            ],
         },
     ],
     [
