@@ -12,7 +12,7 @@ updates through ActivityStreams messages.
 
 * **connect** - Establish a connection to the XMPP server
 * **disconnect** - Close the XMPP connection
-* **join** - Join an XMPP chat room (MUC)
+* **join** - Wait for an XMPP chat room (MUC) to confirm membership
 * **leave** - Leave an XMPP chat room
 * **send** - Send messages to contacts or chat rooms
 * **update** - Update presence status and information, and publish the displayed
@@ -565,7 +565,8 @@ bare JID and returns normalized capabilities:
   "@context": sc.contextFor("xmpp"),
   actor: {
     id: "user@example.org",
-    type: "person"
+    type: "person",
+    name: "alice"
   },
   target: {
     id: "room@conference.example.org",
@@ -574,15 +575,38 @@ bare JID and returns normalized capabilities:
 }
 ```
 
+Sockethub sends join presence to `<room>/<nick>`, using the bare JID from
+`target.id` and the nickname from `actor.name`. If you omit the nickname,
+Sockethub uses the room's bare JID as the nickname.
+
 Under XEP-0045 §7.2, the room sends a presence stanza for each current occupant,
 followed by your own presence (self-presence) with status code `110`.
-Sockethub uses this code to mark the join as complete.
+The `join` job succeeds when available presence (no `type` attribute) from
+`<room>/<nick>` includes `<status code="110"/>` in the MUC user extension
+(`http://jabber.org/protocol/muc#user`). Sockethub matches the bare room JID
+case-insensitively, so confirmation works even if the room changes the
+address casing or assigns you a different nickname.
 
 Ordinary clients should build the occupant list from
 [incoming presence updates](#incoming-presence-and-roster). Track each occupant by
 `actor.id` and remove them when `object.presence` is `offline`. On reload, resend
 join presence to each previously joined room to receive the occupant list again.
-No attendance query is needed.
+No attendance query is needed. Occupant updates already have `actor.type`
+`room` while the join is pending, so wait for the job to succeed before
+treating yourself as a member.
+
+Check the acknowledgement's `error` field for join failures:
+
+* `Error: <condition>` means the room refused the join (for example,
+  `Error: conflict`). If the error presence has no condition, the error is
+  `Error: Room join failed`. Sockethub consumes that presence without sending
+  a separate activity.
+* `Error: Join timed out for <room JID>` means the room did not confirm
+  within 10 seconds. The bare JID retains the spelling from the request.
+* `Error: Join already pending` means a previous join for the same room is
+  still waiting, even if the two addresses differ in case.
+* `Error: Disconnected` means an explicit disconnect or platform cleanup
+  ended the pending join. A dropped connection alone does not cancel the timer.
 
 Pass `object: { type: "join", history: false }` to skip the room's discussion
 history (XEP-0045 §7.2.14, sent as `<history maxchars="0"/>`) — useful when the
@@ -605,11 +629,22 @@ client backfills history from MAM and its own cache.
 }
 ```
 
+## Incoming chat
+
+Sockethub handles message errors, results for active MAM queries and
+displayed-state events from your account separately. For other live messages,
+a non-empty `<body>` produces a `send` activity. A missing or empty body
+produces no activity, so standalone chat states and receipts are skipped.
+The debug log lists the child element names as
+`ignoring bodyless message (payloads: <names>)`, or `none` if there are no
+child elements.
+
 ## Incoming presence and roster
 
 Live presence arrives as an `update` with `object.type` `presence`. `actor.id`
-is the sender's full JID, with `actor.type` `room` for a joined room and
-`person` otherwise; when the stanza has no `to`, `actor.name` is the resource
+is the sender's full JID. `actor.type` is `room` if the bare JID matches a
+pending or joined room (case-insensitively) and `person` otherwise.
+When the stanza has no `to`, `actor.name` is the resource
 part. `object.presence` is the `<show>` value, `offline` for an `unavailable`
 stanza, and `online` otherwise. A `<status>` element is copied to
 `object.content`. The responses schema accepts only `away`, `chat`, `dnd`,
