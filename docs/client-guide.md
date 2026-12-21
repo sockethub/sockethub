@@ -445,15 +445,23 @@ sc.socket.emit('message', {
 Browser-extension pages (Manifest V3) run under a Content Security Policy that
 forbids `eval` and `new Function`, which Ajv needs to compile JSON schemas. In
 such an environment the client detects that code generation is unavailable and
-skips client-side schema validation instead of throwing while loading. No
+skips client-side activity validation instead of throwing while loading. No
 configuration is required, and the Sockethub server still validates every
 message.
+
+Discovery still validates the service descriptor in that environment. It uses
+a structural check with the same accept and reject rules as the JSON Schema,
+including the optional `webpush` object: `publicKey` must be a non-empty
+string and `scheduling` must be a boolean.
 
 To skip client-side activity validation everywhere, pass `validation: "off"`:
 
 ```javascript
 const sc = await SockethubClient.connect(baseUrl, { validation: "off" });
 ```
+
+`validation: "off"` skips activity validation only. Discovery still checks
+the service descriptor.
 
 ## HTTP Actions (no WebSocket)
 

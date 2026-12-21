@@ -81,6 +81,22 @@ platform's `packageConfig` entry:
 Do not enable it on a server that accepts untrusted clients. Any client could
 then make Sockethub connect to internal services.
 
+### Connection timeout
+
+`packageConfig["@sockethub/platform-xmpp"].connectTimeoutMs` is how long a
+connect attempt may take. The default is `10000`. The config schema accepts
+any number. When the key is omitted, the platform uses that default.
+
+```json
+{
+  "packageConfig": {
+    "@sockethub/platform-xmpp": {
+      "connectTimeoutMs": 10000
+    }
+  }
+}
+```
+
 ### Password authentication
 
 Use a standard XMPP account password. The server negotiates the strongest
@@ -177,6 +193,45 @@ server pushes it no live [displayed-state](#displayed-state-xep-0490) changes.
   }
 }
 ```
+
+### Message IDs and corrections
+
+Set `object.id` on a `send` to choose the XMPP stanza `id`. Sockethub copies
+that value onto the outgoing `<message>`. Keep it if you may later correct
+the message.
+
+To correct a message
+([XEP-0308](https://xmpp.org/extensions/xep-0308.html)), send a new `send`
+with the replacement `object.content` and `object["xmpp:replace"].id` set to
+the original message's `object.id`. Give the correction its own `object.id`.
+That id is not the archive id: `object["xmpp:stanza-id"]` is a different
+field, used to match a live message with a later MAM result.
+
+```javascript
+{
+  type: "send",
+  "@context": sc.contextFor("xmpp"),
+  actor: {
+    id: "user@example.org",
+    type: "person"
+  },
+  target: {
+    id: "friend@jabber.net",
+    type: "person"
+  },
+  object: {
+    type: "message",
+    id: "msg-2",
+    content: "Hello from Sockethub, corrected.",
+    "xmpp:replace": { id: "msg-1" }
+  }
+}
+```
+
+Sockethub sends the correction as a `<replace>` element in the
+`urn:xmpp:message-correct:0` namespace. It does not rewrite the earlier
+message for you. Apply the correction in the client using
+`object["xmpp:replace"].id`.
 
 ### Update Presence Example
 
@@ -612,7 +667,45 @@ Pass `object: { type: "join", history: false }` to skip the room's discussion
 history (XEP-0045 §7.2.14, sent as `<history maxchars="0"/>`) — useful when the
 client backfills history from MAM and its own cache.
 
-### Request Friend Example
+### Leave Chat Room Example
+
+```javascript
+{
+  type: "leave",
+  "@context": sc.contextFor("xmpp"),
+  actor: {
+    id: "user@example.org",
+    type: "person",
+    name: "alice"
+  },
+  target: {
+    id: "room@conference.example.org",
+    type: "room"
+  }
+}
+```
+
+Sockethub sends unavailable presence to `<room>/<nick>`, using the bare JID
+from `target.id` and the nickname from `actor.name`. If you omit the
+nickname, it uses the room's bare JID, the same fallback as join. A resource
+on `target.id` is ignored.
+
+The job succeeds when that presence has been sent. It does not wait for the
+room to confirm. On success the room is no longer treated as joined, so later
+presence from that room is typed as a `person` unless a join for the same
+room is still pending. `leave` does not cancel a join that is waiting for
+confirmation: if the room later confirms, that join succeeds and the room is
+recorded again.
+
+If the client is not connected, the acknowledgement error is `not connected`.
+
+### Contact requests
+
+`request-friend` sends a presence subscription request (`subscribe`) to
+`target.id`. `make-friend` accepts a request (`subscribed`). `remove-friend`
+sends `unsubscribe`. These jobs succeed when the stanza has been sent. They
+do not wait for the contact or the server to confirm. If the client is not
+connected, the acknowledgement error is `not connected`.
 
 ```javascript
 {
@@ -629,6 +722,15 @@ client backfills history from MAM and its own cache.
 }
 ```
 
+Use the same `actor` and `target` with `type` `make-friend` to accept a
+request, or `remove-friend` to unsubscribe.
+
+An incoming `subscribe` presence is delivered as `request-friend`.
+`actor.id` is the sender's bare JID and `target.id` is this account's bare
+JID. `subscribed`, `unsubscribe`, and `unsubscribed` presence stanzas produce
+no client event; the roster push carries the new subscription state (see
+[Incoming presence and roster](#incoming-presence-and-roster)).
+
 ## Incoming chat
 
 Sockethub handles message errors, results for active MAM queries and
@@ -638,6 +740,12 @@ produces no activity, so standalone chat states and receipts are skipped.
 The debug log lists the child element names as
 `ignoring bodyless message (payloads: <names>)`, or `none` if there are no
 child elements.
+
+When the stanza has an `id` attribute, it is copied to `object.id`. A
+`<replace>` child with an `id` is copied to `object["xmpp:replace"].id`
+([XEP-0308](https://xmpp.org/extensions/xep-0308.html)). That id names the
+earlier message being corrected. It is not `object["xmpp:stanza-id"]`.
+Archived MAM results copy the same two fields from the archived message.
 
 ## Incoming presence and roster
 
