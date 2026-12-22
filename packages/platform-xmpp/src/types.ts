@@ -157,6 +157,7 @@ export interface XmppAccountQuery {
 
 /** In-flight disco query addressed to a room. */
 export interface XmppRoomQuery {
+    timer: ReturnType<typeof setTimeout>;
     kind: "attendance" | "room-info";
     /** Bare room JID, lowercased, that the reply must come from. */
     room: string;

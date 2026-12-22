@@ -619,12 +619,14 @@ export class IncomingHandlers {
             return false;
         }
         const from = stanza.attrs.from;
-        if (!from || bareJidKey(from) !== entry.room) {
+        // A resource identifies an occupant, not the room itself.
+        if (!from || from.toLowerCase() !== entry.room) {
             this.session?.log.warn(
                 `ignoring ${kind} reply ${queryId} from ${from ?? "unknown sender"}; expected ${entry.room}`,
             );
             return false;
         }
+        clearTimeout(entry.timer);
         queries?.delete(queryId);
         return true;
     }

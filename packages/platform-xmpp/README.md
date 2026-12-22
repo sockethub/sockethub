@@ -286,13 +286,13 @@ On failure the activity has a top-level `error` and no `object.items`.
 
 A query with `object.type: "attendance"` sends a `disco#items` request to the room JID and
 collects the `name` attribute of each returned `<item>` into `object.members`.
-The reply is accepted only when it matches that query's id and the room that was asked.
 The server and room settings determine
 which occupants the room lists. Even moderators and room owners can receive
 `object.members: []` when people are in the room. To track occupants, use
 [incoming presence updates](#incoming-presence-and-roster) after joining (see
 [Join Chat Room Example](#join-chat-room-example)). The `room-info` query uses `disco#info`
-and is unaffected by this limitation.
+and is unaffected by this limitation. Both queries accept a reply only from the room's
+bare JID and only once per pending query ID. Unanswered queries expire after 30 seconds.
 
 Here is an example from a room that lists its occupants.
 

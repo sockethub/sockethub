@@ -91,6 +91,7 @@ describe("Incoming handlers", () => {
                 }
                 for (const query of setup?.roomQueries ?? []) {
                     ih.session?.__roomQueries.set(query.id, {
+                        timer: setTimeout(() => {}, 0),
                         kind: query.kind,
                         room: query.room.toLowerCase(),
                     });
@@ -142,6 +143,7 @@ describe("Incoming handlers", () => {
 
         it("handles IQ error response for room-info query", () => {
             ih.session?.__roomQueries.set("room_info_err1", {
+                timer: setTimeout(() => {}, 0),
                 kind: "room-info",
                 room: "noroom@conference.example.org",
             });
@@ -161,6 +163,7 @@ describe("Incoming handlers", () => {
 
         it("routes IQ result with attendance ID prefix to attendance", () => {
             ih.session?.__roomQueries.set("attendance_999", {
+                timer: setTimeout(() => {}, 0),
                 kind: "attendance",
                 room: "room@conference.example.org",
             });
@@ -306,6 +309,7 @@ describe("Incoming handlers", () => {
 
         it("sends error response for disco#info result with wrong xmlns", () => {
             ih.session?.__roomQueries.set("room_info_999", {
+                timer: setTimeout(() => {}, 0),
                 kind: "room-info",
                 room: "room@conference.example.org",
             });
@@ -326,6 +330,7 @@ describe("Incoming handlers", () => {
 
         it("groups fields without 'muc#' prefix or underscore into 'custom'", () => {
             ih.session?.__roomQueries.set("room_info_custom", {
+                timer: setTimeout(() => {}, 0),
                 kind: "room-info",
                 room: "room@conference.example.org",
             });
@@ -362,6 +367,7 @@ describe("Incoming handlers", () => {
 
         it("ignores a forged attendance reply from a peer", () => {
             ih.session?.__roomQueries.set("attendance_live", {
+                timer: setTimeout(() => {}, 0),
                 kind: "attendance",
                 room: "room@conference.example.org",
             });
@@ -393,6 +399,7 @@ describe("Incoming handlers", () => {
 
         it("ignores a forged room-info reply from a peer", () => {
             ih.session?.__roomQueries.set("room_info_live", {
+                timer: setTimeout(() => {}, 0),
                 kind: "room-info",
                 room: "room@conference.example.org",
             });
@@ -409,8 +416,25 @@ describe("Incoming handlers", () => {
             expect(ih.session?.__roomQueries.has("room_info_live")).toBe(true);
         });
 
+        it("ignores occupant errors and accepts the room's result only once", () => {
+            ih.session?.__roomQueries.set("room_info_once", {
+                timer: setTimeout(() => {}, 0),
+                kind: "room-info",
+                room: "room@conference.example.org",
+            });
+            ih.stanza(parse("<iq from='room@conference.example.org/nick' type='error' id='room_info_once'><error type='cancel'/></iq>"));
+            sinon.assert.notCalled(sendToClient);
+            const reply = parse(`<iq from='room@conference.example.org' type='result' id='room_info_once'>
+                <query xmlns='http://jabber.org/protocol/disco#info'/>
+            </iq>`);
+            ih.stanza(reply);
+            ih.stanza(reply);
+            sinon.assert.calledOnce(sendToClient);
+        });
+
         it("accepts a room-info reply whose room JID differs only in case", () => {
             ih.session?.__roomQueries.set("room_info_case", {
+                timer: setTimeout(() => {}, 0),
                 kind: "room-info",
                 room: "room@conference.example.org",
             });
@@ -497,10 +521,12 @@ describe("Incoming handlers", () => {
             const sendToClient = sinon.fake();
             const session = makeSession({ sendToClient });
             session.__roomQueries.set(firstId, {
+                timer: setTimeout(() => {}, 0),
                 kind: "attendance",
                 room: "room@conference.example.org",
             });
             session.__roomQueries.set(secondId, {
+                timer: setTimeout(() => {}, 0),
                 kind: "attendance",
                 room: "room@conference.example.org",
             });

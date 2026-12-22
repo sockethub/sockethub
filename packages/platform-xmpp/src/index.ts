@@ -104,6 +104,7 @@ const MAM_QUERY_TIMEOUT_MS = 30000;
  * completion, so a lost query never leaves the client waiting.
  */
 const ACCOUNT_QUERY_TIMEOUT_MS = 30000;
+const ROOM_QUERY_TIMEOUT_MS = 30000;
 
 /**
  * How long a displayed publish may stay open before the platform gives up: the
@@ -1086,38 +1087,6 @@ export default class XMPP implements PersistentPlatformInterface {
                 )
                 .then(() => done())
                 .catch(done);
-        } else if (queryType === "room-info") {
-            const queryId = `${IQ_ID_ROOM_INFO}${randomUUID()}`;
-            const roomJid = (job.target?.id ?? "").split("/")[0];
-            if (!roomJid) {
-                done("room-info query target is missing a room JID");
-                return;
-            }
-            this.__roomQueries.set(queryId, {
-                kind: "room-info",
-                room: roomJid.toLowerCase(),
-            });
-
-            this.__client
-                .send(
-                    this.__xml(
-                        "iq",
-                        {
-                            id: queryId,
-                            type: "get",
-                            from: job.actor.id,
-                            to: job.target?.id,
-                        },
-                        this.__xml("query", {
-                            xmlns: DISCO_INFO_NS,
-                        }),
-                    ),
-                )
-                .then(() => done())
-                .catch((err: unknown) => {
-                    this.__roomQueries.delete(queryId);
-                    done(toError(err));
-                });
         } else if (queryType === "mam") {
             // XEP-0313 MAM history query. See the platform README.
             // `iqId` is the internal `mam_` IQ id that correlates the
@@ -1328,35 +1297,39 @@ export default class XMPP implements PersistentPlatformInterface {
                 done,
             );
         } else {
-            const queryId = `${IQ_ID_ATTENDANCE}${randomUUID()}`;
-            const roomJid = (job.target?.id ?? "").split("/")[0];
-            if (!roomJid) {
-                done("attendance query target is missing a room JID");
+            const kind = queryType === "room-info" ? "room-info" : "attendance";
+            const room = job.target?.id?.split("/")[0];
+            if (!room) {
+                done(`${kind} query target is missing a room JID`);
                 return;
             }
-            this.__roomQueries.set(queryId, {
-                kind: "attendance",
-                room: roomJid.toLowerCase(),
+            const prefix =
+                kind === "room-info" ? IQ_ID_ROOM_INFO : IQ_ID_ATTENDANCE;
+            const xmlns =
+                kind === "room-info"
+                    ? DISCO_INFO_NS
+                    : "http://jabber.org/protocol/disco#items";
+            const id = `${prefix}${randomUUID()}`;
+            const iq = this.__xml(
+                "iq",
+                { id, type: "get", from: job.actor.id, to: room },
+                this.__xml("query", { xmlns }),
+            );
+            const timer = setTimeout(() => {
+                this.__roomQueries.delete(id);
+                this.log.warn(`${kind} query ${id} for ${room} timed out`);
+            }, ROOM_QUERY_TIMEOUT_MS);
+            this.__roomQueries.set(id, {
+                kind,
+                room: room.toLowerCase(),
+                timer,
             });
-
             this.__client
-                .send(
-                    this.__xml(
-                        "iq",
-                        {
-                            id: queryId,
-                            type: "get",
-                            from: job.actor.id,
-                            to: job.target?.id,
-                        },
-                        this.__xml("query", {
-                            xmlns: "http://jabber.org/protocol/disco#items",
-                        }),
-                    ),
-                )
+                .send(iq)
                 .then(() => done())
                 .catch((err: unknown) => {
-                    this.__roomQueries.delete(queryId);
+                    clearTimeout(timer);
+                    this.__roomQueries.delete(id);
                     done(toError(err));
                 });
         }
@@ -1452,7 +1425,7 @@ export default class XMPP implements PersistentPlatformInterface {
     }
 
     /**
-     * Settle every in-flight displayed publish and account-self query whose
+     * Settle every in-flight displayed publish, account or room query whose
      * reply can no longer arrive (a new session, or the platform shutting down),
      * cancelling their timeouts. Publishes fail with `disconnected`. Account
      * queries get an error completion only when `notifyClient` is set: after a
@@ -1481,6 +1454,9 @@ export default class XMPP implements PersistentPlatformInterface {
             }
         }
         this.__accountQueries.clear();
+        for (const query of this.__roomQueries.values()) {
+            clearTimeout(query.timer);
+        }
         this.__roomQueries.clear();
     }
 
@@ -1552,7 +1528,6 @@ export default class XMPP implements PersistentPlatformInterface {
             clearTimeout(query.timer);
         }
         this.__mamQueries.clear();
-        this.__roomQueries.clear();
         // The session is ending: fail pending publishes so their jobs don't
         // hang, and drop account queries without a completion.
         this.__abandonInflightIqs(false);
