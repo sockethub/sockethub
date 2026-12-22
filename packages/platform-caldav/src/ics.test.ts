@@ -72,8 +72,25 @@ describe("iCalendar feed parsing", () => {
             recurrence: { frequency: "weekly", byDay: ["MO"], until: "2026-03-30T09:00:00Z" },
             reminders: [{ trigger: "-PT5M", action: "display" }],
         });
+        expect(result.items[2].overrides).toBeUndefined();
         expect(result.items[3]).toMatchObject({ type: "task", due: "2026-03-01T12:00:00Z", status: "needs-action" });
         for (const item of result.items) expect(item.etag).toBeUndefined();
+    });
+
+    it("matches the tail of added dates with a duration or different endpoint zone", () => {
+        for (const fields of [
+            "DTSTART:20260803T090000Z\nDURATION:PT1H",
+            "DTSTART;TZID=America/New_York:20260803T090000\nDTEND;TZID=America/Chicago:20260803T090000",
+        ]) {
+            const body = [
+                "BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:trip", "SUMMARY:Trip",
+                fields, "RDATE:20260810T090000Z", "END:VEVENT", "END:VCALENDAR",
+            ].join("\n");
+            const itemsAt = (startTime: string) =>
+                parseICalendarFeed(body, source, { startTime }).items;
+            expect(itemsAt("2026-08-10T09:30:00Z")).toHaveLength(1);
+            expect(itemsAt("2026-08-10T10:00:00Z")).toHaveLength(0);
+        }
     });
 
     it("inherits the full duration when the master starts in a repeated hour", () => {
@@ -226,6 +243,17 @@ describe("time-range matching", () => {
         expect(matchesRange(everyOtherMonth, { startTime: "2026-05-07T00:00:00Z" })).toBeFalse();
         const forever = { ...timed, recurrence: { frequency: "daily" as const } };
         expect(matchesRange(forever, { startTime: "2030-01-01T00:00:00Z" })).toBeTrue();
+    });
+
+    it("advances daily and weekly COUNT bounds on the local clock across a fold", () => {
+        for (const [frequency, day] of [["daily", "2026-10-26"], ["weekly", "2026-11-01"]] as const) {
+            const series: CalendarItem = {
+                ...base, startTime: "2026-10-25T02:30:00", timeZone: "Europe/Paris",
+                recurrence: { frequency, count: 2 },
+            };
+            expect(matchesRange(series, { startTime: `${day}T01:15:00Z` })).toBeTrue();
+            expect(matchesRange(series, { startTime: `${day}T01:30:01Z` })).toBeFalse();
+        }
     });
 
     it("keeps the last bounded occurrence while it is still in progress", () => {

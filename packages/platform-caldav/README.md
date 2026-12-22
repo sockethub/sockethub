@@ -330,6 +330,11 @@ Suppress the occurrence when its override has `status` set to `cancelled`.
 An override with `range` set to `thisandfuture` (`RANGE=THISANDFUTURE`)
 applies to its occurrence and every later one in the series.
 
+If a resource contains only detached instances, the first supplies the
+top-level fields. Its UID and original occurrence date fill in a missing
+name and event start. Use `overrides` for the full list, including that
+first instance. Count it only once.
+
 ```json
 {
   "type": "event",
@@ -351,10 +356,14 @@ wall time such as `2026-08-24T09:00:00`. In `exceptions`, `recurrenceDates` and
 `recurrenceId`, a local time is always floating. Values with a `TZID` are
 converted to UTC even when the zone matches the series. For example,
 09:00 in Paris in August becomes `07:00:00Z`, while floating 09:00 stays
-`09:00:00`. An override's own start, end and due times use its `timeZone`
-when present. Values requiring conversion from an unknown zone are skipped.
-A feed, query or sync read accepts up to 4,096 zoned recurrence and override
-times across at most 64 distinct zone identifiers, including unknown ones.
+`09:00:00`. Local start, end and due times use the item's or override's
+own `timeZone`. An endpoint in a different zone is returned in UTC.
+When an explicit end or due date is absent, `DURATION` supplies it from
+`DTSTART`. For zoned starts the calculated endpoint is in UTC.
+Values requiring conversion from an unknown zone are skipped.
+A feed, query or sync read accepts up to 4,096 zoned recurrence values,
+override times and endpoint conversions across at most 64 distinct zone
+identifiers, including unknown ones.
 Exceeding either limit fails the read instead of returning partial results.
 Period-valued `RDATE` entries are skipped. Empty lists are omitted. These
 three fields are read-only. Resources with exceptions cannot be updated.

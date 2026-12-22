@@ -116,6 +116,7 @@ function instant(
 function lastOccurrenceBound(
     recurrence: NonNullable<CalendarItem["recurrence"]>,
     start: number,
+    item: CalendarItem,
 ): number | undefined {
     const until = instant(recurrence.until);
     if (until !== undefined) return until;
@@ -125,9 +126,18 @@ function lastOccurrenceBound(
     const date = new Date(start);
     switch (recurrence.frequency) {
         case "daily":
-            return start + periods * DAY_MS;
-        case "weekly":
-            return start + periods * 7 * DAY_MS;
+        case "weekly": {
+            const delta =
+                periods * (recurrence.frequency === "daily" ? 1 : 7) * DAY_MS;
+            const local = item.startTime ?? item.due;
+            if (item.timeZone && local && LOCAL_DATE_TIME.test(local)) {
+                const wall = Date.parse(`${local}Z`) + delta;
+                const format = zoneFormatter(item.timeZone);
+                if (format && Number.isFinite(new Date(wall).getTime()))
+                    return zonedInstant(wall, format);
+            }
+            return start + delta;
+        }
         case "monthly":
             date.setUTCMonth(date.getUTCMonth() + periods);
             break;
@@ -184,7 +194,7 @@ export function matchesRange(item: CalendarItem, query: QueryInput): boolean {
     if (rangeEnd !== undefined && start >= rangeEnd) return false;
     if (rangeStart === undefined) return true;
     if (item.recurrence) {
-        const lastStart = lastOccurrenceBound(item.recurrence, start);
+        const lastStart = lastOccurrenceBound(item.recurrence, start, item);
         if (lastStart === undefined) return true;
         return end > start
             ? lastStart + (end - start) > rangeStart
@@ -229,6 +239,7 @@ export function parseICalendarFeed(
                 `${sourceUrl}#${fragment}`,
                 undefined,
                 zones,
+                "feed",
             );
         } catch (error) {
             if (error instanceof RecurrenceLimitError) throw error;

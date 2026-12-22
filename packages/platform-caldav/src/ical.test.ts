@@ -558,6 +558,35 @@ describe("recurrence exceptions on reads", () => {
         ]);
     });
 
+    it("resolves durations on overrides and tasks, respecting explicit endpoints", () => {
+        const item = parseICalendar([
+            event(master),
+            event("RECURRENCE-ID:20260810T090000Z\nDTSTART:20260810T100000Z\nDURATION:PT2H"),
+            event("RECURRENCE-ID:20260817T090000Z\nDTSTART:20260817T100000Z\nDTEND:20260817T103000Z\nDURATION:PT2H"),
+        ].join("\n"), id);
+        expect(item.overrides?.map((o) => o.endTime)).toEqual(["2026-08-10T12:00:00Z", "2026-08-17T10:30:00Z"]);
+        const task = parseICalendar("BEGIN:VTODO\nUID:task\nSUMMARY:File\nDTSTART;VALUE=DATE:20260803\nDURATION:P1W\nEND:VTODO", id);
+        expect(task.due).toBe("2026-08-10");
+    });
+
+    it("adds calendar days before elapsed hours across a clock change", () => {
+        const start = "SUMMARY:Trip\nDTSTART;TZID=Europe/Paris:20261024T013000";
+        expect(parseICalendar(event(`${start}\nDURATION:P1DT2H`), id).endTime).toBe("2026-10-25T01:30:00Z");
+        expect(parseICalendar(event(`${start}\nDURATION:P99999999999D`), id).endTime).toBeUndefined();
+    });
+
+    it("returns all matching overrides even when the first is a cancellation and no master exists", () => {
+        const item = parseICalendar([
+            event("RECURRENCE-ID:20260810T090000Z\nSTATUS:CANCELLED"),
+            event("RECURRENCE-ID:20260817T090000Z\nDTSTART:20260817T110000Z\nSUMMARY:Moved"),
+        ].join("\n"), id);
+        expect(item.startTime).toBe("2026-08-10T09:00:00Z");
+        expect(item.overrides).toEqual([
+            { recurrenceId: "2026-08-10T09:00:00Z", status: "cancelled" },
+            { recurrenceId: "2026-08-17T09:00:00Z", startTime: "2026-08-17T11:00:00Z", name: "Moved" },
+        ]);
+    });
+
     it("matches earlier task overrides by component and UID", () => {
         const item = parseICalendar([
             "BEGIN:VTODO\nUID:weekly\nRECURRENCE-ID;VALUE=DATE:20260817\nDUE;VALUE=date:20260818\nEND:VTODO",
@@ -585,7 +614,7 @@ describe("recurrence exceptions on reads", () => {
         expect(item.overrides).toBeUndefined();
     });
 
-    it("preserves ordinary series and standalone feed components", () => {
+    it("preserves ordinary series and single detached resources", () => {
         expect(JSON.parse(JSON.stringify(parseICalendar(event(master), id)))).toEqual({
             id, type: "event", uid: "weekly", name: "Review", updateSupported: true,
             startTime: "2026-08-03T09:00:00Z",
@@ -593,7 +622,7 @@ describe("recurrence exceptions on reads", () => {
         });
         const single = parseICalendar(event("RECURRENCE-ID:20260824T090000Z\nSUMMARY:Moved\nDTSTART:20260824T140000Z"), id);
         expect(single.name).toBe("Moved");
-        expect(single.overrides).toBeUndefined();
+        expect(single.overrides?.[0].recurrenceId).toBe("2026-08-24T09:00:00Z");
         expect(() => parseICalendar("BEGIN:VEVENT\nEND:VTODO", id)).toThrow("invalid calendar data");
     });
 });
