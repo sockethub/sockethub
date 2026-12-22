@@ -291,7 +291,8 @@ which occupants the room lists. Even moderators and room owners can receive
 `object.members: []` when people are in the room. To track occupants, use
 [incoming presence updates](#incoming-presence-and-roster) after joining (see
 [Join Chat Room Example](#join-chat-room-example)). The `room-info` query uses `disco#info`
-and is unaffected by this limitation.
+and is unaffected by this limitation. Both queries accept a reply only from the room's
+bare JID and only once per pending query ID. Unanswered queries expire after 30 seconds.
 
 Here is an example from a room that lists its occupants.
 

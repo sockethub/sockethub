@@ -1714,6 +1714,19 @@ describe("XMPP", () => {
                 });
             });
 
+            it("expires unanswered room queries", () => {
+                const clock = sinon.useFakeTimers();
+                try {
+                    xp.query(job.query as never, sinon.fake());
+                    xp.query(job.queryRoomInfo as never, sinon.fake());
+                    expect(xp.__roomQueries.size).toBe(2);
+                    clock.tick(31000);
+                    expect(xp.__roomQueries.size).toBe(0);
+                } finally {
+                    clock.restore();
+                }
+            });
+
             it("calls xmpp.js correctly for attendance query", (done) => {
                 xp.query(job.query as never, () => {
                     sinon.assert.calledOnce(xp.__client!.send as ReturnType<typeof sinon.fake>);
@@ -1727,6 +1740,10 @@ describe("XMPP", () => {
                     expect(xmlFake.getCall(1).args[1].to).toEqual("partyroom@jabber.net");
                     expect(xmlFake.getCall(1).args[1].id).toMatch(/^attendance_/);
                     expect(xmlFake.getCall(1).args[2]).toBeUndefined();
+                    expect(xp.__roomQueries.get(xmlFake.getCall(1).args[1].id)).toMatchObject({
+                        kind: "attendance",
+                        room: "partyroom@jabber.net",
+                    });
                     done();
                 });
             });
@@ -1743,6 +1760,10 @@ describe("XMPP", () => {
                     expect(xmlFake.getCall(1).args[1].from).toEqual("testingham@jabber.net");
                     expect(xmlFake.getCall(1).args[1].to).toEqual("partyroom@jabber.net");
                     expect(xmlFake.getCall(1).args[1].id).toMatch(/^room_info_/);
+                    expect(xp.__roomQueries.get(xmlFake.getCall(1).args[1].id)).toMatchObject({
+                        kind: "room-info",
+                        room: "partyroom@jabber.net",
+                    });
                     done();
                 });
             });

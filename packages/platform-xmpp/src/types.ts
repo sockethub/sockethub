@@ -77,6 +77,11 @@ export interface XmppHandlerSession {
      * check time.
      */
     __accountQueries: Map<string, XmppAccountQuery>;
+    /**
+     * In-flight room attendance and room-info queries, keyed by IQ id. Replies
+     * are accepted only for an open query whose room matches the stanza `from`.
+     */
+    __roomQueries: Map<string, XmppRoomQuery>;
     actor?: ActivityActor;
     connection?: { disconnect?: () => void };
 }
@@ -148,6 +153,14 @@ export interface XmppDisplayedPublish {
 export interface XmppAccountQuery {
     object: ActivityObject;
     timer: ReturnType<typeof setTimeout>;
+}
+
+/** In-flight disco query addressed to a room. */
+export interface XmppRoomQuery {
+    timer: ReturnType<typeof setTimeout>;
+    kind: "attendance" | "room-info";
+    /** Bare room JID, lowercased, that the reply must come from. */
+    room: string;
 }
 
 /** Inbound `object` of a MAM history query (`query` verb, `object.type: "mam"`). */
