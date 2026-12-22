@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterAll, beforeEach, describe, expect, it, mock } from "bun:test";
 
 import {
     type ActivityStream,
@@ -10,6 +10,7 @@ import {
     validateCredentials,
     validatePlatformSchema,
 } from "@sockethub/schemas";
+import IrcSocket from "irc-socket-sasl";
 import type { GetClientCallback } from "./index";
 
 let capturedIrcSocketOptions:
@@ -20,6 +21,12 @@ let capturedIrcSocketOptions:
           username?: string;
       }
     | undefined;
+
+// Bun shares module mocks across files. The session tests use real TCP sockets.
+const realIrcSocket = IrcSocket;
+afterAll(() => {
+    mock.module("irc-socket-sasl", () => ({ default: realIrcSocket }));
+});
 
 mock.module("irc-socket-sasl", () => ({
     default: class FakeIrcSocket {
