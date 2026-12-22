@@ -2,6 +2,8 @@ import {
     parseICalendar,
     RecurrenceLimitError,
     RecurrenceZones,
+    zonedInstant,
+    zoneFormatter,
 } from "./ical.js";
 import type { CalendarComponent, CalendarItem, QueryInput } from "./types.js";
 
@@ -89,10 +91,6 @@ function instant(
     timeZone?: string,
 ): number | undefined {
     if (!value) return undefined;
-    if (timeZone && LOCAL_DATE_TIME.test(value)) {
-        const zoned = zonedLocalToUtc(value, timeZone);
-        if (zoned !== undefined) return zoned;
-    }
     const parsed = new Date(
         /^\d{4}-\d{2}-\d{2}$/.test(value)
             ? `${value}T00:00:00Z`
@@ -100,63 +98,12 @@ function instant(
               ? `${value}Z`
               : value,
     ).getTime();
-    return Number.isNaN(parsed) ? undefined : parsed;
-}
-
-function zoneOffsetMs(utcMs: number, timeZone: string): number | undefined {
-    try {
-        const parts = Object.fromEntries(
-            new Intl.DateTimeFormat("en-US", {
-                timeZone,
-                hourCycle: "h23",
-                year: "numeric",
-                month: "2-digit",
-                day: "2-digit",
-                hour: "2-digit",
-                minute: "2-digit",
-                second: "2-digit",
-            })
-                .formatToParts(new Date(utcMs))
-                .filter((part) => part.type !== "literal")
-                .map((part) => [part.type, part.value]),
-        );
-        const year = Number(parts.year);
-        const month = Number(parts.month);
-        const day = Number(parts.day);
-        const hour = Number(parts.hour);
-        const minute = Number(parts.minute);
-        const second = Number(parts.second);
-        if (
-            [year, month, day, hour, minute, second].some((part) =>
-                Number.isNaN(part),
-            )
-        )
-            return undefined;
-        // Hour 24 is midnight at the end of that date; Date.UTC rolls it over.
-        return Date.UTC(year, month - 1, day, hour, minute, second) - utcMs;
-    } catch {
-        return undefined;
+    if (Number.isNaN(parsed)) return undefined;
+    if (timeZone && LOCAL_DATE_TIME.test(value)) {
+        const format = zoneFormatter(timeZone);
+        if (format) return zonedInstant(parsed, format);
     }
-}
-
-/** UTC instant of a local wall time in an IANA time zone. */
-function zonedLocalToUtc(value: string, timeZone: string): number | undefined {
-    const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(
-        value,
-    );
-    if (!match) return undefined;
-    const guess = Date.UTC(
-        Number(match[1]),
-        Number(match[2]) - 1,
-        Number(match[3]),
-        Number(match[4]),
-        Number(match[5]),
-        Number(match[6] ?? 0),
-    );
-    const offset = zoneOffsetMs(guess, timeZone);
-    if (offset === undefined) return undefined;
-    const corrected = zoneOffsetMs(guess - offset, timeZone);
-    return guess - (corrected ?? offset);
+    return parsed;
 }
 
 /**

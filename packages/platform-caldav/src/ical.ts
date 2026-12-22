@@ -519,24 +519,28 @@ export class RecurrenceZones {
         if (this.formats.has(timeZone)) return this.formats.get(timeZone);
         if (this.formats.size >= 64)
             throw new RecurrenceLimitError("recurrence limit exceeded");
-        let format: Intl.DateTimeFormat | undefined;
-        try {
-            format = new Intl.DateTimeFormat("en-US", {
-                timeZone,
-                era: "short",
-                year: "numeric",
-                month: "2-digit",
-                day: "2-digit",
-                hour: "2-digit",
-                minute: "2-digit",
-                second: "2-digit",
-                hourCycle: "h23",
-            });
-        } catch {
-            // Cache invalid zones too so repeated bad TZIDs are cheap.
-        }
+        // Cache invalid zones too so repeated bad TZIDs are cheap.
+        const format = zoneFormatter(timeZone);
         this.formats.set(timeZone, format);
         return format;
+    }
+}
+
+export function zoneFormatter(timeZone: string) {
+    try {
+        return new Intl.DateTimeFormat("en-US", {
+            timeZone,
+            era: "short",
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+            hourCycle: "h23",
+        });
+    } catch {
+        return undefined;
     }
 }
 
@@ -556,8 +560,10 @@ function zoneOffset(format: Intl.DateTimeFormat, instant: number): number {
 }
 
 /** A local wall time in an IANA zone as a UTC timestamp. */
-function zonedToUtc(local: string, format: Intl.DateTimeFormat): string {
-    const wall = Date.parse(`${local}Z`);
+export function zonedInstant(
+    wall: number,
+    format: Intl.DateTimeFormat,
+): number {
     // RFC 5545 section 3.3.5 picks the earlier occurrence in a fold and
     // the pre-transition offset in a gap. Try the prior day's offset first.
     const before = zoneOffset(format, wall - 86_400_000);
@@ -567,7 +573,7 @@ function zonedToUtc(local: string, format: Intl.DateTimeFormat): string {
         current === before || zoneOffset(format, wall - current) === current
             ? current
             : before;
-    return new Date(wall - offset).toISOString().replace(".000Z", "Z");
+    return wall - offset;
 }
 
 /**
@@ -584,7 +590,10 @@ function zonedDate(
     if (!date || !zone || !LOCAL_DATE_TIME.test(date)) return date;
     const format = zones.get(zone);
     if (!format) return undefined;
-    return zone === referenceZone ? date : zonedToUtc(date, format);
+    if (zone === referenceZone) return date;
+    return new Date(zonedInstant(Date.parse(`${date}Z`), format))
+        .toISOString()
+        .replace(".000Z", "Z");
 }
 
 function dateList(

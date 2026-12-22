@@ -76,6 +76,24 @@ describe("iCalendar feed parsing", () => {
         for (const item of result.items) expect(item.etag).toBeUndefined();
     });
 
+    it("inherits the full duration when the master starts in a repeated hour", () => {
+        const body = [
+            "BEGIN:VCALENDAR",
+            "BEGIN:VEVENT",
+            "UID:fold",
+            "SUMMARY:Night shift",
+            "DTSTART;TZID=Europe/Paris:20261025T023000",
+            "DTEND;TZID=Europe/Paris:20261025T033000",
+            "RDATE:20261026T003000Z",
+            "END:VEVENT",
+            "END:VCALENDAR",
+        ].join("\r\n");
+        const itemsAt = (startTime: string) =>
+            parseICalendarFeed(body, source, { startTime }).items;
+        expect(itemsAt("2026-10-26T02:00:00Z")).toHaveLength(1);
+        expect(itemsAt("2026-10-26T02:30:00Z")).toHaveLength(0);
+    });
+
     it("includes added dates outside the master and rule with the master duration", () => {
         const body = feed.replace("SUMMARY:Standup", "SUMMARY:Standup\nRDATE;TZID=Europe/Paris:20260803T090000");
         const window = { startTime: "2026-08-03T07:14:59Z", endTime: "2026-08-03T08:00:00Z" };
