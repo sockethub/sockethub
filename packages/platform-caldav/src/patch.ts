@@ -1,4 +1,5 @@
-import { parseICalendar } from "./ical.js";
+import { DavFailure } from "@sockethub/dav";
+import { parseContentLine, parseICalendar } from "./ical.js";
 import type { CalendarObjectInput } from "./types.js";
 
 /**
@@ -151,18 +152,35 @@ export function patchICalendar(
     const endpoint = item.type === "event" ? "DTEND" : "DUE";
     const field = item.type === "event" ? "endTime" : "due";
     if (replaced.has("DTSTART")) {
-        // A start edit must not materialize an echoed duration as a fixed
-        // endpoint or delete a stored endpoint the reader could not decode.
-        const hasDuration = storedUnits.some(
-            (unit) => unit.name === "DURATION",
-        );
-        if (
-            sameField(current, item, field) &&
-            (hasDuration || current[field] === undefined)
-        )
-            replaced.delete(endpoint);
-        else if (freshUnits.some((unit) => unit.name === endpoint))
-            replaced.add("DURATION");
+        const previous = storedUnits.find((unit) => unit.name === endpoint);
+        const next = freshUnits.find((unit) => unit.name === endpoint);
+        if (previous) {
+            // We cannot validate a new start against an unreadable endpoint.
+            if (!current[field] && !next) {
+                if (item.startTime)
+                    throw new DavFailure("caldav:unsupported-update");
+                replaced.delete(endpoint);
+            }
+            // Older clients echoed the other zone's wall time. Rewriting
+            // that value in the start zone would silently shift the instant.
+            const oldLine = parseContentLine(unfolded(previous.raw));
+            const newLine = next && parseContentLine(unfolded(next.raw));
+            if (
+                oldLine?.params.TZID &&
+                newLine?.params.TZID &&
+                oldLine.params.TZID !== current.timeZone &&
+                oldLine.params.TZID !== newLine.params.TZID &&
+                oldLine.value === newLine.value
+            )
+                throw new DavFailure("caldav:unsupported-update");
+        }
+        if (storedUnits.some((unit) => unit.name === "DURATION")) {
+            // Without DTSTART a task needs an explicit DUE, even when the
+            // client echoed the derived value unchanged.
+            if (!item.startTime) replaced.add("DURATION");
+            else if (sameField(current, item, field)) replaced.delete(endpoint);
+            else if (next) replaced.add("DURATION");
+        }
     }
 
     const kept: Unit[] = [];

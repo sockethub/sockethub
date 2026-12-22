@@ -478,6 +478,18 @@ describe("recurrence exceptions on reads", () => {
         expect(item.recurrenceDates).toEqual(["2026-11-01T05:30:00Z", "2026-03-08T07:30:00Z"]);
     });
 
+    it("skips recurrence values converted outside the four-digit year range", () => {
+        const late = ";TZID=America/New_York:99991231T230000";
+        const item = parseICalendar([
+            event(`${master}\nRDATE${late}\nEXDATE${late}`),
+            event(`RECURRENCE-ID${late}\nSTATUS:CANCELLED`),
+            event(`RECURRENCE-ID:20260810T090000Z\nDTEND${late}`),
+        ].join("\n"), id);
+        expect(item.exceptions).toBeUndefined();
+        expect(item.recurrenceDates).toBeUndefined();
+        expect(item.overrides).toEqual([{ recurrenceId: "2026-08-10T09:00:00Z" }]);
+    });
+
     it("preserves years below 100 when converting a zoned date", () => {
         const item = parseICalendar(event(`${master}\nRDATE;TZID=UTC:00500101T090000`), id);
         expect(item.recurrenceDates).toEqual(["0050-01-01T09:00:00Z"]);

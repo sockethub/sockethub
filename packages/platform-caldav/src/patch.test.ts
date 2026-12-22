@@ -117,16 +117,39 @@ describe("iCalendar update patching", () => {
         }
     });
 
-    it("keeps relative and unreadable endpoints when only the start changes", () => {
-        for (const endpoint of ["DURATION:PT45M", "DTEND;TZID=Unknown/City:20260803T150000"]) {
-            const original = stored.replace("DTEND:20260803T133000Z", endpoint);
-            const next = { ...parseICalendar(original, id), startTime: "2026-08-03T13:15:00Z" };
-            const { body } = patchICalendar(original, next, buildICalendar(next, now).body);
-            expect(body).toContain(endpoint);
-            if (endpoint.startsWith("DURATION")) {
-                expect(body).not.toContain("DTEND");
-                expect(parseICalendar(body, id).endTime).toBe("2026-08-03T14:00:00Z");
+    it("keeps relative durations on moves and materializes DUE when a task loses its start", () => {
+        for (const component of ["VEVENT", "VTODO"]) {
+            const original = stored.replaceAll("VEVENT", component).replace("DTEND:20260803T133000Z", "DURATION:PT45M");
+            const fetched = parseICalendar(original, id);
+            const run = (next: CalendarObjectInput) =>
+                patchICalendar(original, next, buildICalendar(next, now).body).body;
+            const moved = run({ ...fetched, startTime: "2026-08-03T13:15:00Z" });
+            expect(moved).toContain("DURATION:PT45M");
+            expect(moved).not.toContain("DTEND");
+            expect(moved).not.toContain("DUE:");
+            const field = component === "VEVENT" ? "endTime" : "due";
+            expect(parseICalendar(moved, id)[field]).toBe("2026-08-03T14:00:00Z");
+            if (component === "VTODO") {
+                const dueOnly = run({ ...fetched, startTime: undefined });
+                expect(dueOnly).toContain("DUE:20260803T134500Z");
+                expect(dueOnly).not.toContain("DURATION:");
+                expect(dueOnly).not.toContain("DTSTART:");
+                expect(run({ ...fetched, startTime: undefined, due: undefined })).not.toContain("DURATION:");
             }
+        }
+    });
+
+    it("rejects moves past a hidden endpoint and ambiguous pre-upgrade wall times", () => {
+        for (const task of [true, false]) {
+            const field = task ? "due" : "endTime";
+            const original = stored.replaceAll("VEVENT", task ? "VTODO" : "VEVENT")
+                .replace("DTSTART:20260803T130000Z", "DTSTART;TZID=Europe/Paris:20260803T130000")
+                .replace("DTEND:20260803T133000Z", `${task ? "DUE" : "DTEND"};TZID=Europe/London:20260803T150000`);
+            const hidden = original.replace("Europe/London", "Unknown/City");
+            const moved = { ...parseICalendar(hidden, id), startTime: "2026-08-05T13:00:00" };
+            expect(() => patchICalendar(hidden, moved, buildICalendar(moved, now).body)).toThrow("caldav:unsupported-update");
+            const cached = { ...parseICalendar(original, id), name: "Rename", [field]: "2026-08-03T15:00:00" };
+            expect(() => patchICalendar(original, cached, buildICalendar(cached, now).body)).toThrow("caldav:unsupported-update");
         }
     });
 

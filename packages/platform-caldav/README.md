@@ -390,7 +390,16 @@ clear a stored `DURATION`. Moving the start keeps the duration when the
 endpoint is omitted or echoed unchanged. Omit the derived endpoint when
 moving past it, since an explicit endpoint must follow the new start.
 The next read calculates the endpoint again. Supply a different explicit end
-or due time to replace the duration.
+or due time to replace the duration. Removing a task's start also removes
+its duration and writes any supplied `due` as an explicit `DUE`.
+
+These update rules protect the endpoint values now calculated on reads.
+Refresh cached items before editing across an upgrade. Older reads could
+return a different zone's wall time without its zone. Sending that same
+wall time in another zone is ambiguous and fails with
+`caldav:unsupported-update`. Use an explicit UTC endpoint to change it.
+If the stored endpoint's zone is unknown, provide a valid replacement
+endpoint when moving the start so the server can check their order.
 A changed field is written from the item model, so
 parameters the model does not carry are dropped from that property.
 An RRULE containing parts outside `FREQ`, `INTERVAL`, `COUNT`, `UNTIL`, `BYDAY`,

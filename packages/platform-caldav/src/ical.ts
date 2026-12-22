@@ -76,7 +76,7 @@ function splitOutsideQuotes(value: string, separator: string): string[] {
     return parts;
 }
 
-function parseContentLine(line: string):
+export function parseContentLine(line: string):
     | {
           name: string;
           params: Record<string, string>;
@@ -604,9 +604,10 @@ function zonedDate(
     const format = zones.get(zone);
     if (!format) return undefined;
     if (zone === referenceZone) return date;
-    return new Date(zonedInstant(Date.parse(`${date}Z`), format))
-        .toISOString()
-        .replace(".000Z", "Z");
+    const converted = new Date(zonedInstant(Date.parse(`${date}Z`), format));
+    if (converted.getUTCFullYear() < 0 || converted.getUTCFullYear() > 9999)
+        return undefined;
+    return converted.toISOString().replace(".000Z", "Z");
 }
 
 function dateList(
