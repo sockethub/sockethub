@@ -319,9 +319,11 @@ function compareTimes(
         localDateTime(start, "startTime");
         const format = zoneFormatter(timeZone);
         if (!format) throw new Error("invalid timeZone");
-        const wall = Date.parse(`${start}Z`);
+        // The wire format drops fractions from both timestamps.
+        const wall = Math.floor(Date.parse(`${start}Z`) / 1000) * 1000;
+        const endpoint = Math.floor(Date.parse(end) / 1000) * 1000;
         if (!Number.isFinite(wall)) throw new Error("invalid startTime");
-        if (!(Date.parse(end) > zonedInstant(wall, format)))
+        if (!(endpoint > zonedInstant(wall, format)))
             throw new Error("end/due must be after startTime");
         return;
     }
@@ -537,7 +539,7 @@ export class RecurrenceZones {
     }
 }
 
-export function zoneFormatter(timeZone: string) {
+function zoneFormatter(timeZone: string) {
     try {
         return new Intl.DateTimeFormat("en-US", {
             timeZone,

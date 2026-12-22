@@ -106,6 +106,17 @@ describe("iCalendar feed parsing", () => {
         }
     });
 
+    it("uses UTC calendar days for UTC additions to a zoned series", () => {
+        const body = [
+            "BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:day", "SUMMARY:Day",
+            "DTSTART;TZID=Europe/Paris:20260328T090000", "DURATION:P1D",
+            "RDATE:20260401T080000Z", "END:VEVENT", "END:VCALENDAR",
+        ].join("\n");
+        const itemsAt = (startTime: string) => parseICalendarFeed(body, source, { startTime }).items;
+        expect(itemsAt("2026-04-02T07:30:00Z")).toHaveLength(1);
+        expect(itemsAt("2026-04-02T08:00:00Z")).toHaveLength(0);
+    });
+
     it("inherits the full duration when the master starts in a repeated hour", () => {
         const body = [
             "BEGIN:VCALENDAR",
@@ -131,6 +142,15 @@ describe("iCalendar feed parsing", () => {
             expect(parseICalendarFeed(input, source, window).items).toHaveLength(1);
             expect(parseICalendarFeed(input, source, { ...window, startTime: "2026-08-03T07:15:00Z" }).items).toHaveLength(0);
         }
+    });
+
+    it("shares the zone limit with range filtering of due-only tasks", () => {
+        const tasks = Array.from({ length: 65 }, (_, i) =>
+            `BEGIN:VTODO\nUID:${i}\nSUMMARY:Task\nDUE;TZID=Unknown/Zone${i}:20260803T090000\nEND:VTODO`,
+        );
+        const body = ["BEGIN:VCALENDAR", ...tasks, "END:VCALENDAR"].join("\n");
+        expect(parseICalendarFeed(body, source).items).toHaveLength(65);
+        expect(() => parseICalendarFeed(body, source, { startTime: "2026-08-01T00:00:00Z" })).toThrow("recurrence limit");
     });
 
     it("bounds zoned recurrence work across components without returning a partial feed", () => {

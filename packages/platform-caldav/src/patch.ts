@@ -147,17 +147,27 @@ export function patchICalendar(
             !group.fields.every((field) => sameField(current, item, field))
         )
             for (const name of group.names) replaced.add(name);
-    const freshNames = new Set(freshUnits.map((unit) => unit.name));
-    // A new end replaces a stored DURATION; RFC 5545 allows only one of them.
-    if (
-        replaced.has("DTSTART") &&
-        (freshNames.has("DTEND") || freshNames.has("DUE"))
-    )
-        replaced.add("DURATION");
+    const storedUnits = units(lines.slice(bounds.begin + 1, bounds.end));
+    const endpoint = item.type === "event" ? "DTEND" : "DUE";
+    const field = item.type === "event" ? "endTime" : "due";
+    if (replaced.has("DTSTART")) {
+        // A start edit must not materialize an echoed duration as a fixed
+        // endpoint or delete a stored endpoint the reader could not decode.
+        const hasDuration = storedUnits.some(
+            (unit) => unit.name === "DURATION",
+        );
+        if (
+            sameField(current, item, field) &&
+            (hasDuration || current[field] === undefined)
+        )
+            replaced.delete(endpoint);
+        else if (freshUnits.some((unit) => unit.name === endpoint))
+            replaced.add("DURATION");
+    }
 
     const kept: Unit[] = [];
     let insertAt: number | undefined;
-    for (const unit of units(lines.slice(bounds.begin + 1, bounds.end))) {
+    for (const unit of storedUnits) {
         if (replaced.has(unit.name)) insertAt ??= kept.length;
         else kept.push(unit);
     }

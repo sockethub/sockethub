@@ -110,7 +110,23 @@ describe("iCalendar update patching", () => {
             const patched = patchICalendar(original, next, generated).body;
             expect(patched).toContain(endpoint);
             expect(patched).toContain("SUMMARY:Renamed");
-            expect(() => buildICalendar({ ...next, [field]: "2026-08-03T07:00:00Z" }, now)).toThrow("after startTime");
+            for (const end of ["2026-08-03T07:00:00Z", "2026-08-03T07:00:00.900Z"]) {
+                expect(() => buildICalendar({ ...next, [field]: end }, now)).toThrow("after startTime");
+            }
+            expect(buildICalendar({ ...next, startTime: "2026-08-03T09:00:00.900", [field]: "2026-08-03T07:00:01Z" }, now).body).toContain(":20260803T070001Z");
+        }
+    });
+
+    it("keeps relative and unreadable endpoints when only the start changes", () => {
+        for (const endpoint of ["DURATION:PT45M", "DTEND;TZID=Unknown/City:20260803T150000"]) {
+            const original = stored.replace("DTEND:20260803T133000Z", endpoint);
+            const next = { ...parseICalendar(original, id), startTime: "2026-08-03T13:15:00Z" };
+            const { body } = patchICalendar(original, next, buildICalendar(next, now).body);
+            expect(body).toContain(endpoint);
+            if (endpoint.startsWith("DURATION")) {
+                expect(body).not.toContain("DTEND");
+                expect(parseICalendar(body, id).endTime).toBe("2026-08-03T14:00:00Z");
+            }
         }
     });
 

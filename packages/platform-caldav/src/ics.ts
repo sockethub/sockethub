@@ -3,7 +3,6 @@ import {
     RecurrenceLimitError,
     RecurrenceZones,
     zonedInstant,
-    zoneFormatter,
 } from "./ical.js";
 import type { CalendarComponent, CalendarItem, QueryInput } from "./types.js";
 
@@ -88,7 +87,7 @@ const LOCAL_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/;
  */
 function instant(
     value: string | undefined,
-    timeZone?: string,
+    zone?: { timeZone: string; zones: RecurrenceZones },
 ): number | undefined {
     if (!value) return undefined;
     const parsed = new Date(
@@ -99,8 +98,8 @@ function instant(
               : value,
     ).getTime();
     if (Number.isNaN(parsed)) return undefined;
-    if (timeZone && LOCAL_DATE_TIME.test(value)) {
-        const format = zoneFormatter(timeZone);
+    if (zone && LOCAL_DATE_TIME.test(value)) {
+        const format = zone.zones.get(zone.timeZone);
         if (format) return zonedInstant(parsed, format);
     }
     return parsed;
@@ -117,6 +116,7 @@ function lastOccurrenceBound(
     recurrence: NonNullable<CalendarItem["recurrence"]>,
     start: number,
     item: CalendarItem,
+    zones: RecurrenceZones,
 ): number | undefined {
     const until = instant(recurrence.until);
     if (until !== undefined) return until;
@@ -132,7 +132,7 @@ function lastOccurrenceBound(
             const local = item.startTime ?? item.due;
             if (item.timeZone && local && LOCAL_DATE_TIME.test(local)) {
                 const wall = Date.parse(`${local}Z`) + delta;
-                const format = zoneFormatter(item.timeZone);
+                const format = zones.get(item.timeZone);
                 if (format && Number.isFinite(new Date(wall).getTime()))
                     return zonedInstant(wall, format);
             }
@@ -165,11 +165,12 @@ export function matchesRange(
     item: CalendarItem,
     query: QueryInput,
     addedEnds: (string | undefined)[] = [],
+    zones = new RecurrenceZones(),
 ): boolean {
     const rangeStart = instant(query.startTime);
     const rangeEnd = instant(query.endTime);
     if (rangeStart === undefined && rangeEnd === undefined) return true;
-    const zone = item.timeZone;
+    const zone = item.timeZone ? { timeZone: item.timeZone, zones } : undefined;
     const first = instant(item.startTime, zone);
     const last =
         instant(item.endTime ?? item.due, zone) ??
@@ -199,7 +200,12 @@ export function matchesRange(
     if (rangeEnd !== undefined && start >= rangeEnd) return false;
     if (rangeStart === undefined) return true;
     if (item.recurrence) {
-        const lastStart = lastOccurrenceBound(item.recurrence, start, item);
+        const lastStart = lastOccurrenceBound(
+            item.recurrence,
+            start,
+            item,
+            zones,
+        );
         if (lastStart === undefined) return true;
         return end > start
             ? lastStart + (end - start) > rangeStart
@@ -259,7 +265,7 @@ export function parseICalendarFeed(
             continue;
         }
         item.updateSupported = false;
-        if (matchesRange(item, query, addedEnds)) items.push(item);
+        if (matchesRange(item, query, addedEnds, zones)) items.push(item);
     }
     return {
         ...(calendarName ? { name: unescapeText(calendarName) } : {}),

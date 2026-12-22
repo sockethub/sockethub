@@ -247,7 +247,10 @@ when the rule or an added date overlaps the range. Added dates inherit
 the master duration, even without a rule. For a `DURATION` in days or weeks,
 each added date advances on its own local calendar before any hours,
 minutes or seconds are added. A day can span 23 or 25 hours when clocks
-change. In published feeds,
+change. An added date with a `TZID` uses that zone. A UTC addition uses
+UTC, so one day always spans 24 hours even if the series uses a zone
+with daylight saving time. Floating additions stay floating.
+In published feeds,
 rescheduled occurrences appear as additional items. Components the platform
 cannot represent (for example an event without a summary) are skipped and
 logged rather than failing the whole feed. An all-day event without an end
@@ -366,7 +369,7 @@ When an explicit end or due date is absent, `DURATION` supplies it from
 `DTSTART`. For zoned starts the calculated endpoint is in UTC.
 Values requiring conversion from an unknown zone are skipped.
 A feed, query or sync read accepts up to 4,096 zoned recurrence values,
-override times and endpoint conversions across at most 64 distinct zone
+override times, endpoint conversions and feed range lookups across at most 64 distinct zone
 identifiers, including unknown ones.
 Exceeding either limit fails the read instead of returning partial results.
 Period-valued `RDATE` entries are skipped. Empty lists are omitted. These
@@ -383,8 +386,10 @@ item, plus `DTSTAMP` and `LAST-MODIFIED`. Everything else stays as it was,
 including `CATEGORIES`, `X-` properties, `CREATED`, `VTIMEZONE` blocks, and
 parameters on unchanged attendees and alarms. A field left out of the update
 removes its property, with one exception. Omitting `endTime` or `due` cannot
-clear a stored `DURATION`. Moving the start keeps the duration and the
-next read calculates the endpoint again. Supply a different explicit end
+clear a stored `DURATION`. Moving the start keeps the duration when the
+endpoint is omitted or echoed unchanged. Omit the derived endpoint when
+moving past it, since an explicit endpoint must follow the new start.
+The next read calculates the endpoint again. Supply a different explicit end
 or due time to replace the duration.
 A changed field is written from the item model, so
 parameters the model does not carry are dropped from that property.
