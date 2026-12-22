@@ -161,7 +161,11 @@ function lastOccurrenceBound(
  * only when no range is given. An all-day event with no end lasts one day
  * (RFC 5545 section 3.6.1).
  */
-export function matchesRange(item: CalendarItem, query: QueryInput): boolean {
+export function matchesRange(
+    item: CalendarItem,
+    query: QueryInput,
+    addedEnds: (string | undefined)[] = [],
+): boolean {
     const rangeStart = instant(query.startTime);
     const rangeEnd = instant(query.endTime);
     if (rangeStart === undefined && rangeEnd === undefined) return true;
@@ -177,16 +181,17 @@ export function matchesRange(item: CalendarItem, query: QueryInput): boolean {
     // RDATE can precede DTSTART or outlive a bounded rule. The parser
     // normalizes zoned additions to UTC, so bare values are floating.
     const duration = Math.max(0, (end ?? 0) - (start ?? 0));
-    for (const date of item.recurrenceDates ?? []) {
+    for (const [index, date] of (item.recurrenceDates ?? []).entries()) {
         const added = instant(date);
         if (
             added === undefined ||
             (rangeEnd !== undefined && added >= rangeEnd)
         )
             continue;
+        const addedEnd = instant(addedEnds[index]) ?? added + duration;
         if (
             rangeStart === undefined ||
-            (duration ? added + duration > rangeStart : added >= rangeStart)
+            (addedEnd > added ? addedEnd > rangeStart : added >= rangeStart)
         )
             return true;
     }
@@ -232,6 +237,9 @@ export function parseICalendarFeed(
         const fragment =
             encodeURIComponent(unescapeText(uid)) +
             (recurrenceId ? `/${encodeURIComponent(recurrenceId)}` : "");
+        const addedEnds: (string | undefined)[] | undefined = query.startTime
+            ? []
+            : undefined;
         let item: CalendarItem;
         try {
             item = parseICalendar(
@@ -239,7 +247,7 @@ export function parseICalendarFeed(
                 `${sourceUrl}#${fragment}`,
                 undefined,
                 zones,
-                "feed",
+                { addedEnds },
             );
         } catch (error) {
             if (error instanceof RecurrenceLimitError) throw error;
@@ -251,7 +259,7 @@ export function parseICalendarFeed(
             continue;
         }
         item.updateSupported = false;
-        if (matchesRange(item, query)) items.push(item);
+        if (matchesRange(item, query, addedEnds)) items.push(item);
     }
     return {
         ...(calendarName ? { name: unescapeText(calendarName) } : {}),

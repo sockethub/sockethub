@@ -93,6 +93,19 @@ describe("iCalendar feed parsing", () => {
         }
     });
 
+    it("applies nominal days to each added date across both clock changes", () => {
+        for (const [date, end] of [["20260328", "2026-03-29T07:00:00Z"], ["20261024", "2026-10-25T08:00:00Z"]]) {
+            const body = [
+                "BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:day", "SUMMARY:Day",
+                "DTSTART;TZID=Europe/Paris:20260101T090000", "DURATION:P1D",
+                `RDATE;TZID=Europe/Paris:${date}T090000`, "END:VEVENT", "END:VCALENDAR",
+            ].join("\n");
+            const before = new Date(Date.parse(end) - 1000).toISOString();
+            expect(parseICalendarFeed(body, source, { startTime: before }).items).toHaveLength(1);
+            expect(parseICalendarFeed(body, source, { startTime: end }).items).toHaveLength(0);
+        }
+    });
+
     it("inherits the full duration when the master starts in a repeated hour", () => {
         const body = [
             "BEGIN:VCALENDAR",

@@ -244,7 +244,10 @@ UID, so it is unique within the feed but cannot be used for `update` or
 UTC date range, following the CalDAV time-range rules. Recurring items are not
 expanded: a recurring event is returned once, with its `recurrence` rule,
 when the rule or an added date overlaps the range. Added dates inherit
-the master duration, even without a rule. In published feeds,
+the master duration, even without a rule. For a `DURATION` in days or weeks,
+each added date advances on its own local calendar before any hours,
+minutes or seconds are added. A day can span 23 or 25 hours when clocks
+change. In published feeds,
 rescheduled occurrences appear as additional items. Components the platform
 cannot represent (for example an event without a summary) are skipped and
 logged rather than failing the whole feed. An all-day event without an end
@@ -296,7 +299,8 @@ including on every redirect.
 ```
 
 Timed values use RFC 3339 with a UTC offset, or a local date-time plus an IANA
-`timeZone`. All-day values use `YYYY-MM-DD`; an event's end date is exclusive.
+`timeZone`. A local start with a `timeZone` can also have an absolute
+`endTime` or `due` with a UTC offset. All-day values use `YYYY-MM-DD`; an event's end date is exclusive.
 Named time zones include a `VTIMEZONE` definition generated from the server's
 IANA timezone data.
 The optional `uid` field must not contain `%`, `/`, or `\`; omit it to let
@@ -378,7 +382,11 @@ Update changes only the stored properties whose fields differ from the stored
 item, plus `DTSTAMP` and `LAST-MODIFIED`. Everything else stays as it was,
 including `CATEGORIES`, `X-` properties, `CREATED`, `VTIMEZONE` blocks, and
 parameters on unchanged attendees and alarms. A field left out of the update
-removes its property. A changed field is written from the item model, so
+removes its property, with one exception. Omitting `endTime` or `due` cannot
+clear a stored `DURATION`. Moving the start keeps the duration and the
+next read calculates the endpoint again. Supply a different explicit end
+or due time to replace the duration.
+A changed field is written from the item model, so
 parameters the model does not carry are dropped from that property.
 An RRULE containing parts outside `FREQ`, `INTERVAL`, `COUNT`, `UNTIL`, `BYDAY`,
 `BYMONTHDAY`, and `WKST` must remain unchanged: editing or removing such a rule

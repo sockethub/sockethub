@@ -95,6 +95,25 @@ describe("iCalendar update patching", () => {
         expect(body).toContain("X-APPLE-FILENAME=a.pdf");
     });
 
+    it("round-trips zoned starts with absolute endpoints through a rename", () => {
+        for (const endpoint of ["DURATION:PT1H", "DTEND;TZID=Europe/London:20260803T090000", "DUE;TZID=Europe/London:20260803T090000"]) {
+            const task = endpoint.startsWith("DUE");
+            const original = stored
+                .replaceAll("VEVENT", task ? "VTODO" : "VEVENT")
+                .replace("DTSTART:20260803T130000Z", "DTSTART;TZID=Europe/Paris:20260803T090000")
+                .replace("DTEND:20260803T133000Z", endpoint);
+            const next = { ...parseICalendar(original, id), name: "Renamed" };
+            const field = task ? "due" : "endTime";
+            expect(next[field]).toBe("2026-08-03T08:00:00Z");
+            const generated = buildICalendar(next, now).body;
+            expect(generated).toContain(`${task ? "DUE" : "DTEND"}:20260803T080000Z`);
+            const patched = patchICalendar(original, next, generated).body;
+            expect(patched).toContain(endpoint);
+            expect(patched).toContain("SUMMARY:Renamed");
+            expect(() => buildICalendar({ ...next, [field]: "2026-08-03T07:00:00Z" }, now)).toThrow("after startTime");
+        }
+    });
+
     it("replaces a stored DURATION only when the item sets an end", () => {
         const withDuration = stored.replace(
             "DTEND:20260803T133000Z",
