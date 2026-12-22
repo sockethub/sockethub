@@ -299,45 +299,85 @@ export class IrcSession {
         );
 
         const client = new IrcSocket(options, secure ? tlsTransport : net);
+        // Connect, close, error, timeout and a failed registration can all
+        // settle the same attempt. Only the first one may call back, and a
+        // later close of this socket must not tear down a replacement.
+        let settled = false;
 
-        const forceDisconnect = (err: string) => {
-            this.forceDisconnect = true;
+        const dropSocket = () => {
             this.clientConnecting = false;
-            if (client && typeof client.end === "function") {
+            if (this.client === client) {
+                this.client = undefined;
+                this.initialized = false;
+                this.handledActors.clear();
+            }
+            if (typeof client.end === "function") {
                 client.end();
             }
-            if (this.client && typeof this.client.end === "function") {
-                this.client.end();
+        };
+
+        const failAttempt = (err: string) => {
+            if (settled) {
+                return;
             }
+            settled = true;
+            dropSocket();
             cb(err);
+        };
+
+        const onSocketGone = (err: string) => {
+            if (!settled) {
+                failAttempt(err);
+                return;
+            }
+            // Registration already finished. An unexpected drop must release
+            // the dead socket so the next connect opens a new one. Latching
+            // forceDisconnect here used to make every later connect abort,
+            // and leaving this.client set made connect report success on the
+            // closed socket.
+            if (this.forceDisconnect) {
+                return;
+            }
+            if (this.client === client) {
+                this.log.debug(
+                    "irc socket closed after connect; releasing client",
+                );
+                dropSocket();
+            }
         };
 
         client.once("error", (err: string) => {
             this.log.debug(`irc client 'error' occurred.`, { err });
-            forceDisconnect("error connecting to server.");
+            onSocketGone("error connecting to server.");
         });
 
         client.once("close", () => {
             this.log.debug(`irc client 'close' event fired.`);
-            forceDisconnect("connection to server closed.");
+            onSocketGone("connection to server closed.");
         });
 
         client.once("timeout", () => {
             this.log.debug("timeout occurred, force-disconnect");
-            forceDisconnect("connection timeout to server.");
+            onSocketGone("connection timeout to server.");
         });
 
         client.connect().then((res: IrcSocketConnectResponse) => {
+            if (settled) {
+                return;
+            }
             if (res.isFail()) {
-                return cb(`unable to connect to server: ${res.fail()}`);
+                failAttempt(`unable to connect to server: ${res.fail()}`);
+                return;
             }
             const capabilities = res.ok();
             this.clientConnecting = false;
             if (this.forceDisconnect) {
-                client.end();
+                settled = true;
+                dropSocket();
                 return cb("force disconnect active, aborting connect.");
             }
 
+            settled = true;
             this.log.debug(`connected to ${options.server} capabilities: `, {
                 capabilities,
             });
