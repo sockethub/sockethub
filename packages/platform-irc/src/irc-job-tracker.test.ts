@@ -159,4 +159,24 @@ describe("IrcJobTracker", () => {
             ["send", undefined],
         ]);
     });
+
+    it("fails every pending command when the socket drops", () => {
+        jobs.awaitPong(record("join"));
+        jobs.awaitNickAck(record("nick"));
+
+        jobs.failAll("IRC connection closed");
+        expect(jobs.size).toEqual(0);
+        expect(results).toEqual([
+            ["join", "IRC connection closed"],
+            ["nick", "IRC connection closed"],
+        ]);
+
+        jobs.awaitPong(record("send"));
+        jobs.pong();
+        expect(results).toEqual([
+            ["join", "IRC connection closed"],
+            ["nick", "IRC connection closed"],
+            ["send", undefined],
+        ]);
+    });
 });
