@@ -225,6 +225,9 @@ export default class CalDav implements PlatformInterface {
      * over without a token; `caldav:sync-unsupported` means fall back to
      * `query`.
      *
+     * On `caldav:sync-limit-exceeded`, retry the same token with a smaller
+     * `object.pageSize`. Only advance after applying a successful page.
+     *
      * With `object.tokenOnly: true`, returns the calendar's current token
      * and no items, so a client can start tracking changes without
      * downloading history: get the token first, then `query` the range it
@@ -248,7 +251,7 @@ export default class CalDav implements PlatformInterface {
                               truncated: false,
                           }),
                       )
-                    : client.sync(calendar, input.syncToken),
+                    : client.sync(calendar, input.syncToken, input.pageSize),
             )
             .then((result) =>
                 done(null, {

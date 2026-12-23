@@ -271,14 +271,14 @@ describe("CalDAV sync action", () => {
                             type: "sync",
                             actor: { id: "caldav:alice", type: "person" },
                             target: { id: calendar, type: "calendar" },
-                            object: { syncToken: "t1" },
+                            object: { syncToken: "t1", pageSize: 20 },
                         } as never,
                         credentials,
                         (err, res) => resolve([err, res]),
                     ),
             );
             expect(error).toBeNull();
-            expect(sync.mock.calls[0]?.[1]).toBe("t1");
+            expect(sync.mock.calls[0]?.slice(1)).toEqual(["t1", 20]);
             expect(result).toMatchObject({
                 type: "collection",
                 totalItems: 1,

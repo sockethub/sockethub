@@ -16,6 +16,9 @@ const validateMessage = ajv.compile({
         PlatformCalDavSchema.messageConstraints,
     ],
 });
+const formatted = new Ajv({ strict: false, allErrors: true });
+addFormats(formatted);
+const validateResponse = formatted.compile(PlatformCalDavSchema.responses);
 const actor = { id: "caldav:alice", type: "person" };
 
 describe("CalDAV schema", () => {
@@ -144,6 +147,15 @@ describe("CalDAV schema", () => {
         ).toBeFalse();
     });
 
+    it("allows page sizes only on initial and incremental sync reports", () => {
+        const target = { id: "https://calendar.example/dav/work/", type: "calendar" };
+        const valid = (object: unknown) => validateMessage({ type: "sync", actor, target, object });
+        expect(valid({ pageSize: 1 })).toBeTrue();
+        expect(valid({ pageSize: 10, syncToken: "t1" })).toBeTrue();
+        expect(valid({ pageSize: 1, tokenOnly: true })).toBeFalse();
+        for (const pageSize of [0, -1, 1.5, "1", 1e20]) expect(valid({ pageSize })).toBeFalse();
+    });
+
     it("accepts sync with or without a token", () => {
         const target = { id: "https://calendar.example/dav/work/", type: "calendar" };
         expect(validateMessage({ type: "sync", actor, target })).toBeTrue();
@@ -174,9 +186,6 @@ describe("CalDAV schema", () => {
     });
 
     it("accepts a fetched all-day series whose UNTIL is a date", () => {
-        const formatted = new Ajv({ strict: false, allErrors: true });
-        addFormats(formatted);
-        const validateResponse = formatted.compile(PlatformCalDavSchema.responses);
         const validateUpdate = formatted.compile({
             allOf: [
                 { type: "object", ...PlatformCalDavSchema.messages },
@@ -265,4 +274,93 @@ it("validates recurrence weekStart as an unnumbered weekday", () => {
     for (const weekStart of ["MO", "TU", "WE", "TH", "FR", "SA", "SU", "1MO", "Sunday", ""]) {
         expect(validateObject({ type: "event", name: "Weeks", startTime: "2026-08-03T09:00:00Z", recurrence: { frequency: "weekly", weekStart } })).toBe(/^(MO|TU|WE|TH|FR|SA|SU)$/.test(weekStart));
     }
+});
+
+describe("read-only recurrence fields", () => {
+    const id = "https://calendar.example/cal/series.ics";
+    const event = parseICalendar([
+        "BEGIN:VEVENT", "UID:event", "SUMMARY:Meeting",
+        "DTSTART;TZID=Europe/Paris:20260803T090000",
+        "EXDATE:20260810T070000Z", "RDATE;TZID=Europe/Paris:20260811T090000",
+        "END:VEVENT", "BEGIN:VEVENT", "UID:event",
+        "RECURRENCE-ID;TZID=Europe/Paris:20260817T090000",
+        "DTSTART;TZID=Europe/Paris:20260817T140000", "END:VEVENT",
+        "BEGIN:VEVENT", "UID:event", "RECURRENCE-ID;RANGE=THISANDFUTURE:20260824T070000Z",
+        "STATUS:CANCELLED", "END:VEVENT",
+    ].join("\n"), id);
+    const task = parseICalendar([
+        "BEGIN:VTODO", "UID:task", "SUMMARY:Report", "END:VTODO",
+        "BEGIN:VTODO", "UID:task", "RECURRENCE-ID;VALUE=DATE:20260817",
+        "DUE;VALUE=DATE:20260818", "STATUS:IN-PROCESS", "END:VTODO",
+    ].join("\n"), "https://calendar.example/cal/task.ics");
+    const collection = (...items: unknown[]) => ({
+        "@context": [], type: "collection", totalItems: items.length, items,
+    });
+
+    it("validates parsed event and task exceptions in query and sync results", () => {
+        expect(event.overrides).toHaveLength(2);
+        expect(task.overrides).toHaveLength(1);
+        expect(validateResponse(collection(event, task))).toBeTrue();
+        expect(validateResponse({
+            ...collection(event, task), removed: [], truncated: false, syncToken: "next",
+        })).toBeTrue();
+    });
+
+    it("aligns nominal-day ends with added dates on query and sync", () => {
+        const item = parseICalendar([
+            "BEGIN:VEVENT", "UID:event", "SUMMARY:Trip", "DTSTART;TZID=Europe/Paris:20260101T090000",
+            "DURATION:P1D", "RDATE;TZID=Europe/Paris:20260328T090000,bad,20261024T090000",
+            "RDATE:99991231T090000Z", "END:VEVENT",
+        ].join("\n"), id);
+        expect(item.recurrenceDateEnds).toEqual(["2026-03-29T07:00:00Z", "2026-10-25T08:00:00Z", null]);
+        expect(item.recurrenceDates).toHaveLength(3);
+        expect(validateResponse(collection(item))).toBeTrue();
+        expect(validateResponse({ ...collection(item), removed: [], truncated: false, syncToken: "t" })).toBeTrue();
+        expect(validateResponse(collection({ ...item, recurrenceDateEnds: ["bad"] }))).toBeFalse();
+        expect(event.recurrenceDateEnds).toBeUndefined();
+    });
+
+    it("accepts override text longer than the input limits", () => {
+        const recurrenceId = "2026-08-17";
+        const override = {
+            recurrenceId,
+            name: "n".repeat(4097),
+            content: "c".repeat(65537),
+            location: "l".repeat(4097),
+            timeZone: "z".repeat(256),
+        };
+        expect(validateResponse(collection({ ...event, overrides: [override] }))).toBeTrue();
+    });
+
+    it("rejects invalid dates, unknown fields and incompatible overrides", () => {
+        const recurrenceId = "2026-08-17";
+        for (const override of [
+            { status: "cancelled" }, { recurrenceId: "2026-02-30" },
+            { recurrenceId, startTime: "2026-08-17T25:30:00" },
+            { recurrenceId: "2026-02-29T09:00:00" },
+            { recurrenceId, status: "completed" }, { recurrenceId, id },
+            { recurrenceId, due: recurrenceId }, { recurrenceId, overrides: [] },
+            { recurrenceId, range: "thisandprior" },
+        ]) {
+            expect(validateResponse(collection({ ...event, overrides: [override] }))).toBeFalse();
+        }
+        expect(validateResponse(collection({ ...event, exceptions: ["bad"] }))).toBeFalse();
+        expect(validateResponse(collection({ ...task, recurrenceDates: ["bad"] }))).toBeFalse();
+        expect(validateResponse(collection({
+            ...task, overrides: [{ recurrenceId, status: "confirmed" }],
+        }))).toBeFalse();
+    });
+
+    it("rejects each read-only field on create and update", () => {
+        const target = { type: "calendar", id: "https://calendar.example/cal/" };
+        const object = { type: "event", name: "Review", id, uid: "event", etag: "1", startTime: "2026-08-03T09:00:00Z" };
+        for (const type of ["create", "update"]) {
+            expect(validateMessage({ type, actor, target, object })).toBeTrue();
+            for (const field of ["exceptions", "recurrenceDates", "recurrenceDateEnds", "overrides"] as const) {
+                expect(validateMessage({
+                    type, actor, target, object: { ...object, [field]: event[field] ?? ["2026-08-12"] },
+                })).toBeFalse();
+            }
+        }
+    });
 });

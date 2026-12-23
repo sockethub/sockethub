@@ -95,6 +95,75 @@ describe("iCalendar update patching", () => {
         expect(body).toContain("X-APPLE-FILENAME=a.pdf");
     });
 
+    it("round-trips zoned starts with absolute endpoints through a rename", () => {
+        for (const endpoint of ["DURATION:PT1H", "DTEND;TZID=Europe/London:20260803T090000", "DUE;TZID=Europe/London:20260803T090000"]) {
+            const task = endpoint.startsWith("DUE");
+            const original = stored
+                .replaceAll("VEVENT", task ? "VTODO" : "VEVENT")
+                .replace("DTSTART:20260803T130000Z", "DTSTART;TZID=Europe/Paris:20260803T090000")
+                .replace("DTEND:20260803T133000Z", endpoint);
+            const next = { ...parseICalendar(original, id), name: "Renamed" };
+            const field = task ? "due" : "endTime";
+            expect(next[field]).toBe("2026-08-03T08:00:00Z");
+            const generated = buildICalendar(next, now).body;
+            expect(generated).toContain(`${task ? "DUE" : "DTEND"}:20260803T080000Z`);
+            const patched = patchICalendar(original, next, generated).body;
+            expect(patched).toContain(endpoint);
+            expect(patched).toContain("SUMMARY:Renamed");
+            for (const end of ["2026-08-03T07:00:00Z", "2026-08-03T07:00:00.900Z"]) {
+                expect(() => buildICalendar({ ...next, [field]: end }, now)).toThrow("after startTime");
+            }
+            expect(buildICalendar({ ...next, startTime: "2026-08-03T09:00:00.900", [field]: "2026-08-03T07:00:01Z" }, now).body).toContain(":20260803T070001Z");
+        }
+    });
+
+    it("keeps relative durations on moves and materializes DUE when a task loses its start", () => {
+        for (const component of ["VEVENT", "VTODO"]) {
+            const original = stored.replaceAll("VEVENT", component).replace("DTEND:20260803T133000Z", "DURATION:PT45M");
+            const fetched = parseICalendar(original, id);
+            const run = (next: CalendarObjectInput) =>
+                patchICalendar(original, next, buildICalendar(next, now).body).body;
+            const moved = run({ ...fetched, startTime: "2026-08-03T13:15:00Z" });
+            expect(moved).toContain("DURATION:PT45M");
+            expect(moved).not.toContain("DTEND");
+            expect(moved).not.toContain("DUE:");
+            const field = component === "VEVENT" ? "endTime" : "due";
+            expect(parseICalendar(moved, id)[field]).toBe("2026-08-03T14:00:00Z");
+            if (component === "VTODO") {
+                const dueOnly = run({ ...fetched, startTime: undefined });
+                expect(dueOnly).toContain("DUE:20260803T134500Z");
+                expect(dueOnly).not.toContain("DURATION:");
+                expect(dueOnly).not.toContain("DTSTART:");
+                expect(run({ ...fetched, startTime: undefined, due: undefined })).not.toContain("DURATION:");
+            }
+        }
+    });
+
+    it("removes a hidden task due date when the client removes the start and omits due", () => {
+        const original = stored.replaceAll("VEVENT", "VTODO")
+            .replace("DTEND:20260803T133000Z", "DUE;TZID=Unknown/City:20260803T150000");
+        const fetched = parseICalendar(original, id);
+        expect(fetched.due).toBeUndefined();
+        const next = { ...fetched, startTime: undefined };
+        const { body } = patchICalendar(original, next, buildICalendar(next, now).body);
+        expect(body).not.toContain("DUE;");
+        expect(parseICalendar(body, id).due).toBeUndefined();
+    });
+
+    it("rejects moves past a hidden endpoint and ambiguous pre-upgrade wall times", () => {
+        for (const task of [true, false]) {
+            const field = task ? "due" : "endTime";
+            const original = stored.replaceAll("VEVENT", task ? "VTODO" : "VEVENT")
+                .replace("DTSTART:20260803T130000Z", "DTSTART;TZID=Europe/Paris:20260803T130000")
+                .replace("DTEND:20260803T133000Z", `${task ? "DUE" : "DTEND"};TZID=Europe/London:20260803T150000`);
+            const hidden = original.replace("Europe/London", "Unknown/City");
+            const moved = { ...parseICalendar(hidden, id), startTime: "2026-08-05T13:00:00" };
+            expect(() => patchICalendar(hidden, moved, buildICalendar(moved, now).body)).toThrow("caldav:unsupported-update");
+            const cached = { ...parseICalendar(original, id), name: "Rename", [field]: "2026-08-03T15:00:00" };
+            expect(() => patchICalendar(original, cached, buildICalendar(cached, now).body)).toThrow("caldav:unsupported-update");
+        }
+    });
+
     it("replaces a stored DURATION only when the item sets an end", () => {
         const withDuration = stored.replace(
             "DTEND:20260803T133000Z",

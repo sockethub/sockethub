@@ -1,4 +1,9 @@
-import { parseICalendar } from "./ical.js";
+import {
+    parseICalendar,
+    RecurrenceLimitError,
+    RecurrenceZones,
+    zonedInstant,
+} from "./ical.js";
 import type { CalendarComponent, CalendarItem, QueryInput } from "./types.js";
 
 export interface ICalendarFeed {
@@ -82,13 +87,9 @@ const LOCAL_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/;
  */
 function instant(
     value: string | undefined,
-    timeZone?: string,
+    zone?: { timeZone: string; zones: RecurrenceZones },
 ): number | undefined {
     if (!value) return undefined;
-    if (timeZone && LOCAL_DATE_TIME.test(value)) {
-        const zoned = zonedLocalToUtc(value, timeZone);
-        if (zoned !== undefined) return zoned;
-    }
     const parsed = new Date(
         /^\d{4}-\d{2}-\d{2}$/.test(value)
             ? `${value}T00:00:00Z`
@@ -96,63 +97,12 @@ function instant(
               ? `${value}Z`
               : value,
     ).getTime();
-    return Number.isNaN(parsed) ? undefined : parsed;
-}
-
-function zoneOffsetMs(utcMs: number, timeZone: string): number | undefined {
-    try {
-        const parts = Object.fromEntries(
-            new Intl.DateTimeFormat("en-US", {
-                timeZone,
-                hourCycle: "h23",
-                year: "numeric",
-                month: "2-digit",
-                day: "2-digit",
-                hour: "2-digit",
-                minute: "2-digit",
-                second: "2-digit",
-            })
-                .formatToParts(new Date(utcMs))
-                .filter((part) => part.type !== "literal")
-                .map((part) => [part.type, part.value]),
-        );
-        const year = Number(parts.year);
-        const month = Number(parts.month);
-        const day = Number(parts.day);
-        const hour = Number(parts.hour);
-        const minute = Number(parts.minute);
-        const second = Number(parts.second);
-        if (
-            [year, month, day, hour, minute, second].some((part) =>
-                Number.isNaN(part),
-            )
-        )
-            return undefined;
-        // Hour 24 is midnight at the end of that date; Date.UTC rolls it over.
-        return Date.UTC(year, month - 1, day, hour, minute, second) - utcMs;
-    } catch {
-        return undefined;
+    if (Number.isNaN(parsed)) return undefined;
+    if (zone && LOCAL_DATE_TIME.test(value)) {
+        const format = zone.zones.get(zone.timeZone);
+        if (format) return zonedInstant(parsed, format);
     }
-}
-
-/** UTC instant of a local wall time in an IANA time zone. */
-function zonedLocalToUtc(value: string, timeZone: string): number | undefined {
-    const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(
-        value,
-    );
-    if (!match) return undefined;
-    const guess = Date.UTC(
-        Number(match[1]),
-        Number(match[2]) - 1,
-        Number(match[3]),
-        Number(match[4]),
-        Number(match[5]),
-        Number(match[6] ?? 0),
-    );
-    const offset = zoneOffsetMs(guess, timeZone);
-    if (offset === undefined) return undefined;
-    const corrected = zoneOffsetMs(guess - offset, timeZone);
-    return guess - (corrected ?? offset);
+    return parsed;
 }
 
 /**
@@ -165,6 +115,8 @@ function zonedLocalToUtc(value: string, timeZone: string): number | undefined {
 function lastOccurrenceBound(
     recurrence: NonNullable<CalendarItem["recurrence"]>,
     start: number,
+    item: CalendarItem,
+    zones: RecurrenceZones,
 ): number | undefined {
     const until = instant(recurrence.until);
     if (until !== undefined) return until;
@@ -174,9 +126,18 @@ function lastOccurrenceBound(
     const date = new Date(start);
     switch (recurrence.frequency) {
         case "daily":
-            return start + periods * DAY_MS;
-        case "weekly":
-            return start + periods * 7 * DAY_MS;
+        case "weekly": {
+            const delta =
+                periods * (recurrence.frequency === "daily" ? 1 : 7) * DAY_MS;
+            const local = item.startTime ?? item.due;
+            if (item.timeZone && local && LOCAL_DATE_TIME.test(local)) {
+                const wall = Date.parse(`${local}Z`) + delta;
+                const format = zones.get(item.timeZone);
+                if (format && Number.isFinite(new Date(wall).getTime()))
+                    return zonedInstant(wall, format);
+            }
+            return start + delta;
+        }
         case "monthly":
             date.setUTCMonth(date.getUTCMonth() + periods);
             break;
@@ -200,11 +161,15 @@ function lastOccurrenceBound(
  * only when no range is given. An all-day event with no end lasts one day
  * (RFC 5545 section 3.6.1).
  */
-export function matchesRange(item: CalendarItem, query: QueryInput): boolean {
+export function matchesRange(
+    item: CalendarItem,
+    query: QueryInput,
+    zones = new RecurrenceZones(),
+): boolean {
     const rangeStart = instant(query.startTime);
     const rangeEnd = instant(query.endTime);
     if (rangeStart === undefined && rangeEnd === undefined) return true;
-    const zone = item.timeZone;
+    const zone = item.timeZone ? { timeZone: item.timeZone, zones } : undefined;
     const first = instant(item.startTime, zone);
     const last =
         instant(item.endTime ?? item.due, zone) ??
@@ -213,11 +178,35 @@ export function matchesRange(item: CalendarItem, query: QueryInput): boolean {
             : undefined);
     const start = first ?? last;
     const end = last ?? first;
+    // RDATE can precede DTSTART or outlive a bounded rule. The parser
+    // normalizes zoned additions to UTC, so bare values are floating.
+    const duration = Math.max(0, (end ?? 0) - (start ?? 0));
+    for (const [index, date] of (item.recurrenceDates ?? []).entries()) {
+        const added = instant(date);
+        if (
+            added === undefined ||
+            (rangeEnd !== undefined && added >= rangeEnd)
+        )
+            continue;
+        const addedEnd =
+            instant(item.recurrenceDateEnds?.[index] ?? undefined) ??
+            added + duration;
+        if (
+            rangeStart === undefined ||
+            (addedEnd > added ? addedEnd > rangeStart : added >= rangeStart)
+        )
+            return true;
+    }
     if (start === undefined || end === undefined) return false;
     if (rangeEnd !== undefined && start >= rangeEnd) return false;
     if (rangeStart === undefined) return true;
     if (item.recurrence) {
-        const lastStart = lastOccurrenceBound(item.recurrence, start);
+        const lastStart = lastOccurrenceBound(
+            item.recurrence,
+            start,
+            item,
+            zones,
+        );
         if (lastStart === undefined) return true;
         return end > start
             ? lastStart + (end - start) > rangeStart
@@ -245,6 +234,7 @@ export function parseICalendarFeed(
         throw new Error("not an iCalendar document");
     const calendarName = propertyValue(unfolded, "X-WR-CALNAME");
     const items: CalendarItem[] = [];
+    const zones = new RecurrenceZones();
     let skipped = 0;
     for (const match of calendarComponents(unfolded)) {
         const component = COMPONENT_NAMES[match.name];
@@ -259,8 +249,12 @@ export function parseICalendarFeed(
             item = parseICalendar(
                 `BEGIN:VCALENDAR\r\n${match.block}\r\nEND:VCALENDAR\r\n`,
                 `${sourceUrl}#${fragment}`,
+                undefined,
+                zones,
+                "feed",
             );
-        } catch {
+        } catch (error) {
+            if (error instanceof RecurrenceLimitError) throw error;
             skipped += 1;
             continue;
         }
@@ -269,7 +263,7 @@ export function parseICalendarFeed(
             continue;
         }
         item.updateSupported = false;
-        if (matchesRange(item, query)) items.push(item);
+        if (matchesRange(item, query, zones)) items.push(item);
     }
     return {
         ...(calendarName ? { name: unescapeText(calendarName) } : {}),

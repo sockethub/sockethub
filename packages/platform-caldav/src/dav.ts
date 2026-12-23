@@ -13,6 +13,8 @@ import {
     isRecurrenceUpdateSupported,
     isUpdateSupported,
     parseICalendar,
+    RecurrenceLimitError,
+    RecurrenceZones,
 } from "./ical.js";
 import type {
     CalendarDescription,
@@ -59,14 +61,23 @@ function isICloudCalDavUrl(url: URL): boolean {
     );
 }
 
-function calendarItem(data: string, id: string, etag: unknown): CalendarItem {
+function calendarItem(
+    data: string,
+    id: string,
+    etag: unknown,
+    zones: RecurrenceZones,
+    action: "query" | "sync",
+): CalendarItem {
     try {
         return parseICalendar(
             data,
             id,
             typeof etag === "string" ? etag : undefined,
+            zones,
         );
-    } catch {
+    } catch (error) {
+        if (action === "sync" && error instanceof RecurrenceLimitError)
+            throw new CalDavFailure("caldav:sync-limit-exceeded");
         throw new CalDavFailure("caldav:invalid-response");
     }
 }
@@ -207,6 +218,7 @@ export class CalDavClient extends DavClient {
     ): Promise<CalendarItem[]> {
         const types = query.type ? [query.type] : calendar.components;
         const items: CalendarItem[] = [];
+        const zones = new RecurrenceZones();
         for (const type of types) {
             const response = await this.request(new URL(calendar.id), {
                 method: "REPORT",
@@ -230,6 +242,8 @@ export class CalDavClient extends DavClient {
                         data,
                         new URL(itemHref, calendar.id).href,
                         props.getetag,
+                        zones,
+                        "query",
                     ),
                 );
             }
@@ -244,6 +258,7 @@ export class CalDavClient extends DavClient {
     async sync(
         calendar: CalendarDescription,
         syncToken?: string,
+        pageSize?: number,
     ): Promise<CalendarSyncResult> {
         const { resources, ...result } = await this.syncResources(
             new URL(calendar.id),
@@ -251,15 +266,23 @@ export class CalDavClient extends DavClient {
                 namespaces: 'xmlns:c="urn:ietf:params:xml:ns:caldav"',
                 data: "c:calendar-data",
                 multiget: "c:calendar-multiget",
+                pageSize,
             },
             syncToken,
         );
+        const zones = new RecurrenceZones();
         return {
             ...result,
             items: resources
                 .filter((resource) => HAS_EVENT_OR_TASK.test(resource.data))
                 .map((resource) =>
-                    calendarItem(resource.data, resource.id, resource.etag),
+                    calendarItem(
+                        resource.data,
+                        resource.id,
+                        resource.etag,
+                        zones,
+                        "sync",
+                    ),
                 ),
         };
     }

@@ -72,8 +72,91 @@ describe("iCalendar feed parsing", () => {
             recurrence: { frequency: "weekly", byDay: ["MO"], until: "2026-03-30T09:00:00Z" },
             reminders: [{ trigger: "-PT5M", action: "display" }],
         });
+        expect(result.items[2].overrides).toBeUndefined();
         expect(result.items[3]).toMatchObject({ type: "task", due: "2026-03-01T12:00:00Z", status: "needs-action" });
         for (const item of result.items) expect(item.etag).toBeUndefined();
+    });
+
+    it("matches the tail of added dates with a duration or different endpoint zone", () => {
+        for (const fields of [
+            "DTSTART:20260803T090000Z\nDURATION:PT1H",
+            "DTSTART;TZID=America/New_York:20260803T090000\nDTEND;TZID=America/Chicago:20260803T090000",
+        ]) {
+            const body = [
+                "BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:trip", "SUMMARY:Trip",
+                fields, "RDATE:20260810T090000Z", "END:VEVENT", "END:VCALENDAR",
+            ].join("\n");
+            const itemsAt = (startTime: string) =>
+                parseICalendarFeed(body, source, { startTime }).items;
+            expect(itemsAt("2026-08-10T09:30:00Z")).toHaveLength(1);
+            expect(itemsAt("2026-08-10T10:00:00Z")).toHaveLength(0);
+        }
+    });
+
+    it("applies nominal days to each added date across both clock changes", () => {
+        for (const [date, end] of [["20260328", "2026-03-29T07:00:00Z"], ["20261024", "2026-10-25T08:00:00Z"]]) {
+            const body = [
+                "BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:day", "SUMMARY:Day",
+                "DTSTART;TZID=Europe/Paris:20260101T090000", "DURATION:P1D",
+                `RDATE;TZID=Europe/Paris:${date}T090000`, "END:VEVENT", "END:VCALENDAR",
+            ].join("\n");
+            const before = new Date(Date.parse(end) - 1000).toISOString();
+            expect(parseICalendarFeed(body, source, { startTime: before }).items).toHaveLength(1);
+            expect(parseICalendarFeed(body, source, { startTime: end }).items).toHaveLength(0);
+        }
+    });
+
+    it("uses UTC calendar days for UTC additions to a zoned series", () => {
+        const body = [
+            "BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:day", "SUMMARY:Day",
+            "DTSTART;TZID=Europe/Paris:20260328T090000", "DURATION:P1D",
+            "RDATE:20260401T080000Z", "END:VEVENT", "END:VCALENDAR",
+        ].join("\n");
+        const itemsAt = (startTime: string) => parseICalendarFeed(body, source, { startTime }).items;
+        expect(itemsAt("2026-04-02T07:30:00Z")).toHaveLength(1);
+        expect(itemsAt("2026-04-02T08:00:00Z")).toHaveLength(0);
+    });
+
+    it("inherits the full duration when the master starts in a repeated hour", () => {
+        const body = [
+            "BEGIN:VCALENDAR",
+            "BEGIN:VEVENT",
+            "UID:fold",
+            "SUMMARY:Night shift",
+            "DTSTART;TZID=Europe/Paris:20261025T023000",
+            "DTEND;TZID=Europe/Paris:20261025T033000",
+            "RDATE:20261026T003000Z",
+            "END:VEVENT",
+            "END:VCALENDAR",
+        ].join("\r\n");
+        const itemsAt = (startTime: string) =>
+            parseICalendarFeed(body, source, { startTime }).items;
+        expect(itemsAt("2026-10-26T02:00:00Z")).toHaveLength(1);
+        expect(itemsAt("2026-10-26T02:30:00Z")).toHaveLength(0);
+    });
+
+    it("includes added dates outside the master and rule with the master duration", () => {
+        const body = feed.replace("SUMMARY:Standup", "SUMMARY:Standup\nRDATE;TZID=Europe/Paris:20260803T090000");
+        const window = { startTime: "2026-08-03T07:14:59Z", endTime: "2026-08-03T08:00:00Z" };
+        for (const input of [body, body.replace(/^RRULE:.*$/m, "")]) {
+            expect(parseICalendarFeed(input, source, window).items).toHaveLength(1);
+            expect(parseICalendarFeed(input, source, { ...window, startTime: "2026-08-03T07:15:00Z" }).items).toHaveLength(0);
+        }
+    });
+
+    it("shares the zone limit with range filtering of due-only tasks", () => {
+        const tasks = Array.from({ length: 65 }, (_, i) =>
+            `BEGIN:VTODO\nUID:${i}\nSUMMARY:Task\nDUE;TZID=Unknown/Zone${i}:20260803T090000\nEND:VTODO`,
+        );
+        const body = ["BEGIN:VCALENDAR", ...tasks, "END:VCALENDAR"].join("\n");
+        expect(parseICalendarFeed(body, source).items).toHaveLength(65);
+        expect(() => parseICalendarFeed(body, source, { startTime: "2026-08-01T00:00:00Z" })).toThrow("recurrence limit");
+    });
+
+    it("bounds zoned recurrence work across components without returning a partial feed", () => {
+        const dates = Array(2049).fill("20260803T090000").join(",");
+        const body = feed.replaceAll("BEGIN:VEVENT", `BEGIN:VEVENT\nRDATE;TZID=Europe/Paris:${dates}`);
+        expect(() => parseICalendarFeed(body, source)).toThrow("recurrence limit");
     });
 
     it("filters by component type and time range without expanding recurrences", () => {
@@ -193,6 +276,17 @@ describe("time-range matching", () => {
         expect(matchesRange(everyOtherMonth, { startTime: "2026-05-07T00:00:00Z" })).toBeFalse();
         const forever = { ...timed, recurrence: { frequency: "daily" as const } };
         expect(matchesRange(forever, { startTime: "2030-01-01T00:00:00Z" })).toBeTrue();
+    });
+
+    it("advances daily and weekly COUNT bounds on the local clock across a fold", () => {
+        for (const [frequency, day] of [["daily", "2026-10-26"], ["weekly", "2026-11-01"]] as const) {
+            const series: CalendarItem = {
+                ...base, startTime: "2026-10-25T02:30:00", timeZone: "Europe/Paris",
+                recurrence: { frequency, count: 2 },
+            };
+            expect(matchesRange(series, { startTime: `${day}T01:15:00Z` })).toBeTrue();
+            expect(matchesRange(series, { startTime: `${day}T01:30:01Z` })).toBeFalse();
+        }
     });
 
     it("keeps the last bounded occurrence while it is still in progress", () => {

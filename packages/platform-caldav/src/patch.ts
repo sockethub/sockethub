@@ -1,4 +1,5 @@
-import { parseICalendar } from "./ical.js";
+import { DavFailure } from "@sockethub/dav";
+import { parseContentLine, parseICalendar } from "./ical.js";
 import type { CalendarObjectInput } from "./types.js";
 
 /**
@@ -147,17 +148,41 @@ export function patchICalendar(
             !group.fields.every((field) => sameField(current, item, field))
         )
             for (const name of group.names) replaced.add(name);
-    const freshNames = new Set(freshUnits.map((unit) => unit.name));
-    // A new end replaces a stored DURATION; RFC 5545 allows only one of them.
-    if (
-        replaced.has("DTSTART") &&
-        (freshNames.has("DTEND") || freshNames.has("DUE"))
-    )
-        replaced.add("DURATION");
+    const storedUnits = units(lines.slice(bounds.begin + 1, bounds.end));
+    const endpoint = item.type === "event" ? "DTEND" : "DUE";
+    const field = item.type === "event" ? "endTime" : "due";
+    if (replaced.has("DTSTART")) {
+        const previous = storedUnits.find((unit) => unit.name === endpoint);
+        const next = freshUnits.find((unit) => unit.name === endpoint);
+        if (previous) {
+            // We cannot validate a new start against an unreadable endpoint.
+            if (!current[field] && !next && item.startTime)
+                throw new DavFailure("caldav:unsupported-update");
+            // Older clients echoed the other zone's wall time. Rewriting
+            // that value in the start zone would silently shift the instant.
+            const oldLine = parseContentLine(unfolded(previous.raw));
+            const newLine = next && parseContentLine(unfolded(next.raw));
+            if (
+                oldLine?.params.TZID &&
+                newLine?.params.TZID &&
+                oldLine.params.TZID !== current.timeZone &&
+                oldLine.params.TZID !== newLine.params.TZID &&
+                oldLine.value === newLine.value
+            )
+                throw new DavFailure("caldav:unsupported-update");
+        }
+        if (storedUnits.some((unit) => unit.name === "DURATION")) {
+            // Without DTSTART a task needs an explicit DUE, even when the
+            // client echoed the derived value unchanged.
+            if (!item.startTime) replaced.add("DURATION");
+            else if (sameField(current, item, field)) replaced.delete(endpoint);
+            else if (next) replaced.add("DURATION");
+        }
+    }
 
     const kept: Unit[] = [];
     let insertAt: number | undefined;
-    for (const unit of units(lines.slice(bounds.begin + 1, bounds.end))) {
+    for (const unit of storedUnits) {
         if (replaced.has(unit.name)) insertAt ??= kept.length;
         else kept.push(unit);
     }

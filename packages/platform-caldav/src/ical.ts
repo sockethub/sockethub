@@ -2,8 +2,10 @@ import { randomUUID } from "node:crypto";
 import { timeZoneLines } from "./timezone.js";
 import type {
     AttachmentInput,
+    CalendarComponent,
     CalendarItem,
     CalendarObjectInput,
+    CalendarOverride,
     PersonInput,
     RecurrenceInput,
     ReminderInput,
@@ -74,7 +76,7 @@ function splitOutsideQuotes(value: string, separator: string): string[] {
     return parts;
 }
 
-function parseContentLine(line: string):
+export function parseContentLine(line: string):
     | {
           name: string;
           params: Record<string, string>;
@@ -161,7 +163,7 @@ function temporalLine(
 ): string {
     if (allDay)
         return `${name};VALUE=DATE:${dateValue(value, name.toLowerCase())}`;
-    if (timeZone)
+    if (timeZone && (name === "DTSTART" || !DATE_TIME_WITH_ZONE.test(value)))
         return `${name};TZID=${validTimeZone(timeZone)}:${localDateTime(value, name.toLowerCase())}`;
     return `${name}:${utcDateTime(value, name.toLowerCase())}`;
 }
@@ -312,6 +314,19 @@ function compareTimes(
     timeZone?: string,
 ) {
     if (!start || !end) return;
+    if (timeZone && !allDay && DATE_TIME_WITH_ZONE.test(end)) {
+        // A derived or cross-zone endpoint is absolute even with a local start.
+        localDateTime(start, "startTime");
+        const format = zoneFormatter(timeZone);
+        if (!format) throw new Error("invalid timeZone");
+        // The wire format drops fractions from both timestamps.
+        const wall = Math.floor(Date.parse(`${start}Z`) / 1000) * 1000;
+        const endpoint = Math.floor(Date.parse(end) / 1000) * 1000;
+        if (!Number.isFinite(wall)) throw new Error("invalid startTime");
+        if (!(endpoint > zonedInstant(wall, format)))
+            throw new Error("end/due must be after startTime");
+        return;
+    }
     const startValue = allDay
         ? dateValue(start, "startTime")
         : timeZone
@@ -475,40 +490,7 @@ function splitAlarms(section: string): {
     return { alarmBlocks, componentLines };
 }
 
-/** Parse the interoperable item fields returned by CalDAV multiget/query responses. */
-export function parseICalendar(
-    body: string,
-    id: string,
-    etag?: string,
-): CalendarItem {
-    const unfolded = body.replace(/\r?\n[ \t]/g, "");
-    // The first event or task component, delimited by its own END line, found
-    // with one forward pass. A lazy BEGIN/END regex retries from every
-    // unclosed BEGIN and is quadratic on hostile input; choosing the type by
-    // searching the whole body also let an unclosed BEGIN:VTODO inside an
-    // event reclassify it.
-    const lines = unfolded.split(/\r?\n/);
-    let begin = -1;
-    let closing = -1;
-    let componentName: "VEVENT" | "VTODO" = "VEVENT";
-    for (let index = 0; index < lines.length; index += 1) {
-        const line = lines[index];
-        if (begin === -1) {
-            if (line === "BEGIN:VEVENT" || line === "BEGIN:VTODO") {
-                begin = index;
-                componentName = line.slice(
-                    "BEGIN:".length,
-                ) as typeof componentName;
-            }
-        } else if (line === `END:${componentName}`) {
-            closing = index;
-            break;
-        }
-    }
-    if (begin === -1 || closing === -1)
-        throw new Error("invalid calendar data");
-    const component = componentName === "VTODO" ? "task" : "event";
-    const section = lines.slice(begin + 1, closing).join("\n");
+function parseSection(component: CalendarComponent, section: string) {
     const { alarmBlocks, componentLines } = splitAlarms(section);
     const values = new Map<
         string,
@@ -522,14 +504,321 @@ export function parseICalendar(
         values.set(parsed.name, list);
     }
     const first = (name: string) => values.get(name)?.[0];
+    return { component, values, first, alarmBlocks };
+}
+
+type Section = ReturnType<typeof parseSection>;
+
+function recurrenceDate(value: string, kind?: string): string | undefined {
+    if (!/^\d{8}(?:T\d{6}Z?)?$/.test(value)) return undefined;
+    const dateOnly = value.length === 8;
+    const expected = dateOnly ? /^DATE$/i : /^DATE-TIME$/i;
+    if (kind && !expected.test(kind)) return undefined;
+    // Validate wall-clock fields without converting them to the host zone.
+    const utc = dateOnly ? `${value}T000000Z` : value.replace(/Z?$/, "Z");
+    return utcTimestamp(utc) ? parseDate(value) : undefined;
+}
+
+export class RecurrenceLimitError extends Error {}
+
+/** Shared by the components of one feed or CalDAV read, never across clients. */
+export class RecurrenceZones {
+    private remaining = 4096;
+    private formats = new Map<string, Intl.DateTimeFormat | undefined>();
+
+    get(timeZone: string) {
+        if (this.remaining-- <= 0)
+            throw new RecurrenceLimitError("recurrence limit exceeded");
+        if (this.formats.has(timeZone)) return this.formats.get(timeZone);
+        if (this.formats.size >= 64)
+            throw new RecurrenceLimitError("recurrence limit exceeded");
+        // Cache invalid zones too so repeated bad TZIDs are cheap.
+        const format = zoneFormatter(timeZone);
+        this.formats.set(timeZone, format);
+        return format;
+    }
+}
+
+function zoneFormatter(timeZone: string) {
+    try {
+        return new Intl.DateTimeFormat("en-US", {
+            timeZone,
+            era: "short",
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+            hourCycle: "h23",
+        });
+    } catch {
+        return undefined;
+    }
+}
+
+function zoneOffset(format: Intl.DateTimeFormat, instant: number): number {
+    const parts = format.formatToParts(new Date(instant));
+    const field = (type: string) =>
+        Number(parts.find((part) => part.type === type)?.value);
+    const wall = new Date(0);
+    const bc = parts.some((part) => part.type === "era" && part.value === "BC");
+    wall.setUTCFullYear(
+        bc ? 1 - field("year") : field("year"),
+        field("month") - 1,
+        field("day"),
+    );
+    wall.setUTCHours(field("hour"), field("minute"), field("second"));
+    return wall.getTime() - instant;
+}
+
+/** A local wall time in an IANA zone as a UTC timestamp. */
+export function zonedInstant(
+    wall: number,
+    format: Intl.DateTimeFormat,
+): number {
+    // RFC 5545 section 3.3.5 picks the earlier occurrence in a fold and
+    // the pre-transition offset in a gap. Try the prior day's offset first.
+    const before = zoneOffset(format, wall - 86_400_000);
+    const current = zoneOffset(format, wall - before);
+    // If neither candidate maps back to the wall time, it falls in a gap.
+    const offset =
+        current === before || zoneOffset(format, wall - current) === current
+            ? current
+            : before;
+    return wall - offset;
+}
+
+/**
+ * Normalize zoned values to UTC unless a detached component supplies its
+ * own timeZone for local display. Keep floating, UTC and date-only values.
+ */
+function zonedDate(
+    { params, value }: { params: Record<string, string>; value: string },
+    zones: RecurrenceZones,
+    referenceZone?: string,
+): string | undefined {
+    const date = recurrenceDate(value, params.VALUE);
+    const zone = params.TZID;
+    if (!date || !zone || !LOCAL_DATE_TIME.test(date)) return date;
+    const format = zones.get(zone);
+    if (!format) return undefined;
+    if (zone === referenceZone) return date;
+    const converted = new Date(zonedInstant(Date.parse(`${date}Z`), format));
+    if (converted.getUTCFullYear() < 0 || converted.getUTCFullYear() > 9999)
+        return undefined;
+    return converted.toISOString().replace(".000Z", "Z");
+}
+
+function dateList(
+    { values, first }: Section,
+    name: string,
+    zones: RecurrenceZones,
+    addedEnds?: (string | null)[],
+): string[] {
+    const duration =
+        addedEnds && !first("DTEND") && !first("DUE")
+            ? parseDuration(first("DURATION")?.value)
+            : undefined;
+    const dates: string[] = [];
+    for (const { params, value } of values.get(name) ?? []) {
+        for (const part of value.split(",")) {
+            const date = zonedDate({ params, value: part }, zones);
+            if (!date) continue;
+            // Keep the original wall time and TZID until nominal days have
+            // been applied. The public date list contains UTC instants.
+            if (addedEnds && duration?.days)
+                addedEnds.push(
+                    durationEnd(
+                        parseDate(part),
+                        duration,
+                        params.TZID,
+                        zones,
+                    ) ?? null,
+                );
+            dates.push(date);
+        }
+    }
+    return dates;
+}
+
+function parseDuration(duration?: string) {
+    if (!duration) return undefined;
+    const parts =
+        /^\+?P(?=\d|T\d)(?:(\d+)W|(?:(\d+)D)?(?:T(?=\d)(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?)$/i.exec(
+            duration,
+        );
+    if (!parts) return undefined;
+    const [
+        ,
+        weeks = "0",
+        days = "0",
+        hours = "0",
+        minutes = "0",
+        seconds = "0",
+    ] = parts;
+    return {
+        days: Number(weeks) * 7 + Number(days),
+        timed: /T/i.test(duration),
+        elapsed:
+            ((Number(hours) * 60 + Number(minutes)) * 60 + Number(seconds)) *
+            1000,
+    };
+}
+
+/** Add nominal weeks/days on the local calendar, then exact elapsed time. */
+function durationEnd(
+    start: string,
+    duration: NonNullable<ReturnType<typeof parseDuration>>,
+    zone: string | undefined,
+    zones: RecurrenceZones,
+): string | undefined {
+    const dateOnly = DATE_ONLY.test(start);
+    if (dateOnly && duration.timed) return undefined;
+    const local = LOCAL_DATE_TIME.test(start);
+    if (!local && !dateOnly && !DATE_TIME_WITH_ZONE.test(start))
+        return undefined;
+    const wall =
+        Date.parse(local ? `${start}Z` : start) + duration.days * 86_400_000;
+    if (!Number.isFinite(new Date(wall).getTime())) return undefined;
+    const format = local && zone ? zones.get(zone) : undefined;
+    if (local && zone && !format) return undefined;
+    const base = format ? zonedInstant(wall, format) : wall;
+    const end = new Date(base + duration.elapsed);
+    if (!(end.getUTCFullYear() >= 0 && end.getUTCFullYear() <= 9999))
+        return undefined;
+    const iso = end.toISOString();
+    if (dateOnly) return iso.slice(0, 10);
+    return iso.slice(0, 19) + (local && !zone ? "" : "Z");
+}
+
+function componentFields(
+    { component, first }: Section,
+    zones: RecurrenceZones,
+    detached = false,
+) {
+    const item: Omit<CalendarOverride, "recurrenceId"> = {};
+    const start = first("DTSTART");
+    const endpoint = first(component === "event" ? "DTEND" : "DUE");
+    const temporal = start ?? (component === "task" ? endpoint : undefined);
+    if (first("DESCRIPTION"))
+        item.content = unescapeText(first("DESCRIPTION")?.value ?? "");
+    if (first("LOCATION"))
+        item.location = unescapeText(first("LOCATION")?.value ?? "");
+    const zone = temporal?.params.TZID;
+    const startTime =
+        start &&
+        (detached ? zonedDate(start, zones, zone) : parseDate(start.value));
+    if (startTime) item.startTime = startTime;
+    const duration = parseDuration(first("DURATION")?.value);
+    let finish: string | undefined;
+    if (endpoint) {
+        // Only one zone fits on the item. Preserve a different endpoint as UTC.
+        const otherZone = endpoint.params.TZID && endpoint.params.TZID !== zone;
+        finish =
+            detached || otherZone
+                ? zonedDate(endpoint, zones, zone)
+                : parseDate(endpoint.value);
+    } else if (startTime && duration) {
+        finish = durationEnd(startTime, duration, zone, zones);
+    }
+    if (finish) item[component === "event" ? "endTime" : "due"] = finish;
+    if (temporal && (temporal === start ? startTime : finish)) {
+        if (temporal.params.VALUE?.toUpperCase() === "DATE") item.allDay = true;
+        if (temporal.params.TZID) item.timeZone = temporal.params.TZID;
+    }
+    const status = first("STATUS")?.value.toLowerCase();
+    // Keep only values valid for this component so a fetched item still passes update validation.
+    if (status && STATUSES[component].includes(status))
+        item.status = status as CalendarItem["status"];
+    return item;
+}
+
+function addExceptions(
+    item: CalendarItem,
+    master: Section,
+    sections: Section[],
+    zones: RecurrenceZones,
+) {
+    // Recurrence keys have no per-value timeZone. Reserve bare times for
+    // floating values even when a TZID matches the series.
+    const exceptions = dateList(master, "EXDATE", zones);
+    const addedEnds: (string | null)[] = [];
+    const recurrenceDates = dateList(master, "RDATE", zones, addedEnds);
+    if (addedEnds.length) item.recurrenceDateEnds = addedEnds;
+    if (exceptions.length) item.exceptions = exceptions;
+    if (recurrenceDates.length) item.recurrenceDates = recurrenceDates;
+    const uid = master.first("UID")?.value;
+    for (const section of sections) {
+        if (section.component !== item.type) continue;
+        const { first } = section;
+        const original = first("RECURRENCE-ID");
+        if (!original || first("UID")?.value !== uid) continue;
+        const recurrenceId = zonedDate(original, zones);
+        if (!recurrenceId) continue;
+        const override: CalendarOverride = {
+            recurrenceId,
+            ...componentFields(section, zones, true),
+        };
+        if (original.params.RANGE?.toUpperCase() === "THISANDFUTURE")
+            override.range = "thisandfuture";
+        const summary = first("SUMMARY")?.value;
+        if (summary) override.name = unescapeText(summary);
+        item.overrides ??= [];
+        item.overrides.push(override);
+    }
+}
+
+/** Parse the interoperable item fields returned by CalDAV multiget/query responses. */
+export function parseICalendar(
+    body: string,
+    id: string,
+    etag?: string,
+    zones = new RecurrenceZones(),
+    source: "resource" | "feed" = "resource",
+): CalendarItem {
+    const unfolded = body.replace(/\r?\n[ \t]/g, "");
+    // Collect disjoint sections, each delimited by its own END line,
+    // with one forward pass. A lazy BEGIN/END regex retries from every
+    // unclosed BEGIN and is quadratic on hostile input; choosing the type by
+    // searching the whole body also let an unclosed BEGIN:VTODO inside an
+    // event reclassify it.
+    const lines = unfolded.split(/\r?\n/);
+    let begin = -1;
+    let hasMethod = false;
+    const sections: Section[] = [];
+    let componentName: "VEVENT" | "VTODO" = "VEVENT";
+    for (let index = 0; index < lines.length; index += 1) {
+        const line = lines[index];
+        if (begin === -1) {
+            if (/^METHOD[;:]/i.test(line)) hasMethod = true;
+            if (line === "BEGIN:VEVENT" || line === "BEGIN:VTODO") {
+                begin = index;
+                componentName = line === "BEGIN:VTODO" ? "VTODO" : "VEVENT";
+            }
+        } else if (line === `END:${componentName}`) {
+            sections.push(
+                parseSection(
+                    componentName === "VTODO" ? "task" : "event",
+                    lines.slice(begin + 1, index).join("\n"),
+                ),
+            );
+            begin = -1;
+        }
+    }
+    // Published feeds also parse detached components on their own.
+    const master =
+        sections.find(({ values }) => !values.has("RECURRENCE-ID")) ??
+        sections[0];
+    if (!master) throw new Error("invalid calendar data");
+    const { component, values, first, alarmBlocks } = master;
     const uid = first("UID")?.value;
-    const summary = first("SUMMARY")?.value;
+    // With no master, use the first instance for the resource envelope.
+    // Cancellations can omit both SUMMARY and DTSTART.
+    const detachedOnly = source === "resource" && first("RECURRENCE-ID");
+    const summary = first("SUMMARY")?.value || (detachedOnly ? uid : undefined);
     if (!uid || !summary)
         throw new Error("calendar item is missing UID or SUMMARY");
-    const start = first("DTSTART");
-    const end = first("DTEND");
-    const due = first("DUE");
-    const timeZone = start?.params.TZID;
     const item: CalendarItem = {
         id,
         etag,
@@ -541,28 +830,19 @@ export function parseICalendar(
     const created = utcTimestamp(first("CREATED")?.value);
     // DTSTAMP is the last revision time only when the resource carries no
     // METHOD; in a scheduling message it is when the message was sent.
-    const hasMethod = lines
-        .slice(0, begin)
-        .some((line) => /^METHOD[;:]/i.test(line));
     const lastModified =
         utcTimestamp(first("LAST-MODIFIED")?.value) ??
         (hasMethod ? undefined : utcTimestamp(first("DTSTAMP")?.value));
     if (created) item.created = created;
     if (lastModified) item.lastModified = lastModified;
-    if (first("DESCRIPTION"))
-        item.content = unescapeText(first("DESCRIPTION")?.value ?? "");
-    if (first("LOCATION"))
-        item.location = unescapeText(first("LOCATION")?.value ?? "");
+    Object.assign(item, componentFields(master, zones));
     if (first("URL")) item.url = first("URL")?.value;
-    if (start) item.startTime = parseDate(start.value);
-    if (end) item.endTime = parseDate(end.value);
-    if (component === "task" && due) item.due = parseDate(due.value);
-    if (start?.params.VALUE === "DATE") item.allDay = true;
-    if (timeZone) item.timeZone = timeZone;
-    const status = first("STATUS")?.value.toLowerCase();
-    // Keep only values valid for this component so a fetched item still passes update validation.
-    if (status && STATUSES[component].includes(status))
-        item.status = status as CalendarItem["status"];
+    addExceptions(item, master, source === "feed" ? [] : sections, zones);
+    if (detachedOnly && component === "event" && !item.startTime) {
+        item.startTime = zonedDate(detachedOnly, zones);
+        if (item.startTime && DATE_ONLY.test(item.startTime))
+            item.allDay = true;
+    }
     if (component === "task" && first("COMPLETED"))
         item.completedTime = parseDate(first("COMPLETED")?.value ?? "");
     const percentComplete = Number(first("PERCENT-COMPLETE")?.value);
@@ -698,7 +978,7 @@ export function isUpdateSupported(body: string): boolean {
             if (line === `END:${open}`) {
                 components += 1;
                 open = undefined;
-            } else if (/^(?:RECURRENCE-ID|EXDATE|RDATE)(?:;|:)/.test(line))
+            } else if (/^(?:RECURRENCE-ID|EXDATE|RDATE)(?:;|:)/i.test(line))
                 supported = false;
         } else if (line === "BEGIN:VEVENT" || line === "BEGIN:VTODO")
             open = line.slice("BEGIN:".length);

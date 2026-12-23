@@ -95,7 +95,31 @@ export interface CalendarObjectInput {
     lastModified?: string;
 }
 
+export type CalendarOverride = Partial<
+    Pick<
+        CalendarObjectInput,
+        | "startTime"
+        | "endTime"
+        | "due"
+        | "allDay"
+        | "timeZone"
+        | "name"
+        | "content"
+        | "location"
+        | "status"
+    >
+> & {
+    recurrenceId: string;
+    /** Set when `RECURRENCE-ID;RANGE=THISANDFUTURE` applies the override to later occurrences too. */
+    range?: "thisandfuture";
+};
+
 export interface CalendarItem extends CalendarObjectInput {
+    exceptions?: string[];
+    recurrenceDates?: string[];
+    /** Ends for day/week durations, aligned with recurrenceDates. */
+    recurrenceDateEnds?: (string | null)[];
+    overrides?: CalendarOverride[];
     id: string;
     uid: string;
     etag?: string;
@@ -115,6 +139,7 @@ export interface DeleteInput {
 }
 
 export interface SyncInput {
+    pageSize?: number;
     syncToken?: string;
     tokenOnly?: true;
 }

@@ -188,6 +188,15 @@ When `truncated` is `true`, the server limited the result. The returned token
 covers exactly the changes delivered, so store it and sync again until
 `truncated` is `false`.
 
+To limit the number of changes per page, send a positive integer in
+`object.pageSize` on initial or incremental sync. For example, retry a
+failed incremental sync with `"object": { "syncToken": "t1", "pageSize": 10 }`.
+For the initial page omit `syncToken`. The client requests a
+[DAV result limit](https://www.rfc-editor.org/rfc/rfc6578.html#section-3.11)
+from the server. Only the server can issue a continuation token.
+Apply both `items` and `removed` before saving that page's token.
+Do not combine `pageSize` with `tokenOnly`.
+
 To track changes without downloading a calendar's history, start from the
 current token instead of an initial sync. Send `"object": { "tokenOnly": true }`
 to get the calendar's current `syncToken` with empty `items` and `removed`,
@@ -207,6 +216,13 @@ Handle these errors:
   without one.
 - `caldav:sync-unsupported`: the server does not offer WebDAV Sync. Fall back
   to `query`, which returns a full snapshot.
+- `caldav:sync-limit-exceeded` means the page exceeded the time-zone
+  processing limits below. No partial changes or new token are returned.
+  Keep the last successfully applied token and retry with a smaller
+  `pageSize`, down to one change. If a single resource exceeds the limit
+  or the provider ignores paging, correct the resource at the provider
+  or rebuild the tracked scope from a complete snapshot using the
+  token-before-query sequence above. Replacing the token alone skips changes.
 - `caldav:sync-failed`: any other sync error.
 
 When a server rejects a token without saying why (a 400, 409, or 412 with
@@ -243,7 +259,14 @@ UID, so it is unique within the feed but cannot be used for `update` or
 `delete`. The optional `object` filters by component type and overlap with a
 UTC date range, following the CalDAV time-range rules. Recurring items are not
 expanded: a recurring event is returned once, with its `recurrence` rule,
-whenever the rule can still produce an occurrence inside the range, and
+when the rule or an added date overlaps the range. Added dates inherit
+the master duration, even without a rule. For a `DURATION` in days or weeks,
+each added date advances on its own local calendar before any hours,
+minutes or seconds are added. A day can span 23 or 25 hours when clocks
+change. An added date with a `TZID` uses that zone. A UTC addition uses
+UTC, so one day always spans 24 hours even if the series uses a zone
+with daylight saving time. Floating additions stay floating.
+In published feeds,
 rescheduled occurrences appear as additional items. Components the platform
 cannot represent (for example an event without a summary) are skipped and
 logged rather than failing the whole feed. An all-day event without an end
@@ -295,7 +318,8 @@ including on every redirect.
 ```
 
 Timed values use RFC 3339 with a UTC offset, or a local date-time plus an IANA
-`timeZone`. All-day values use `YYYY-MM-DD`; an event's end date is exclusive.
+`timeZone`. A local start with a `timeZone` can also have an absolute
+`endTime` or `due` with a UTC offset. All-day values use `YYYY-MM-DD`; an event's end date is exclusive.
 Named time zones include a `VTIMEZONE` definition generated from the server's
 IANA timezone data.
 The optional `uid` field must not contain `%`, `/`, or `\`; omit it to let
@@ -318,6 +342,63 @@ a `recipients` array. Events support `status` (`tentative`, `confirmed`, or
 `cancelled`). Tasks support `due`, `status`, `completedTime`, and
 `percentComplete`.
 
+### Recurrence exceptions on reads
+
+CalDAV `query` and `sync` return one item per resource. Clients expand the
+master's `recurrence` rule, add `recurrenceDates` (`RDATE`) and remove
+`exceptions` (`EXDATE`). Both lists can appear without a rule. Match each
+entry in `overrides` to its original `recurrenceId` before applying the
+supplied replacement fields. A moved meeting keeps its original identifier.
+Suppress the occurrence when its override has `status` set to `cancelled`.
+An override with `range` set to `thisandfuture` (`RANGE=THISANDFUTURE`)
+applies to its occurrence and every later one in the series.
+
+When a duration includes days or weeks, `recurrenceDateEnds` gives the
+end or due time for each entry in `recurrenceDates` at the same index.
+A `null` entry means the end cannot be represented, for example beyond
+year 9999. Use these ends instead of adding the master's elapsed seconds
+across a clock change. A one-day addition at 09:00 in Paris on March 28,
+2026 ends at 09:00 local time on March 29, only 23 hours later.
+For fixed elapsed durations the extra list is omitted.
+
+If a resource contains only detached instances, the first supplies the
+top-level fields. Its UID and original occurrence date fill in a missing
+name and event start. Use `overrides` for the full list, including that
+first instance. Count it only once.
+
+```json
+{
+  "type": "event",
+  "name": "Weekly review",
+  "startTime": "2026-08-03T09:00:00Z",
+  "recurrence": { "frequency": "weekly" },
+  "exceptions": ["2026-08-17T09:00:00Z"],
+  "recurrenceDates": ["2026-08-18T09:00:00Z"],
+  "overrides": [
+    { "recurrenceId": "2026-08-24T09:00:00Z", "startTime": "2026-08-24T14:00:00Z" },
+    { "recurrenceId": "2026-08-31T09:00:00Z", "status": "cancelled" }
+  ],
+  "updateSupported": false
+}
+```
+
+Dates use `YYYY-MM-DD`. Timed values use UTC with a trailing `Z` or local
+wall time such as `2026-08-24T09:00:00`. In `exceptions`, `recurrenceDates` and
+`recurrenceId`, a local time is always floating. Values with a `TZID` are
+converted to UTC even when the zone matches the series. For example,
+09:00 in Paris in August becomes `07:00:00Z`, while floating 09:00 stays
+`09:00:00`. Local start, end and due times use the item's or override's
+own `timeZone`. An endpoint in a different zone is returned in UTC.
+When an explicit end or due date is absent, `DURATION` supplies it from
+`DTSTART`. For zoned starts the calculated endpoint is in UTC.
+Values requiring conversion from an unknown zone are skipped.
+A feed, query or sync read accepts up to 4,096 zoned recurrence values,
+override times, endpoint conversions and feed range lookups across at most
+64 distinct zone identifiers, including unknown ones.
+Exceeding either limit fails the read instead of returning partial results.
+Period-valued `RDATE` entries are skipped. Empty lists are omitted. These
+four fields are read-only. Resources with exceptions cannot be updated.
+
 ### Update and delete
 
 Update sends the complete event or task returned by `query`, including `id`,
@@ -328,7 +409,24 @@ Update changes only the stored properties whose fields differ from the stored
 item, plus `DTSTAMP` and `LAST-MODIFIED`. Everything else stays as it was,
 including `CATEGORIES`, `X-` properties, `CREATED`, `VTIMEZONE` blocks, and
 parameters on unchanged attendees and alarms. A field left out of the update
-removes its property. A changed field is written from the item model, so
+removes its property, with one exception. Omitting `endTime` or `due` cannot
+clear a stored `DURATION`. Moving the start keeps the duration when the
+endpoint is omitted or echoed unchanged. Omit the derived endpoint when
+moving past it, since an explicit endpoint must follow the new start.
+The next read calculates the endpoint again. Supply a different explicit end
+or due time to replace the duration. Removing a task's start also removes
+its duration and writes any supplied `due` as an explicit `DUE`.
+
+These update rules protect the endpoint values now calculated on reads.
+Refresh cached items before editing across an upgrade. Older reads could
+return a different zone's wall time without its zone. Sending that same
+wall time in another zone is ambiguous and fails with
+`caldav:unsupported-update`. Use an explicit UTC endpoint to change it.
+If the stored endpoint's zone is unknown, provide a valid replacement
+endpoint when moving the start so the server can check their order.
+Removing a task’s start and omitting its due date clears both properties,
+even when the stored due date used an unknown zone.
+A changed field is written from the item model, so
 parameters the model does not carry are dropped from that property.
 An RRULE containing parts outside `FREQ`, `INTERVAL`, `COUNT`, `UNTIL`, `BYDAY`,
 `BYMONTHDAY`, and `WKST` must remain unchanged: editing or removing such a rule
@@ -398,7 +496,7 @@ administrator must explicitly enable `allowPrivateAddresses` or
 | Calendar queries | Supported | Supports component and UTC time-range filters. Without a range, a query returns a calendar snapshot. |
 | Published iCalendar feeds | Read-only | Reads `.ics` and `webcal://` subscription links without credentials, with component and time-range filters. Recurrences are not expanded. |
 | Conditional create, update, and delete | Supported | Uses ETags with `If-None-Match` and `If-Match` to prevent accidental overwrites. |
-| Recurrence | Partially supported | Common recurrence rules are parsed and generated. Resources with recurrence exceptions, exclusion dates, or multiple primary components are readable but rejected for update when rewriting could lose data. |
+| Recurrence | Partially supported | Reads and writes common rules. CalDAV reads also expose exclusions, additional dates and detached overrides. Updates reject resources with exceptions or multiple components. |
 | Scheduling data | Partially supported | Organizer and attendee properties are represented, but CalDAV scheduling inbox/outbox delivery, invitation responses, and server-side email are not implemented. |
 | Shared and delegated calendars | Read-only discovery only | Calendars returned from the user's calendar home can be queried, but creating shares, accepting invitations, proxy delegation, and ACL management are not implemented. |
 | Calendar collection management | Not supported | The platform does not create, rename, or delete calendar collections. |
