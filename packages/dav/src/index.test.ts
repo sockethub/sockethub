@@ -497,6 +497,18 @@ describe("DavClient.syncResources", () => {
         };
     }
 
+    it("requests a bounded initial page and rejects invalid sizes before sending", async () => {
+        const { dav, bodies } = client([multistatus("")]);
+        for (const pageSize of [0, -1, 1.5, Infinity]) {
+            await expect(dav.syncResources(collection, { ...options, pageSize })).rejects.toThrow("davtest:invalid-query");
+        }
+        expect(bodies).toHaveLength(0);
+        await dav.syncResources(collection, { ...options, pageSize: 1 });
+        expect(bodies[0]).toContain("<d:sync-token/>");
+        expect(bodies[0]).toContain("<d:limit><d:nresults>1</d:nresults></d:limit>");
+        await dav.close();
+    });
+
     it("returns inline data without a second request", async () => {
         const { dav, bodies } = client([
             multistatus(

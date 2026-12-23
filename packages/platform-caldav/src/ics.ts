@@ -164,7 +164,6 @@ function lastOccurrenceBound(
 export function matchesRange(
     item: CalendarItem,
     query: QueryInput,
-    addedEnds: (string | undefined)[] = [],
     zones = new RecurrenceZones(),
 ): boolean {
     const rangeStart = instant(query.startTime);
@@ -189,7 +188,9 @@ export function matchesRange(
             (rangeEnd !== undefined && added >= rangeEnd)
         )
             continue;
-        const addedEnd = instant(addedEnds[index]) ?? added + duration;
+        const addedEnd =
+            instant(item.recurrenceDateEnds?.[index] ?? undefined) ??
+            added + duration;
         if (
             rangeStart === undefined ||
             (addedEnd > added ? addedEnd > rangeStart : added >= rangeStart)
@@ -243,9 +244,6 @@ export function parseICalendarFeed(
         const fragment =
             encodeURIComponent(unescapeText(uid)) +
             (recurrenceId ? `/${encodeURIComponent(recurrenceId)}` : "");
-        const addedEnds: (string | undefined)[] | undefined = query.startTime
-            ? []
-            : undefined;
         let item: CalendarItem;
         try {
             item = parseICalendar(
@@ -253,7 +251,7 @@ export function parseICalendarFeed(
                 `${sourceUrl}#${fragment}`,
                 undefined,
                 zones,
-                { addedEnds },
+                "feed",
             );
         } catch (error) {
             if (error instanceof RecurrenceLimitError) throw error;
@@ -265,7 +263,7 @@ export function parseICalendarFeed(
             continue;
         }
         item.updateSupported = false;
-        if (matchesRange(item, query, addedEnds, zones)) items.push(item);
+        if (matchesRange(item, query, zones)) items.push(item);
     }
     return {
         ...(calendarName ? { name: unescapeText(calendarName) } : {}),

@@ -212,8 +212,16 @@ const syncToken = { type: "string", minLength: 1, maxLength: 4096 };
 const syncObject = {
     type: "object",
     additionalProperties: false,
-    properties: { syncToken, tokenOnly: { const: true } },
-    not: { required: ["syncToken", "tokenOnly"] },
+    properties: {
+        syncToken,
+        pageSize: {
+            type: "integer",
+            minimum: 1,
+            maximum: Number.MAX_SAFE_INTEGER,
+        },
+        tokenOnly: { const: true },
+    },
+    not: { required: ["tokenOnly"], minProperties: 2 },
 };
 const calendarItem = { oneOf: [eventObject, taskObject] };
 // AJV's date-time format requires a zone. Validate floating times separately.
@@ -251,6 +259,10 @@ function exceptionFields(properties: Record<string, unknown>) {
     return {
         exceptions: occurrenceDates,
         recurrenceDates: occurrenceDates,
+        recurrenceDateEnds: {
+            type: "array",
+            items: { anyOf: [occurrenceDate, { type: "null" }] },
+        },
         overrides: {
             type: "array",
             items: {
@@ -328,8 +340,7 @@ export const PlatformCalDavSchema = {
                     deleteObject,
                     queryObject,
                     // An empty sync object already matches queryObject.
-                    { ...syncObject, required: ["syncToken"] },
-                    { ...syncObject, required: ["tokenOnly"] },
+                    { ...syncObject, minProperties: 1 },
                 ],
             },
         },

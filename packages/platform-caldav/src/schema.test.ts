@@ -147,6 +147,15 @@ describe("CalDAV schema", () => {
         ).toBeFalse();
     });
 
+    it("allows page sizes only on initial and incremental sync reports", () => {
+        const target = { id: "https://calendar.example/dav/work/", type: "calendar" };
+        const valid = (object: unknown) => validateMessage({ type: "sync", actor, target, object });
+        expect(valid({ pageSize: 1 })).toBeTrue();
+        expect(valid({ pageSize: 10, syncToken: "t1" })).toBeTrue();
+        expect(valid({ pageSize: 1, tokenOnly: true })).toBeFalse();
+        for (const pageSize of [0, -1, 1.5, "1", 1e20]) expect(valid({ pageSize })).toBeFalse();
+    });
+
     it("accepts sync with or without a token", () => {
         const target = { id: "https://calendar.example/dav/work/", type: "calendar" };
         expect(validateMessage({ type: "sync", actor, target })).toBeTrue();
@@ -297,6 +306,20 @@ describe("read-only recurrence fields", () => {
         })).toBeTrue();
     });
 
+    it("aligns nominal-day ends with added dates on query and sync", () => {
+        const item = parseICalendar([
+            "BEGIN:VEVENT", "UID:event", "SUMMARY:Trip", "DTSTART;TZID=Europe/Paris:20260101T090000",
+            "DURATION:P1D", "RDATE;TZID=Europe/Paris:20260328T090000,bad,20261024T090000",
+            "RDATE:99991231T090000Z", "END:VEVENT",
+        ].join("\n"), id);
+        expect(item.recurrenceDateEnds).toEqual(["2026-03-29T07:00:00Z", "2026-10-25T08:00:00Z", null]);
+        expect(item.recurrenceDates).toHaveLength(3);
+        expect(validateResponse(collection(item))).toBeTrue();
+        expect(validateResponse({ ...collection(item), removed: [], truncated: false, syncToken: "t" })).toBeTrue();
+        expect(validateResponse(collection({ ...item, recurrenceDateEnds: ["bad"] }))).toBeFalse();
+        expect(event.recurrenceDateEnds).toBeUndefined();
+    });
+
     it("accepts override text longer than the input limits", () => {
         const recurrenceId = "2026-08-17";
         const override = {
@@ -333,9 +356,9 @@ describe("read-only recurrence fields", () => {
         const object = { type: "event", name: "Review", id, uid: "event", etag: "1", startTime: "2026-08-03T09:00:00Z" };
         for (const type of ["create", "update"]) {
             expect(validateMessage({ type, actor, target, object })).toBeTrue();
-            for (const field of ["exceptions", "recurrenceDates", "overrides"] as const) {
+            for (const field of ["exceptions", "recurrenceDates", "recurrenceDateEnds", "overrides"] as const) {
                 expect(validateMessage({
-                    type, actor, target, object: { ...object, [field]: event[field] },
+                    type, actor, target, object: { ...object, [field]: event[field] ?? ["2026-08-12"] },
                 })).toBeFalse();
             }
         }

@@ -614,7 +614,7 @@ function dateList(
     { values, first }: Section,
     name: string,
     zones: RecurrenceZones,
-    addedEnds?: (string | undefined)[],
+    addedEnds?: (string | null)[],
 ): string[] {
     const duration =
         addedEnds && !first("DTEND") && !first("DUE")
@@ -629,7 +629,12 @@ function dateList(
             // been applied. The public date list contains UTC instants.
             if (addedEnds && duration?.days)
                 addedEnds.push(
-                    durationEnd(parseDate(part), duration, params.TZID, zones),
+                    durationEnd(
+                        parseDate(part),
+                        duration,
+                        params.TZID,
+                        zones,
+                    ) ?? null,
                 );
             dates.push(date);
         }
@@ -734,12 +739,13 @@ function addExceptions(
     master: Section,
     sections: Section[],
     zones: RecurrenceZones,
-    addedEnds?: (string | undefined)[],
 ) {
     // Recurrence keys have no per-value timeZone. Reserve bare times for
     // floating values even when a TZID matches the series.
     const exceptions = dateList(master, "EXDATE", zones);
+    const addedEnds: (string | null)[] = [];
     const recurrenceDates = dateList(master, "RDATE", zones, addedEnds);
+    if (addedEnds.length) item.recurrenceDateEnds = addedEnds;
     if (exceptions.length) item.exceptions = exceptions;
     if (recurrenceDates.length) item.recurrenceDates = recurrenceDates;
     const uid = master.first("UID")?.value;
@@ -769,7 +775,7 @@ export function parseICalendar(
     id: string,
     etag?: string,
     zones = new RecurrenceZones(),
-    feed?: { addedEnds?: (string | undefined)[] },
+    source: "resource" | "feed" = "resource",
 ): CalendarItem {
     const unfolded = body.replace(/\r?\n[ \t]/g, "");
     // Collect disjoint sections, each delimited by its own END line,
@@ -809,7 +815,7 @@ export function parseICalendar(
     const uid = first("UID")?.value;
     // With no master, use the first instance for the resource envelope.
     // Cancellations can omit both SUMMARY and DTSTART.
-    const detachedOnly = !feed && first("RECURRENCE-ID");
+    const detachedOnly = source === "resource" && first("RECURRENCE-ID");
     const summary = first("SUMMARY")?.value || (detachedOnly ? uid : undefined);
     if (!uid || !summary)
         throw new Error("calendar item is missing UID or SUMMARY");
@@ -831,7 +837,7 @@ export function parseICalendar(
     if (lastModified) item.lastModified = lastModified;
     Object.assign(item, componentFields(master, zones));
     if (first("URL")) item.url = first("URL")?.value;
-    addExceptions(item, master, feed ? [] : sections, zones, feed?.addedEnds);
+    addExceptions(item, master, source === "feed" ? [] : sections, zones);
     if (detachedOnly && component === "event" && !item.startTime) {
         item.startTime = zonedDate(detachedOnly, zones);
         if (item.startTime && DATE_ONLY.test(item.startTime))

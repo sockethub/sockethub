@@ -117,6 +117,8 @@ export type CalendarOverride = Partial<
 export interface CalendarItem extends CalendarObjectInput {
     exceptions?: string[];
     recurrenceDates?: string[];
+    /** Ends for day/week durations, aligned with recurrenceDates. */
+    recurrenceDateEnds?: (string | null)[];
     overrides?: CalendarOverride[];
     id: string;
     uid: string;
@@ -137,6 +139,7 @@ export interface DeleteInput {
 }
 
 export interface SyncInput {
+    pageSize?: number;
     syncToken?: string;
     tokenOnly?: true;
 }

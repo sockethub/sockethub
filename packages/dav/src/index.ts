@@ -376,6 +376,8 @@ export interface DavSyncResourcesResult {
 }
 
 export interface DavSyncDataOptions {
+    /** Request at most this many changes per RFC 6578 report. */
+    pageSize?: number;
     /** Namespace declarations for the prefixes below, besides `d` (`DAV:`). */
     namespaces: string;
     /** Prefixed element holding member data, e.g. `c:calendar-data`. */
@@ -634,7 +636,17 @@ export class DavClient {
         prop: string,
         syncToken?: string,
         namespaces = "",
+        pageSize?: number,
     ): Promise<DavSyncResult> {
+        if (
+            pageSize !== undefined &&
+            (!Number.isSafeInteger(pageSize) || pageSize < 1)
+        )
+            throw new DavFailure(`${this.errorPrefix}:invalid-query`);
+        const limit =
+            pageSize === undefined
+                ? ""
+                : `<d:limit><d:nresults>${pageSize}</d:nresults></d:limit>`;
         const response = await this.request(collection, {
             method: "REPORT",
             passForbidden: true,
@@ -645,7 +657,7 @@ export class DavClient {
             body: `<?xml version="1.0" encoding="utf-8"?>
 <d:sync-collection xmlns:d="DAV:"${namespaces ? ` ${namespaces}` : ""}>
  ${syncToken ? `<d:sync-token>${xmlEscape(syncToken)}</d:sync-token>` : "<d:sync-token/>"}
- <d:sync-level>1</d:sync-level>
+ <d:sync-level>1</d:sync-level>${limit}
  <d:prop>${prop}</d:prop>
 </d:sync-collection>`,
         });
@@ -732,6 +744,7 @@ export class DavClient {
             `<d:getetag/><${options.data}/>`,
             syncToken,
             options.namespaces,
+            options.pageSize,
         );
         const resources: DavSyncResource[] = [];
         const missing = new Map<string, unknown>();

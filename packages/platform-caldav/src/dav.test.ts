@@ -442,6 +442,47 @@ describe("CalDAV client", () => {
 });
 
 describe("CalDAV sync", () => {
+    it("replays an oversized batch from the original token in server-issued pages", async () => {
+        const calendar = { id: "https://calendar.example/work/", type: "calendar" as const, name: "Work", components: ["event" as const] };
+        const member = (uid: string, offset: number) => {
+            const dates = Array.from({ length: 33 }, (_, i) => `EXDATE;TZID=Unknown/Zone${offset + i}:20260803T090000`);
+            const data = ["BEGIN:VEVENT", `UID:${uid}`, "SUMMARY:Meeting", "DTSTART:20260803T090000Z", ...dates, "END:VEVENT"].join("\r\n");
+            return `<d:response><d:href>/work/${uid}.ics</d:href><d:propstat><d:prop><c:calendar-data>${data}</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`;
+        };
+        const first = member("one", 0);
+        const second = member("two", 33);
+        const removed = "<d:response><d:href>/work/gone.ics</d:href><d:status>HTTP/1.1 404 Not Found</d:status></d:response>";
+        const partial = "<d:response><d:href>/work/</d:href><d:status>HTTP/1.1 507 Insufficient Storage</d:status></d:response>";
+        const page = (data: string, token: string) => new Response(
+            `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">${data}<d:sync-token>${token}</d:sync-token></d:multistatus>`, { status: 207 },
+        );
+        const requests: string[] = [];
+        globalThis.fetch = (async (_url: URL | RequestInfo, init?: RequestInit) => {
+            const body = String(init?.body);
+            requests.push(body);
+            if (!body.includes("<d:limit><d:nresults>2</d:nresults></d:limit>"))
+                return page(first + removed + second, "discarded");
+            return body.includes("<d:sync-token>middle</d:sync-token>")
+                ? page(second, "final") : page(first + removed + partial, "middle");
+        }) as typeof fetch;
+        const client = CalDavClient(calendar.id, { token: "t" });
+        try {
+            await expect(client.sync(calendar, "old")).rejects.toThrow("caldav:sync-limit-exceeded");
+            const retry = await client.sync(calendar, "old", 2);
+            expect(requests[0]).not.toContain("<d:limit>");
+            expect(requests[1]).toContain("<d:sync-token>old</d:sync-token>");
+            expect(retry).toMatchObject({ removed: [calendar.id + "gone.ics"], truncated: true, syncToken: "middle" });
+            expect(retry.items.map((item) => item.uid)).toEqual(["one"]);
+            const last = await client.sync(calendar, retry.syncToken, 2);
+            expect(last.items.map((item) => item.uid)).toEqual(["two"]);
+            expect(last).toMatchObject({ removed: [], truncated: false, syncToken: "final" });
+            // A provider ignoring a smaller page request must not advance the token.
+            await expect(client.sync(calendar, "old", 1)).rejects.toThrow("caldav:sync-limit-exceeded");
+        } finally {
+            await client.close();
+        }
+    });
+
     it("returns events and tasks, skips journals, and keeps removals", async () => {
         const event =
             "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:e\r\nDTSTART:20260101T100000Z\r\nSUMMARY:E\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";

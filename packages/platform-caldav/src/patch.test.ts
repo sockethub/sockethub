@@ -139,6 +139,17 @@ describe("iCalendar update patching", () => {
         }
     });
 
+    it("removes a hidden task due date when the client removes the start and omits due", () => {
+        const original = stored.replaceAll("VEVENT", "VTODO")
+            .replace("DTEND:20260803T133000Z", "DUE;TZID=Unknown/City:20260803T150000");
+        const fetched = parseICalendar(original, id);
+        expect(fetched.due).toBeUndefined();
+        const next = { ...fetched, startTime: undefined };
+        const { body } = patchICalendar(original, next, buildICalendar(next, now).body);
+        expect(body).not.toContain("DUE;");
+        expect(parseICalendar(body, id).due).toBeUndefined();
+    });
+
     it("rejects moves past a hidden endpoint and ambiguous pre-upgrade wall times", () => {
         for (const task of [true, false]) {
             const field = task ? "due" : "endTime";

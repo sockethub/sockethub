@@ -188,6 +188,15 @@ When `truncated` is `true`, the server limited the result. The returned token
 covers exactly the changes delivered, so store it and sync again until
 `truncated` is `false`.
 
+To limit the number of changes per page, send a positive integer in
+`object.pageSize` on initial or incremental sync. For example, retry a
+failed incremental sync with `"object": { "syncToken": "t1", "pageSize": 10 }`.
+For the initial page omit `syncToken`. The client requests a
+[DAV result limit](https://www.rfc-editor.org/rfc/rfc6578.html#section-3.11)
+from the server. Only the server can issue a continuation token.
+Apply both `items` and `removed` before saving that page's token.
+Do not combine `pageSize` with `tokenOnly`.
+
 To track changes without downloading a calendar's history, start from the
 current token instead of an initial sync. Send `"object": { "tokenOnly": true }`
 to get the calendar's current `syncToken` with empty `items` and `removed`,
@@ -207,6 +216,13 @@ Handle these errors:
   without one.
 - `caldav:sync-unsupported`: the server does not offer WebDAV Sync. Fall back
   to `query`, which returns a full snapshot.
+- `caldav:sync-limit-exceeded` means the page exceeded the time-zone
+  processing limits below. No partial changes or new token are returned.
+  Keep the last successfully applied token and retry with a smaller
+  `pageSize`, down to one change. If a single resource exceeds the limit
+  or the provider ignores paging, correct the resource at the provider
+  or rebuild the tracked scope from a complete snapshot using the
+  token-before-query sequence above. Replacing the token alone skips changes.
 - `caldav:sync-failed`: any other sync error.
 
 When a server rejects a token without saying why (a 400, 409, or 412 with
@@ -337,6 +353,14 @@ Suppress the occurrence when its override has `status` set to `cancelled`.
 An override with `range` set to `thisandfuture` (`RANGE=THISANDFUTURE`)
 applies to its occurrence and every later one in the series.
 
+When a duration includes days or weeks, `recurrenceDateEnds` gives the
+end or due time for each entry in `recurrenceDates` at the same index.
+A `null` entry means the end cannot be represented, for example beyond
+year 9999. Use these ends instead of adding the master's elapsed seconds
+across a clock change. A one-day addition at 09:00 in Paris on March 28,
+2026 ends at 09:00 local time on March 29, only 23 hours later.
+For fixed elapsed durations the extra list is omitted.
+
 If a resource contains only detached instances, the first supplies the
 top-level fields. Its UID and original occurrence date fill in a missing
 name and event start. Use `overrides` for the full list, including that
@@ -369,11 +393,11 @@ When an explicit end or due date is absent, `DURATION` supplies it from
 `DTSTART`. For zoned starts the calculated endpoint is in UTC.
 Values requiring conversion from an unknown zone are skipped.
 A feed, query or sync read accepts up to 4,096 zoned recurrence values,
-override times, endpoint conversions and feed range lookups across at most 64 distinct zone
-identifiers, including unknown ones.
+override times, endpoint conversions and feed range lookups across at most
+64 distinct zone identifiers, including unknown ones.
 Exceeding either limit fails the read instead of returning partial results.
 Period-valued `RDATE` entries are skipped. Empty lists are omitted. These
-three fields are read-only. Resources with exceptions cannot be updated.
+four fields are read-only. Resources with exceptions cannot be updated.
 
 ### Update and delete
 
@@ -400,6 +424,8 @@ wall time in another zone is ambiguous and fails with
 `caldav:unsupported-update`. Use an explicit UTC endpoint to change it.
 If the stored endpoint's zone is unknown, provide a valid replacement
 endpoint when moving the start so the server can check their order.
+Removing a task’s start and omitting its due date clears both properties,
+even when the stored due date used an unknown zone.
 A changed field is written from the item model, so
 parameters the model does not carry are dropped from that property.
 An RRULE containing parts outside `FREQ`, `INTERVAL`, `COUNT`, `UNTIL`, `BYDAY`,

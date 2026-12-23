@@ -156,11 +156,8 @@ export function patchICalendar(
         const next = freshUnits.find((unit) => unit.name === endpoint);
         if (previous) {
             // We cannot validate a new start against an unreadable endpoint.
-            if (!current[field] && !next) {
-                if (item.startTime)
-                    throw new DavFailure("caldav:unsupported-update");
-                replaced.delete(endpoint);
-            }
+            if (!current[field] && !next && item.startTime)
+                throw new DavFailure("caldav:unsupported-update");
             // Older clients echoed the other zone's wall time. Rewriting
             // that value in the start zone would silently shift the instant.
             const oldLine = parseContentLine(unfolded(previous.raw));
