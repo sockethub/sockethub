@@ -171,6 +171,11 @@ export interface IrcSessionOptions {
     config: () => PersistentPlatformConfig;
     /** A new client is connected and should start receiving IRC lines. */
     onConnected: (client: IrcSocketInstance, server: string) => void;
+    /**
+     * The live socket dropped after registration. Channel membership and
+     * commands waiting on that socket are no longer valid.
+     */
+    onDisconnected?: () => void;
 }
 
 /**
@@ -343,6 +348,7 @@ export class IrcSession {
                     "irc socket closed after connect; releasing client",
                 );
                 dropSocket();
+                this.options.onDisconnected?.();
             }
         };
 

@@ -43,7 +43,8 @@ interface PendingJob {
  *
  * Nothing here times out. A command whose acknowledgement never arrives
  * stays pending. `reset()` on disconnect forgets the PONGs still on their
- * way and leaves pending commands unanswered.
+ * way and leaves pending commands unanswered. `failAll()` on an unexpected
+ * socket drop fails those commands so a later PONG cannot complete them.
  */
 export class IrcJobTracker {
     private readonly log: Logger;
@@ -148,5 +149,17 @@ export class IrcJobTracker {
     /** The connection closed. PONGs still on their way will not arrive. */
     reset(): void {
         this.pongsToSkip = 0;
+    }
+
+    /**
+     * The socket dropped. Commands waiting on that connection cannot be
+     * acknowledged, and a later PONG on a new socket must not complete them.
+     */
+    failAll(err: string): void {
+        this.pongsToSkip = 0;
+        const jobs = this.pending.splice(0);
+        for (const job of jobs) {
+            void job.handler(err);
+        }
     }
 }
