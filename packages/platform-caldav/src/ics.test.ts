@@ -53,13 +53,20 @@ describe("iCalendar feed parsing", () => {
     it("lists every event and task, naming the calendar", () => {
         const result = parseICalendarFeed(feed, source);
         expect(result.name).toBe("Public Holidays, 2026");
-        expect(result.skipped).toBe(1);
+        expect(result.skipped).toBe(0);
         expect(result.items.map((item) => item.id)).toEqual([
             `${source}#new-year%40example`,
             `${source}#standup%40example`,
             `${source}#standup%40example/20260112T090000Z`,
+            `${source}#no-summary%40example`,
             `${source}#task%40example`,
         ]);
+        expect(result.items[3]).toMatchObject({
+            type: "event",
+            uid: "no-summary@example",
+            name: "no-summary@example",
+            startTime: "2026-02-01T10:00:00Z",
+        });
         expect(result.items[0]).toMatchObject({
             type: "event",
             name: "New Year's Day",
@@ -73,7 +80,7 @@ describe("iCalendar feed parsing", () => {
             reminders: [{ trigger: "-PT5M", action: "display" }],
         });
         expect(result.items[2].overrides).toBeUndefined();
-        expect(result.items[3]).toMatchObject({ type: "task", due: "2026-03-01T12:00:00Z", status: "needs-action" });
+        expect(result.items[4]).toMatchObject({ type: "task", due: "2026-03-01T12:00:00Z", status: "needs-action" });
         for (const item of result.items) expect(item.etag).toBeUndefined();
     });
 
