@@ -267,9 +267,10 @@ change. An added date with a `TZID` uses that zone. A UTC addition uses
 UTC, so one day always spans 24 hours even if the series uses a zone
 with daylight saving time. Floating additions stay floating.
 In published feeds,
-rescheduled occurrences appear as additional items. Components the platform
-cannot represent (for example an event without a summary) are skipped and
-logged rather than failing the whole feed. An all-day event without an end
+rescheduled occurrences appear as additional items. An event or task with no
+`SUMMARY` is returned with its UID as `name`. Components the platform cannot
+represent are skipped and logged rather than failing the whole feed. An
+all-day event without an end
 lasts one day when matching a range. Feeds larger than 10 MiB are rejected,
 and the same HTTPS and private-address policies apply as for CalDAV servers,
 including on every redirect.

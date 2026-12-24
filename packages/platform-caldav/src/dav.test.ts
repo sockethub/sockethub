@@ -429,6 +429,7 @@ describe("CalDAV client", () => {
         const queried = await client.query(calendar, { type: "event" });
         expect(queried).toHaveLength(1);
         expect(queried[0]?.etag).toBe('"v1"');
+        expect(queried[0]?.name).toBe("Item");
         expect(await client.update(`${calendar.id}item.ics`, '"v1"', "data")).toMatchObject({ etag: '"v2"' });
         await client.delete(`${calendar.id}item.ics`, '"v2"');
         // A builder receives the stored body that passed the ETag check.
@@ -438,6 +439,42 @@ describe("CalDAV client", () => {
         expect(methods[2]?.match).toBe('"v1"');
         expect(methods[3]?.match).toBe('"v2"');
         expect(methods[5]?.body).toContain("SUMMARY:Renamed\r\n");
+    });
+
+    it("returns the rest of a calendar when one resource has no SUMMARY", async () => {
+        const calendar = {
+            id: "https://calendar.example/calendars/alice/work/",
+            type: "calendar" as const,
+            name: "Work",
+            components: ["event" as const],
+        };
+        const resource = (href: string, data: string) =>
+            `<d:response><d:href>${href}</d:href><d:propstat><d:prop><d:getetag>"v1"</d:getetag><c:calendar-data>${data}</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`;
+        const named =
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:named\r\nSUMMARY:Named\r\nDTSTART:20260803T090000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        const nameless =
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:nameless\r\nDTSTART:20260804T090000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        globalThis.fetch = (async () =>
+            new Response(
+                `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">${resource(
+                    "/calendars/alice/work/named.ics",
+                    named,
+                )}${resource(
+                    "/calendars/alice/work/nameless.ics",
+                    nameless,
+                )}</d:multistatus>`,
+                { status: 207 },
+            )) as typeof fetch;
+        const client = CalDavClient("https://calendar.example/dav/", {
+            username: "alice",
+            password: "secret",
+        });
+        const items = await client.query(calendar, { type: "event" });
+        await client.close();
+        expect(items.map((item) => [item.uid, item.name])).toEqual([
+            ["named", "Named"],
+            ["nameless", "nameless"],
+        ]);
     });
 });
 
