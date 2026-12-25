@@ -243,6 +243,41 @@ describe("email platform", () => {
         expect(message).toMatchObject({ content: "", html: "<p>café</p><img src=\"cid:logo\">", bodyOmitted: false, bodyTruncated: false });
         expect(s.fetchedParts().map(({ key }) => key)).toEqual(["1"]);
     });
+    describe("HTML labelled as plain text", () => {
+        const document = "\uFEFF\n<!DOCTYPE html><html><body><p>Update</p></body></html>";
+        const alternative = { type: "multipart/alternative", childNodes: [plain(), html()] };
+        async function fetchBody(structure: MessageStructureObject, parts: Record<string, string>) {
+            const s = setup();
+            s.addParts(1, structure, parts);
+            const [message] = await s.fetchObjects();
+            return message as { content: string; html?: string; bodyOmitted: boolean; bodyTruncated: boolean };
+        }
+        it("moves the document to html", async () => {
+            const result = await fetchBody(plain(), { "1": document });
+            expect(result).toMatchObject({ content: "", bodyOmitted: false, bodyTruncated: false });
+            expect(result.html).toContain("<p>Update</p>");
+        });
+        it("prefers the HTML alternative over a mislabelled copy of any size", async () => {
+            for (const copy of [document, document + "x".repeat(300000)]) {
+                expect(await fetchBody(alternative, { "1": copy, "2": "<p>Preferred</p>" }))
+                    .toMatchObject({ content: "", html: "<p>Preferred</p>", bodyTruncated: false });
+            }
+        });
+        it("uses the copy when the HTML alternative is empty", async () => {
+            expect((await fetchBody(alternative, { "1": document, "2": "" })).html).toContain("<p>Update</p>");
+        });
+        it("keeps the document beside an unrelated alternative", async () => {
+            const result = await fetchBody({ type: "multipart/mixed", childNodes: [plain(), alternative] },
+                { "1": document, "2.1": "Footer", "2.2": "<p>Footer</p>" });
+            expect(result.content).toBe("Footer");
+            expect(result.html).toContain("<p>Update</p>");
+            expect(result.html).toContain("<p>Footer</p>");
+        });
+        it("keeps plain text that discusses HTML", async () => {
+            const content = "Start with <!doctype html><html> and close </html>";
+            expect(await fetchBody(alternative, { "1": content, "2": "<p>Other</p>" })).toMatchObject({ content, html: "<p>Other</p>" });
+        });
+    });
     it("reads nested alternatives and forwarded messages but not text attachments", async () => {
         const s = setup();
         s.addParts(1, { type: "multipart/mixed", childNodes: [

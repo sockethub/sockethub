@@ -28,8 +28,20 @@ export interface MessageBody {
     bytes: number;
 }
 
-/** A leaf part with the IMAP section number that fetches it. */
-export type BodyPart = MessageStructureObject & { part: string };
+/**
+ * A leaf part with the IMAP section number that fetches it, and the section of
+ * the multipart/alternative that holds it, if any.
+ */
+export type BodyPart = MessageStructureObject & {
+    part: string;
+    alternative?: string;
+};
+
+/**
+ * Some senders label an HTML document as text/plain, or do not label it at all.
+ * Only a leading doctype or html tag counts, so plain text about HTML is kept.
+ */
+const HTML_DOCUMENT = /^\s*<(?:!doctype\s+html|html)[\s>]/i;
 
 /** Select displayable text parts, plain text first, skipping attachments. */
 export function bodyParts(structure?: MessageStructureObject): BodyPart[] {
@@ -41,6 +53,7 @@ export function bodyParts(structure?: MessageStructureObject): BodyPart[] {
         node: MessageStructureObject;
         section: string;
         insideNamed: boolean;
+        alternative?: string;
     }[] = [];
     const join = (section: string, index: number) =>
         section ? `${section}.${index}` : `${index}`;
@@ -77,10 +90,18 @@ export function bodyParts(structure?: MessageStructureObject): BodyPart[] {
                     node: children[index - 1],
                     section: join(section, index),
                     insideNamed: isNamed,
+                    alternative:
+                        node.type === "multipart/alternative"
+                            ? section
+                            : next.alternative,
                 });
             continue;
         }
-        const part = { ...node, part: section };
+        const part = {
+            ...node,
+            part: section,
+            alternative: next.alternative,
+        };
         if (node.type === "message/rfc822") {
             if (children[0]) pushMessage(children[0], section, isNamed);
         } else if (
@@ -157,6 +178,26 @@ export async function readBody(
     let bytes = 0;
     let remaining = MAX_BODY_BYTES;
     let bodyTruncated = parts.length > MAX_BODY_PARTS;
+    const append = (text: string, isHtml: boolean) => {
+        const previous = isHtml ? html : content;
+        const separator = isHtml ? "<br/>\n" : "\n";
+        const addition = previous === undefined ? text : separator + text;
+        // encodeInto stops at a character boundary when the budget runs out.
+        const { read, written } = new TextEncoder().encodeInto(
+            addition,
+            new Uint8Array(remaining),
+        );
+        if (read < addition.length) {
+            bodyTruncated = true;
+            remaining = 0;
+        } else remaining -= written;
+        const value = (previous ?? "") + addition.slice(0, read);
+        if (isHtml) html = value;
+        else content = value;
+    };
+    // HTML documents labelled as plain text that should repeat an HTML part.
+    const copies: { part: BodyPart; text: string; complete: boolean }[] = [];
+    const alternativesRead = new Set<string | undefined>();
     for (const part of parts.slice(0, MAX_BODY_PARTS)) {
         if (!remaining || bytes >= MAX_TRANSFER_BYTES) {
             bodyTruncated = true;
@@ -186,25 +227,31 @@ export async function readBody(
             text = await decode(part, raw, complete);
             if (Buffer.byteLength(text) > remaining) break;
         }
+        const isHtml = part.type === "text/html";
+        const mislabelled = !isHtml && HTML_DOCUMENT.test(text);
+        if (
+            mislabelled &&
+            part.alternative !== undefined &&
+            parts.some(
+                (other) =>
+                    other.type === "text/html" &&
+                    other.alternative === part.alternative,
+            )
+        ) {
+            copies.push({ part, text, complete });
+            continue;
+        }
         if (!complete) bodyTruncated = true;
         // Nothing was readable: leave the body unset so it can count as omitted.
         if (!complete && !text) continue;
-        const isHtml = part.type === "text/html";
-        const previous = isHtml ? html : content;
-        const separator = isHtml ? "<br/>\n" : "\n";
-        const addition = previous === undefined ? text : separator + text;
-        // encodeInto stops at a character boundary when the budget runs out.
-        const { read, written } = new TextEncoder().encodeInto(
-            addition,
-            new Uint8Array(remaining),
-        );
-        if (read < addition.length) {
-            bodyTruncated = true;
-            remaining = 0;
-        } else remaining -= written;
-        const value = (previous ?? "") + addition.slice(0, read);
-        if (isHtml) html = value;
-        else content = value;
+        append(text, isHtml || mislabelled);
+        if (isHtml && text.trim()) alternativesRead.add(part.alternative);
+    }
+    for (const { part, text, complete } of copies) {
+        // Use the copy only when its HTML part was empty or unreadable.
+        if (alternativesRead.has(part.alternative)) continue;
+        if (!complete) bodyTruncated = true;
+        append(text, true);
     }
     const bodyOmitted = content === undefined && html === undefined;
     return {
