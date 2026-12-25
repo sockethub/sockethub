@@ -274,12 +274,42 @@ function exceptionFields(properties: Record<string, unknown>) {
         },
     };
 }
+// Reads copy stored calendar text as-is. Input limits on those fields would
+// drop the whole query or sync collection over one long SUMMARY or DESCRIPTION.
+const responseShared = {
+    ...shared,
+    uid: { type: "string", minLength: 1 },
+    name: { type: "string", minLength: 1 },
+    content: { type: "string" },
+    location: { type: "string" },
+    timeZone: { type: "string", minLength: 1 },
+};
+// RFC 5545 makes COMPLETED optional even when STATUS is COMPLETED. Requiring
+// completedTime on reads would drop the whole collection for that task.
+const responseTaskObject = {
+    ...taskObject,
+    properties: {
+        ...taskObject.properties,
+        ...responseShared,
+    },
+    allOf: [
+        {
+            if: { required: ["completedTime"] },
+            // biome-ignore lint/suspicious/noThenProperty: JSON Schema conditional keyword
+            then: {
+                properties: { status: { const: "completed" } },
+                required: ["status"],
+            },
+        },
+    ],
+};
 const responseItem = {
     oneOf: [
         {
             ...eventObject,
             properties: {
                 ...eventObject.properties,
+                ...responseShared,
                 ...exceptionFields({
                     endTime: occurrenceDate,
                     status: eventObject.properties.status,
@@ -287,9 +317,9 @@ const responseItem = {
             },
         },
         {
-            ...taskObject,
+            ...responseTaskObject,
             properties: {
-                ...taskObject.properties,
+                ...responseTaskObject.properties,
                 ...exceptionFields({
                     due: occurrenceDate,
                     status: taskObject.properties.status,
