@@ -134,7 +134,8 @@ and object is a `message` containing `id`, `folder`, `uidValidity`, `uid`, `from
 `to`, `cc`, `subject`, `messageId`, `inReplyTo`, `references` (an array of message
 IDs), `published`, `content` (plain text), and optional `html`. Sender display
 names are retained in `from` and the activity's `actor.name`. Treat returned HTML
-as untrusted when rendering it.
+as untrusted when rendering it. A plain-text part that starts with `<!doctype html>`
+or `<html>` is returned in `html`, or dropped if the message has an HTML alternative.
 
 `attachments` lists MIME part metadata as `{ filename?, contentType }`, including
 named inline parts and nested attachments. An attachment without a filename is
