@@ -28,14 +28,21 @@ export interface MessageBody {
     bytes: number;
 }
 
-/**
- * A leaf part with the IMAP section number that fetches it, and the section of
- * the multipart/alternative that holds it, if any.
- */
+/** The branch taken at each enclosing multipart/alternative, by its section. */
+type Branches = Record<string, number>;
+
+/** A leaf part with the IMAP section number that fetches it. */
 export type BodyPart = MessageStructureObject & {
     part: string;
-    alternative?: string;
+    branches: Branches;
 };
+
+/** Different branches of one alternative hold versions of the same content. */
+function isAlternative(a: BodyPart, b: BodyPart): boolean {
+    return Object.entries(a.branches).some(
+        ([section, branch]) => (b.branches[section] ?? branch) !== branch,
+    );
+}
 
 /**
  * Some senders label an HTML document as text/plain, or do not label it at all.
@@ -53,7 +60,7 @@ export function bodyParts(structure?: MessageStructureObject): BodyPart[] {
         node: MessageStructureObject;
         section: string;
         insideNamed: boolean;
-        alternative?: string;
+        branches: Branches;
     }[] = [];
     const join = (section: string, index: number) =>
         section ? `${section}.${index}` : `${index}`;
@@ -64,6 +71,7 @@ export function bodyParts(structure?: MessageStructureObject): BodyPart[] {
         node: MessageStructureObject,
         section: string,
         insideNamed: boolean,
+        branches: Branches,
     ) =>
         pending.push({
             node,
@@ -71,8 +79,9 @@ export function bodyParts(structure?: MessageStructureObject): BodyPart[] {
                 ? section
                 : join(section, 1),
             insideNamed,
+            branches,
         });
-    if (structure) pushMessage(structure, "", false);
+    if (structure) pushMessage(structure, "", false, {});
     while (pending.length) {
         const next = pending.pop();
         if (!next) continue;
@@ -90,20 +99,17 @@ export function bodyParts(structure?: MessageStructureObject): BodyPart[] {
                     node: children[index - 1],
                     section: join(section, index),
                     insideNamed: isNamed,
-                    alternative:
+                    branches:
                         node.type === "multipart/alternative"
-                            ? section
-                            : next.alternative,
+                            ? { ...next.branches, [section]: index }
+                            : next.branches,
                 });
             continue;
         }
-        const part = {
-            ...node,
-            part: section,
-            alternative: next.alternative,
-        };
+        const part = { ...node, part: section, branches: next.branches };
         if (node.type === "message/rfc822") {
-            if (children[0]) pushMessage(children[0], section, isNamed);
+            if (children[0])
+                pushMessage(children[0], section, isNamed, next.branches);
         } else if (
             isNamed &&
             /^(text\/(plain|html)|message\/delivery-status)$/.test(node.type)
@@ -197,7 +203,7 @@ export async function readBody(
     };
     // HTML documents labelled as plain text that should repeat an HTML part.
     const copies: { part: BodyPart; text: string; complete: boolean }[] = [];
-    const alternativesRead = new Set<string | undefined>();
+    const htmlRead: BodyPart[] = [];
     for (const part of parts.slice(0, MAX_BODY_PARTS)) {
         if (!remaining || bytes >= MAX_TRANSFER_BYTES) {
             bodyTruncated = true;
@@ -231,11 +237,11 @@ export async function readBody(
         const mislabelled = !isHtml && HTML_DOCUMENT.test(text);
         if (
             mislabelled &&
-            part.alternative !== undefined &&
             parts.some(
                 (other) =>
                     other.type === "text/html" &&
-                    other.alternative === part.alternative,
+                    other.size !== 0 &&
+                    isAlternative(part, other),
             )
         ) {
             copies.push({ part, text, complete });
@@ -245,11 +251,11 @@ export async function readBody(
         // Nothing was readable: leave the body unset so it can count as omitted.
         if (!complete && !text) continue;
         append(text, isHtml || mislabelled);
-        if (isHtml && text.trim()) alternativesRead.add(part.alternative);
+        if (isHtml && text.trim()) htmlRead.push(part);
     }
     for (const { part, text, complete } of copies) {
         // Use the copy only when its HTML part was empty or unreadable.
-        if (alternativesRead.has(part.alternative)) continue;
+        if (htmlRead.some((other) => isAlternative(part, other))) continue;
         if (!complete) bodyTruncated = true;
         append(text, true);
     }

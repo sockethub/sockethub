@@ -273,6 +273,25 @@ describe("email platform", () => {
             expect(result.html).toContain("<p>Update</p>");
             expect(result.html).toContain("<p>Footer</p>");
         });
+        it("keeps separate parts that share one branch of an alternative", async () => {
+            const result = await fetchBody({ type: "multipart/alternative", childNodes: [
+                { type: "multipart/mixed", childNodes: [plain(), html()] }, html({ size: 0 }),
+            ] }, { "1.1": document, "1.2": "<p>Footer</p>" });
+            expect(result.html).toContain("<p>Update</p>");
+            expect(result.html).toContain("<p>Footer</p>");
+        });
+        it("finds the HTML alternative inside a nested alternative", async () => {
+            const result = await fetchBody({ type: "multipart/alternative", childNodes: [plain(), alternative] },
+                { "1": document, "2.1": "Text", "2.2": "<p>Preferred</p>" });
+            expect(result).toMatchObject({ content: "Text", html: "<p>Preferred</p>" });
+        });
+        it("does not let a later part use the budget of a copy whose HTML is empty", async () => {
+            const result = await fetchBody({ type: "multipart/mixed", childNodes: [
+                { type: "multipart/alternative", childNodes: [plain(), html({ size: 0 })] }, html(),
+            ] }, { "1.1": document, "2": "x".repeat(300000) });
+            expect(result.html?.startsWith(document)).toBeTrue();
+            expect(result.bodyTruncated).toBeTrue();
+        });
         it("keeps plain text that discusses HTML", async () => {
             const content = "Start with <!doctype html><html> and close </html>";
             expect(await fetchBody(alternative, { "1": content, "2": "<p>Other</p>" })).toMatchObject({ content, html: "<p>Other</p>" });
