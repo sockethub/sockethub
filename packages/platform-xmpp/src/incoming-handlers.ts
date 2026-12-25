@@ -410,6 +410,11 @@ export class IncomingHandlers {
             return;
         }
 
+        if (inner.attrs.type === "error") {
+            this.notifyError(inner);
+            return;
+        }
+
         const body = getMessageBody(inner);
         if (!body) {
             this.dispatchBodylessMessage(inner);

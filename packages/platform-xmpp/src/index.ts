@@ -865,9 +865,17 @@ export default class XMPP implements PersistentPlatformInterface {
     private __reEnableCarbons(): void {
         this.__sendCarbonsIq(true, (err) => {
             if (err) {
+                const accountJid = this.__bareJid ?? "";
                 this.log.warn(
-                    `re-enabling carbons after reconnect failed for ${this.__bareJid ?? "(unknown account)"}: ${err}`,
+                    `re-enabling carbons after reconnect failed for ${accountJid || "(unknown account)"}: ${err}`,
                 );
+                this.sendToClient({
+                    "@context": buildCanonicalContext(this.schema.contextUrl),
+                    type: "error",
+                    actor: { id: accountJid, type: "person" },
+                    target: { id: accountJid, type: "person" },
+                    error: `failed to re-enable message carbons after reconnect: ${err}`,
+                });
             }
         });
     }

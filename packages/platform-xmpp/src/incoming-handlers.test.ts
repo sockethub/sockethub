@@ -1532,6 +1532,18 @@ describe("Incoming handlers", () => {
             ).toBe(true);
         });
 
+        it("routes an inner error carbon to notifyError instead of a send activity", () => {
+            ih.stanza(
+                parse(
+                    `<message from="user@example.org" to="user@example.org/desktop" type="chat"><received xmlns="urn:xmpp:carbons:2"><forwarded xmlns="urn:xmpp:forward:0"><message xmlns="jabber:client" from="friend@example.org" to="user@example.org/phone" type="error"><body>echoed body</body><error type="cancel"><service-unavailable xmlns="urn:ietf:params:xml:ns:xmpp-stanzas"/></error></message></forwarded></received></message>`,
+                ),
+            );
+            sinon.assert.calledOnce(sendToClient);
+            const activity = sendToClient.getCall(0).args[0];
+            expect(activity.type).not.toEqual("send");
+            expect(String(activity.error)).toContain("service-unavailable");
+        });
+
         it("settles a tracked carbons request on result and error IQs", () => {
             const okSettle = sinon.fake();
             session.__carbonsRequests.set("carbons_1", {
