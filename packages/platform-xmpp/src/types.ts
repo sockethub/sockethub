@@ -21,6 +21,8 @@ export interface XmppCarbonsObject {
 export interface XmppCarbonsRequest {
     settle: PlatformCallback;
     timer: ReturnType<typeof setTimeout>;
+    /** True for automatic reconnect restorations that have no caller job waiting. */
+    reconnect?: boolean;
 }
 
 /** Inbound `object` of a `displayed` job (`update` verb = publish). */

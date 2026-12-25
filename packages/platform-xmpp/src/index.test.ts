@@ -577,6 +577,105 @@ describe("XMPP", () => {
                 done();
             });
         });
+
+        it("notifies client when reconnect carbons restoration fails while active, but suppresses notification on cleanup", (done) => {
+            xp.connect(job.connect, credentials as never, () => {
+                const sent = xp.sendToClient as ReturnType<typeof sinon.fake>;
+                const online = clientObjectFake.on
+                    .getCalls()
+                    .find((c) => c.args[0] === "online")!.args[1];
+                const stanza = clientObjectFake.on
+                    .getCalls()
+                    .find((c) => c.args[0] === "stanza")!.args[1];
+                online({ toString: () => "testingham@jabber.net/one" });
+
+                // Enable carbons and confirm with server result IQ.
+                const enableDone = sinon.fake();
+                xp.update(
+                    {
+                        actor,
+                        object: { type: "carbons", enabled: true },
+                    } as never,
+                    enableDone,
+                );
+                const [iqId] = Array.from(xp.__carbonsRequests.keys());
+                stanza(
+                    parse(
+                        `<iq to="testingham@jabber.net/one" type="result" id="${iqId}"/>`,
+                    ),
+                );
+                sinon.assert.calledOnceWithExactly(enableDone, undefined);
+
+                // Reconnect triggers automatic re-enable; IQ error notifies the client.
+                sent.resetHistory();
+                online({ toString: () => "testingham@jabber.net/two" });
+                const [reEnableId] = Array.from(xp.__carbonsRequests.keys());
+                expect(reEnableId?.startsWith("carbons_")).toBe(true);
+                stanza(
+                    parse(
+                        `<iq to="testingham@jabber.net/two" type="error" id="${reEnableId}"><error type="cancel"><service-unavailable xmlns="urn:ietf:params:xml:ns:xmpp-stanzas"/></error></iq>`,
+                    ),
+                );
+                const errorEvents = sent
+                    .getCalls()
+                    .map((c) => c.args[0])
+                    .filter((msg) => msg?.type === "error");
+                expect(errorEvents.length).toEqual(1);
+                expect(errorEvents[0].actor?.id).toEqual(
+                    "testingham@jabber.net",
+                );
+                expect(errorEvents[0].target?.id).toEqual(
+                    "testingham@jabber.net",
+                );
+                expect(String(errorEvents[0].error)).toContain(
+                    "service-unavailable",
+                );
+
+                // A later reconnect retries; intentional cleanup suppresses any error notification.
+                sent.resetHistory();
+                online({ toString: () => "testingham@jabber.net/three" });
+                expect(xp.__carbonsRequests.size).toEqual(1);
+                sent.resetHistory();
+
+                xp.cleanup(() => {
+                    expect(xp.__carbonsRequests.size).toEqual(0);
+                    const cleanupErrors = sent
+                        .getCalls()
+                        .map((c) => c.args[0])
+                        .filter((msg) => msg?.type === "error");
+                    expect(cleanupErrors.length).toEqual(0);
+                    done();
+                });
+            });
+        });
+
+        it("settles user-initiated carbons update jobs with disconnected on cleanup", (done) => {
+            xp.connect(job.connect, credentials as never, () => {
+                const online = clientObjectFake.on
+                    .getCalls()
+                    .find((c) => c.args[0] === "online")!.args[1];
+                online({ toString: () => "testingham@jabber.net/one" });
+
+                const updateDone = sinon.fake();
+                xp.update(
+                    {
+                        actor,
+                        object: { type: "carbons", enabled: true },
+                    } as never,
+                    updateDone,
+                );
+                expect(xp.__carbonsRequests.size).toEqual(1);
+
+                xp.cleanup(() => {
+                    sinon.assert.calledOnceWithExactly(
+                        updateDone,
+                        "disconnected",
+                    );
+                    expect(xp.__carbonsRequests.size).toEqual(0);
+                    done();
+                });
+            });
+        });
     });
 
     describe("Encrypted authentication", () => {

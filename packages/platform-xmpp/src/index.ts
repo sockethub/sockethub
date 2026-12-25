@@ -863,24 +863,34 @@ export default class XMPP implements PersistentPlatformInterface {
      * servers drop the per-stream carbons setting when a session ends.
      */
     private __reEnableCarbons(): void {
-        this.__sendCarbonsIq(true, (err) => {
-            if (err) {
-                const accountJid = this.__bareJid ?? "";
-                this.log.warn(
-                    `re-enabling carbons after reconnect failed for ${accountJid || "(unknown account)"}: ${err}`,
-                );
-                this.sendToClient({
-                    "@context": buildCanonicalContext(this.schema.contextUrl),
-                    type: "error",
-                    actor: { id: accountJid, type: "person" },
-                    target: { id: accountJid, type: "person" },
-                    error: `failed to re-enable message carbons after reconnect: ${err}`,
-                });
-            }
-        });
+        this.__sendCarbonsIq(
+            true,
+            (err) => {
+                if (err) {
+                    const accountJid = this.__bareJid ?? "";
+                    this.log.warn(
+                        `re-enabling carbons after reconnect failed for ${accountJid || "(unknown account)"}: ${err}`,
+                    );
+                    this.sendToClient({
+                        "@context": buildCanonicalContext(
+                            this.schema.contextUrl,
+                        ),
+                        type: "error",
+                        actor: { id: accountJid, type: "person" },
+                        target: { id: accountJid, type: "person" },
+                        error: `failed to re-enable message carbons after reconnect: ${err}`,
+                    });
+                }
+            },
+            { reconnect: true },
+        );
     }
 
-    private __sendCarbonsIq(enabled: boolean, settle: PlatformCallback): void {
+    private __sendCarbonsIq(
+        enabled: boolean,
+        settle: PlatformCallback,
+        options?: { reconnect?: boolean },
+    ): void {
         if (!this.__client) {
             settle("not connected");
             return;
@@ -889,6 +899,7 @@ export default class XMPP implements PersistentPlatformInterface {
         const queryId = `${IQ_ID_CARBONS}${randomUUID()}`;
         const entry: XmppCarbonsRequest = {
             settle,
+            reconnect: options?.reconnect,
             timer: setTimeout(() => {
                 if (this.__carbonsRequests.get(queryId) !== entry) {
                     return;
@@ -1550,7 +1561,9 @@ export default class XMPP implements PersistentPlatformInterface {
         this.__displayedPublishes.clear();
         for (const pending of this.__carbonsRequests.values()) {
             clearTimeout(pending.timer);
-            pending.settle("disconnected");
+            if (!pending.reconnect || notifyClient) {
+                pending.settle("disconnected");
+            }
         }
         this.__carbonsRequests.clear();
         for (const [queryId, query] of this.__accountQueries) {
