@@ -189,4 +189,40 @@ describe("PlatformSchema.messages", () => {
             validateMessages({ type: "query", object: { type: "server-info" } }),
         ).toBe(true);
     });
+
+    it("accepts a carbons enable/disable update", () => {
+        expect(
+            validateMessages({
+                type: "update",
+                object: { type: "carbons", enabled: true },
+            }),
+        ).toBe(true);
+        expect(
+            validateMessages({
+                type: "update",
+                object: { type: "carbons", enabled: false },
+            }),
+        ).toBe(true);
+    });
+
+    it("rejects a carbons update without boolean enabled or with unknown fields", () => {
+        expect(
+            validateMessages({
+                type: "update",
+                object: { type: "carbons" },
+            }),
+        ).toBe(false);
+        expect(
+            validateMessages({
+                type: "update",
+                object: { type: "carbons", enabled: "yes" },
+            }),
+        ).toBe(false);
+        expect(
+            validateMessages({
+                type: "update",
+                object: { type: "carbons", enabled: true, bogus: 1 },
+            }),
+        ).toBe(false);
+    });
 });

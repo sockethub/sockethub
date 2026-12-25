@@ -5,6 +5,12 @@
  * imported for its shapes without pulling in runtime values.
  */
 
+/** XEP-0280 Message Carbons namespace. */
+export const CARBONS_NS = "urn:xmpp:carbons:2";
+
+/** XEP-0297 Stanza Forwarding namespace (used by Carbons and MAM). */
+export const FORWARD_NS = "urn:xmpp:forward:0";
+
 /** XEP-0490 namespace: the private PEP node holding the displayed state. */
 export const MDS_DISPLAYED_NS = "urn:xmpp:mds:displayed:0";
 
@@ -31,3 +37,4 @@ export const IQ_ID_ROSTER = "roster_";
 export const IQ_ID_DISPLAYED_QUERY = "displayed_query_";
 export const IQ_ID_DISPLAYED_PUBLISH = "displayed_publish_";
 export const IQ_ID_SERVER_INFO = "server_info_";
+export const IQ_ID_CARBONS = "carbons_";

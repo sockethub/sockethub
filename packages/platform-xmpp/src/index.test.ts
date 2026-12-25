@@ -14,6 +14,7 @@ import {
 } from "./caps.js";
 import type { XmppClientInstance, XmppClientOptions, XmppElement } from "@xmpp/client";
 import { client, xml } from "@xmpp/client";
+import parse from "@xmpp/xml/lib/parse.js";
 
 const actor = {
     type: "person",
@@ -463,6 +464,116 @@ describe("XMPP", () => {
                 expect(String(completion?.args[0].error)).toContain(
                     "interrupted by a reconnect",
                 );
+                done();
+            });
+        });
+
+        it("re-enables carbons on reconnect when previously enabled, and not otherwise", (done) => {
+            xp.connect(job.connect, credentials as never, () => {
+                const online = clientObjectFake.on
+                    .getCalls()
+                    .find((c) => c.args[0] === "online")!.args[1];
+                const stanza = clientObjectFake.on
+                    .getCalls()
+                    .find((c) => c.args[0] === "stanza")!.args[1];
+                online({ toString: () => "testingham@jabber.net/one" });
+
+                // Reconnect before carbons were enabled: no carbons enable IQ sent.
+                clientObjectFake.send.resetHistory();
+                xmlFake.resetHistory();
+                online({ toString: () => "testingham@jabber.net/two" });
+                const enableCallsBefore = xmlFake
+                    .getCalls()
+                    .filter(
+                        (c) =>
+                            c.args[0] === "enable" &&
+                            c.args[1]?.xmlns === "urn:xmpp:carbons:2",
+                    );
+                expect(enableCallsBefore.length).toEqual(0);
+
+                // Enable carbons and confirm with server result IQ.
+                const enableDone = sinon.fake();
+                xp.update(
+                    {
+                        actor,
+                        object: { type: "carbons", enabled: true },
+                    } as never,
+                    enableDone,
+                );
+                const [iqId] = Array.from(xp.__carbonsRequests.keys());
+                expect(iqId?.startsWith("carbons_")).toBe(true);
+                sinon.assert.calledWith(xmlFake, "enable", {
+                    xmlns: "urn:xmpp:carbons:2",
+                });
+                stanza(
+                    parse(
+                        `<iq to="testingham@jabber.net/two" type="result" id="${iqId}"/>`,
+                    ),
+                );
+                sinon.assert.calledOnceWithExactly(enableDone, undefined);
+
+                // Reconnect after carbons were enabled: sends <enable/> again.
+                xmlFake.resetHistory();
+                online({ toString: () => "testingham@jabber.net/three" });
+                sinon.assert.calledWith(xmlFake, "enable", {
+                    xmlns: "urn:xmpp:carbons:2",
+                });
+                const [reEnableId] = Array.from(xp.__carbonsRequests.keys());
+                expect(reEnableId?.startsWith("carbons_")).toBe(true);
+                stanza(
+                    parse(
+                        `<iq to="testingham@jabber.net/three" type="result" id="${reEnableId}"/>`,
+                    ),
+                );
+                expect(xp.__carbonsRequests.size).toEqual(0);
+
+                // Disable carbons and verify error/result handling + no re-enable on reconnect.
+                const failDone = sinon.fake();
+                xp.update(
+                    {
+                        actor,
+                        object: { type: "carbons", enabled: false },
+                    } as never,
+                    failDone,
+                );
+                const [failId] = Array.from(xp.__carbonsRequests.keys());
+                sinon.assert.calledWith(xmlFake, "disable", {
+                    xmlns: "urn:xmpp:carbons:2",
+                });
+                stanza(
+                    parse(
+                        `<iq to="testingham@jabber.net/three" type="error" id="${failId}"><error type="cancel"><service-unavailable xmlns="urn:ietf:params:xml:ns:xmpp-stanzas"/></error></iq>`,
+                    ),
+                );
+                sinon.assert.calledOnce(failDone);
+                expect(String(failDone.getCall(0).args[0])).toContain(
+                    "service-unavailable",
+                );
+
+                // Now succeed disabling carbons.
+                const disableDone = sinon.fake();
+                xp.update(
+                    {
+                        actor,
+                        object: { type: "carbons", enabled: false },
+                    } as never,
+                    disableDone,
+                );
+                const [disableId] = Array.from(xp.__carbonsRequests.keys());
+                stanza(
+                    parse(
+                        `<iq to="testingham@jabber.net/three" type="result" id="${disableId}"/>`,
+                    ),
+                );
+                sinon.assert.calledOnceWithExactly(disableDone, undefined);
+
+                // Reconnect after disabling: must NOT send <enable/>.
+                xmlFake.resetHistory();
+                online({ toString: () => "testingham@jabber.net/four" });
+                const enableCallsAfterDisable = xmlFake
+                    .getCalls()
+                    .filter((c) => c.args[0] === "enable");
+                expect(enableCallsAfterDisable.length).toEqual(0);
                 done();
             });
         });
