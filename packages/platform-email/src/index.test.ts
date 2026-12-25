@@ -295,8 +295,11 @@ describe("email platform", () => {
             { type: "message/rfc822", parameters: { name: "forward.eml" }, childNodes: [plain()] },
         ] }, { "1": "Body", "2": "Notes", "3.1": "Attached", "4.1": "Named wrapper" });
         s.addParts(2, named, { "1": "Only text" });
-        expect((await s.fetchObjects()).map(message => message.content)).toEqual(["Body", "Only text"]);
-        expect(s.fetchedParts()).toHaveLength(2);
+        s.addParts(3, { type: "message/rfc822", parameters: { name: "bounce.eml" }, childNodes: [
+            { type: "multipart/report", childNodes: [plain({ size: 11 }), { type: "message/delivery-status", size: 13 }] },
+        ] }, { "1.1": "Undelivered", "1.2": "Status: 5.1.1" });
+        expect((await s.fetchObjects()).map(message => message.content)).toEqual(["Body", "Only text", "Undelivered\nStatus: 5.1.1"]);
+        expect(s.fetchedParts()).toHaveLength(4);
     });
     it("does not report truncation when a body ends exactly at the transfer limit", async () => {
         const s = setup();
@@ -321,6 +324,9 @@ describe("email platform", () => {
             s.client.fetchOne.mockImplementation(async (uid, query) => Boolean(query.bodyParts) === failing ? false : fetchOne(uid, query));
             await expect(call(done => s.platform.fetch(job("fetch"), done))).rejects.toThrow("email:message-read-failed");
         }
+        const search = s.client.search.getMockImplementation()!;
+        s.client.search.mockImplementation(async query => String(query.uid).includes(":") ? search(query) : false as never);
+        await expect(call(done => s.platform.fetch(job("fetch"), done))).rejects.toThrow("email:message-read-failed");
     });
     it("shares the budget between plain text and HTML", async () => {
         const s = setup();

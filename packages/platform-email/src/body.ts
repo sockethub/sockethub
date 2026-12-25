@@ -83,7 +83,10 @@ export function bodyParts(structure?: MessageStructureObject): BodyPart[] {
         const part = { ...node, part: section };
         if (node.type === "message/rfc822") {
             if (children[0]) pushMessage(children[0], section, isNamed);
-        } else if (isNamed && /^text\/(plain|html)$/.test(node.type))
+        } else if (
+            isNamed &&
+            /^(text\/(plain|html)|message\/delivery-status)$/.test(node.type)
+        )
             named.push(part);
         else if (
             node.type === "text/plain" ||
