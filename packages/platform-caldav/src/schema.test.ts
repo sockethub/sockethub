@@ -96,6 +96,20 @@ describe("CalDAV schema", () => {
             validateObject({ type: "task", name: "Ship", status: "completed" }),
         ).toBeFalse();
         expect(
+            validateResponse({
+                "@context": [],
+                type: "collection",
+                totalItems: 1,
+                items: [
+                    {
+                        type: "task",
+                        name: "Ship",
+                        status: "completed",
+                    },
+                ],
+            }),
+        ).toBeTrue();
+        expect(
             validateObject({ type: "event", name: "Meeting", startTime: "x", alarm: true }),
         ).toBeFalse();
     });
@@ -318,6 +332,34 @@ describe("read-only recurrence fields", () => {
         expect(validateResponse({ ...collection(item), removed: [], truncated: false, syncToken: "t" })).toBeTrue();
         expect(validateResponse(collection({ ...item, recurrenceDateEnds: ["bad"] }))).toBeFalse();
         expect(event.recurrenceDateEnds).toBeUndefined();
+    });
+
+    it("accepts a completed task read without completedTime", () => {
+        const item = parseICalendar(
+            [
+                "BEGIN:VCALENDAR",
+                "BEGIN:VTODO",
+                "UID:done",
+                "SUMMARY:Ship",
+                "STATUS:COMPLETED",
+                "END:VTODO",
+                "END:VCALENDAR",
+                "",
+            ].join("\r\n"),
+            "https://calendar.example/cal/done.ics",
+            '"1"',
+        );
+        expect(item).toMatchObject({ status: "completed", name: "Ship" });
+        expect(item.completedTime).toBeUndefined();
+        expect(validateResponse(collection(item))).toBeTrue();
+        expect(
+            validateResponse({
+                ...collection(item),
+                removed: [],
+                truncated: false,
+                syncToken: "next",
+            }),
+        ).toBeTrue();
     });
 
     it("accepts override text longer than the input limits", () => {

@@ -462,6 +462,61 @@ const STATUSES = {
     event: ["tentative", "confirmed", "cancelled"],
     task: ["needs-action", "in-process", "completed", "cancelled"],
 };
+const RECURRENCE_FREQUENCIES = new Set([
+    "daily",
+    "weekly",
+    "monthly",
+    "yearly",
+]);
+// Conservative enough that a kept address still passes AJV `format: email`.
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function isEmail(value: string): boolean {
+    return value.length <= 1024 && EMAIL.test(value);
+}
+
+function isUri(value: string): boolean {
+    if (value.length > 4096) return false;
+    try {
+        return Boolean(new URL(value));
+    } catch {
+        return false;
+    }
+}
+
+function readablePerson(person: PersonInput): PersonInput | undefined {
+    if (!isEmail(person.email)) return undefined;
+    if (person.name && person.name.length > 1024) {
+        const { name: _name, ...rest } = person;
+        return rest;
+    }
+    return person;
+}
+
+function readableRecurrence(
+    rule: RecurrenceInput,
+): RecurrenceInput | undefined {
+    if (!RECURRENCE_FREQUENCIES.has(rule.frequency)) return undefined;
+    if (
+        rule.interval !== undefined &&
+        (!Number.isInteger(rule.interval) ||
+            rule.interval < 1 ||
+            rule.interval > 999)
+    )
+        return undefined;
+    if (
+        rule.count !== undefined &&
+        (!Number.isInteger(rule.count) || rule.count < 1 || rule.count > 99999)
+    )
+        return undefined;
+    if (rule.count !== undefined && rule.until !== undefined) return undefined;
+    const byMonthDay = rule.byMonthDay?.filter(
+        (day) => Number.isInteger(day) && day !== 0 && day >= -31 && day <= 31,
+    );
+    if (rule.byMonthDay && byMonthDay?.length !== rule.byMonthDay.length)
+        return undefined;
+    return rule;
+}
 
 /**
  * Separate VALARM blocks from the component's own content lines in one
@@ -836,15 +891,22 @@ export function parseICalendar(
     if (created) item.created = created;
     if (lastModified) item.lastModified = lastModified;
     Object.assign(item, componentFields(master, zones));
-    if (first("URL")) item.url = first("URL")?.value;
+    if (first("URL")?.value) item.url = first("URL")?.value;
     addExceptions(item, master, source === "feed" ? [] : sections, zones);
     if (detachedOnly && component === "event" && !item.startTime) {
         item.startTime = zonedDate(detachedOnly, zones);
         if (item.startTime && DATE_ONLY.test(item.startTime))
             item.allDay = true;
     }
-    if (component === "task" && first("COMPLETED"))
-        item.completedTime = parseDate(first("COMPLETED")?.value ?? "");
+    if (component === "task" && first("COMPLETED")) {
+        // RFC 5545 COMPLETED is a UTC date-time. Other forms would fail the
+        // response schema and drop the whole query or sync collection.
+        const completedTime = parseDate(first("COMPLETED")?.value ?? "");
+        if (DATE_TIME_WITH_ZONE.test(completedTime)) {
+            item.completedTime = completedTime;
+            item.status = "completed";
+        }
+    }
     const percentComplete = Number(first("PERCENT-COMPLETE")?.value);
     if (
         component === "task" &&
@@ -854,7 +916,8 @@ export function parseICalendar(
     )
         item.percentComplete = percentComplete;
     const sequence = Number(first("SEQUENCE")?.value);
-    if (Number.isInteger(sequence) && sequence >= 0) item.sequence = sequence;
+    if (Number.isInteger(sequence) && sequence >= 0 && sequence <= 2147483647)
+        item.sequence = sequence;
     const rule = first("RRULE")?.value;
     if (rule) {
         const parts = Object.fromEntries(
@@ -876,7 +939,7 @@ export function parseICalendar(
                 (DATE_ONLY.test(until) || DATE_TIME_WITH_ZONE.test(until))
                     ? until
                     : undefined;
-            item.recurrence = {
+            const recurrence = readableRecurrence({
                 frequency:
                     parts.FREQ.toLowerCase() as RecurrenceInput["frequency"],
                 ...(parts.INTERVAL ? { interval: Number(parts.INTERVAL) } : {}),
@@ -892,7 +955,8 @@ export function parseICalendar(
                 ...(parts.BYMONTHDAY
                     ? { byMonthDay: parts.BYMONTHDAY.split(",").map(Number) }
                     : {}),
-            };
+            });
+            if (recurrence) item.recurrence = recurrence;
         }
     }
     const parsePerson = ({
@@ -914,26 +978,52 @@ export function parseICalendar(
             ...(params.RSVP ? { rsvp: params.RSVP === "TRUE" } : {}),
         };
     };
-    if (first("ORGANIZER"))
-        item.organizer = parsePerson(
-            first("ORGANIZER") as {
-                params: Record<string, string>;
-                value: string;
-            },
+    if (first("ORGANIZER")) {
+        const organizer = readablePerson(
+            parsePerson(
+                first("ORGANIZER") as {
+                    params: Record<string, string>;
+                    value: string;
+                },
+            ),
         );
-    if (values.get("ATTENDEE")?.length)
-        item.attendees = values.get("ATTENDEE")?.map(parsePerson);
-    if (values.get("ATTACH")?.length)
-        item.attachments = values.get("ATTACH")?.map(({ params, value }) => {
-            const binary = params.VALUE === "BINARY";
-            const mediaType = params.FMTTYPE;
-            const filename = params.FILENAME;
-            return {
-                ...(binary ? { data: value } : { url: value }),
-                ...(mediaType ? { mediaType } : {}),
-                ...(filename ? { filename } : {}),
-            };
-        });
+        if (organizer) item.organizer = organizer;
+    }
+    if (values.get("ATTENDEE")?.length) {
+        const attendees = values
+            .get("ATTENDEE")
+            ?.map(parsePerson)
+            .map(readablePerson)
+            .filter((person) => person !== undefined)
+            .slice(0, 1000);
+        if (attendees?.length) item.attendees = attendees;
+    }
+    if (values.get("ATTACH")?.length) {
+        const attachments = values
+            .get("ATTACH")
+            ?.map(({ params, value }) => {
+                const binary = params.VALUE === "BINARY";
+                const mediaType = params.FMTTYPE;
+                const filename = params.FILENAME;
+                return {
+                    ...(binary ? { data: value } : { url: value }),
+                    ...(mediaType && mediaType.length <= 255
+                        ? { mediaType }
+                        : {}),
+                    ...(filename && filename.length <= 1024
+                        ? { filename }
+                        : {}),
+                };
+            })
+            .filter((attachment) =>
+                attachment.data
+                    ? attachment.data.length <= 1048576
+                    : typeof attachment.url === "string" &&
+                      isUri(attachment.url),
+            )
+            .slice(0, 100);
+        if (attachments?.length) item.attachments = attachments;
+    }
     if (alarmBlocks.length) {
         const reminders = alarmBlocks.map((block) => {
             const entries = block
@@ -947,21 +1037,32 @@ export function parseICalendar(
             if (!trigger) return undefined;
             const recipients = entries
                 .filter((entry) => entry.name === "ATTENDEE")
-                .map((entry) => entry.value.replace(/^mailto:/i, ""));
+                .map((entry) => entry.value.replace(/^mailto:/i, ""))
+                .filter(isEmail);
+            const parsedTrigger = DURATION.test(trigger)
+                ? trigger
+                : parseDate(trigger);
+            if (parsedTrigger.length < 2 || parsedTrigger.length > 64)
+                return undefined;
+            if (action === "email" && !recipients.length) return undefined;
             return {
-                trigger: DURATION.test(trigger) ? trigger : parseDate(trigger),
+                trigger: parsedTrigger,
                 ...(action === "email"
                     ? { action: "email" as const }
                     : { action: "display" as const }),
-                ...(value("DESCRIPTION")
+                ...(value("DESCRIPTION") &&
+                unescapeText(value("DESCRIPTION") ?? "").length <= 4096
                     ? { description: unescapeText(value("DESCRIPTION") ?? "") }
                     : {}),
                 ...(recipients.length ? { recipients } : {}),
             };
         });
-        const present = reminders.filter((entry) => entry !== undefined);
+        const present = reminders
+            .filter((entry) => entry !== undefined)
+            .slice(0, 100);
         if (present.length) item.reminders = present;
     }
+    if (item.url && !isUri(item.url)) delete item.url;
     return item;
 }
 

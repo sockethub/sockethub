@@ -67,14 +67,18 @@ function calendarItem(
     etag: unknown,
     zones: RecurrenceZones,
     action: "query" | "sync",
-): CalendarItem {
+): CalendarItem | undefined {
     try {
-        return parseICalendar(
+        const item = parseICalendar(
             data,
             id,
             typeof etag === "string" ? etag : undefined,
             zones,
         );
+        // Response schema requires startTime on events. Feeds already skip
+        // these; returning one here would drop the whole collection.
+        if (item.type === "event" && !item.startTime) return undefined;
+        return item;
     } catch (error) {
         if (action === "sync" && error instanceof RecurrenceLimitError)
             throw new CalDavFailure("caldav:sync-limit-exceeded");
@@ -237,15 +241,14 @@ export class CalDavClient extends DavClient {
                 const itemHref = davHref(item.href);
                 const data = props["calendar-data"];
                 if (!itemHref || typeof data !== "string") continue;
-                items.push(
-                    calendarItem(
-                        data,
-                        new URL(itemHref, calendar.id).href,
-                        props.getetag,
-                        zones,
-                        "query",
-                    ),
+                const parsed = calendarItem(
+                    data,
+                    new URL(itemHref, calendar.id).href,
+                    props.getetag,
+                    zones,
+                    "query",
                 );
+                if (parsed) items.push(parsed);
             }
         }
         return items;
@@ -283,7 +286,8 @@ export class CalDavClient extends DavClient {
                         zones,
                         "sync",
                     ),
-                ),
+                )
+                .filter((item) => item !== undefined),
         };
     }
 
