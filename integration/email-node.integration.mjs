@@ -43,11 +43,11 @@ const ca = readFileSync(certPath);
 const tls = { key: readFileSync(keyPath), cert: ca };
 const sockets = new Set();
 const imapSockets = new Set();
-const sources = [
-    Buffer.from(
-        "From: Friend Example <friend@example.com>\r\nTo: me@example.com\r\nSubject: Real IMAP\r\nReferences: <root@example.com> <parent@example.com>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=mailtest\r\n\r\n--mailtest\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHello over TLS\r\n--mailtest\r\nContent-Type: application/pdf; name=report.pdf\r\nContent-Disposition: attachment; filename=report.pdf\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQ=\r\n--mailtest--\r\n",
-    ),
-];
+const bodyText = "Invoice due Friday ✓";
+// The encoded attachment alone is larger than the 256 KiB body limit.
+const pdfSize = 280000;
+const messages = [bodyText];
+const fetchedSections = [];
 const submissions = [];
 const events = new EventEmitter();
 const commandTimeout = AbortSignal.timeout(15000);
@@ -91,33 +91,43 @@ const imap = serve(
             socket.write(`* ${command} (\\HasNoChildren) "/" "INBOX"\r\n`);
         else if (command === "SELECT" || command === "EXAMINE") {
             socket.write(
-                `* FLAGS (\\Seen)\r\n* ${sources.length} EXISTS\r\n* OK [UIDVALIDITY 7]\r\n* OK [UIDNEXT ${sources.length + 1}]\r\n`,
+                `* FLAGS (\\Seen)\r\n* ${messages.length} EXISTS\r\n* OK [UIDVALIDITY 7]\r\n* OK [UIDNEXT ${messages.length + 1}]\r\n`,
             );
             socket.write(`${tag} OK [READ-ONLY] selected\r\n`);
             return;
         } else if (command === "STATUS") {
             socket.write(
-                `* STATUS "INBOX" (UIDNEXT ${sources.length + 1} UIDVALIDITY 7)\r\n`,
+                `* STATUS "INBOX" (UIDNEXT ${messages.length + 1} UIDVALIDITY 7)\r\n`,
             );
         } else if (command === "UID" && rest.startsWith("SEARCH")) {
             const range = /UID (\d+)(?::(\d+))?/.exec(rest);
             const start = Number(range?.[1] ?? 1);
-            const end = Number(range?.[2] ?? range?.[1] ?? sources.length);
+            const end = Number(range?.[2] ?? range?.[1] ?? messages.length);
             socket.write(
-                `* SEARCH ${sources
+                `* SEARCH ${messages
                     .map((_, index) => index + 1)
                     .filter((uid) => uid >= start && uid <= end)
                     .join(" ")}\r\n`,
             );
         } else if (command === "UID" && rest.startsWith("FETCH")) {
             const uid = Number(/^FETCH (\d+)/.exec(rest)?.[1]);
-            const source = sources[uid - 1];
-            if (source) {
-                if (/BODY(?:\.PEEK)?\[\]/.test(rest)) {
-                    socket.write(
-                        `* ${uid} FETCH (UID ${uid} BODY[]<0> {${source.length}}\r\n`,
+            const text = messages[uid - 1];
+            if (text) {
+                const content = Buffer.from(text);
+                const section = /BODY\.PEEK\[([\d.]*)\]<(\d+)\.(\d+)>/.exec(
+                    rest,
+                );
+                if (section) {
+                    const [, part, start, length] = section;
+                    fetchedSections.push(part);
+                    const data = content.subarray(
+                        Number(start),
+                        Number(start) + Number(length),
                     );
-                    socket.write(source);
+                    socket.write(
+                        `* ${uid} FETCH (UID ${uid} BODY[${part}]<${start}> {${data.length}}\r\n`,
+                    );
+                    socket.write(data);
                     socket.write(")\r\n");
                 } else {
                     const person =
@@ -125,10 +135,9 @@ const imap = serve(
                     const headers = Buffer.from(
                         "References: <root@example.com> <parent@example.com>\r\n\r\n",
                     );
-                    const structure =
-                        '(("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL "7BIT" 16 1)("APPLICATION" "PDF" ("NAME" "report.pdf") NIL NIL "BASE64" 12 NIL ("ATTACHMENT" ("FILENAME" "report.pdf"))) "MIXED" ("BOUNDARY" "mailtest"))';
+                    const structure = `(("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL "8BIT" ${content.length} 1)("APPLICATION" "PDF" ("NAME" "report.pdf") NIL NIL "BASE64" ${pdfSize} NIL ("ATTACHMENT" ("FILENAME" "report.pdf"))) "MIXED" ("BOUNDARY" "mailtest"))`;
                     socket.write(
-                        `* ${uid} FETCH (UID ${uid} RFC822.SIZE ${source.length} ENVELOPE ("Tue, 3 Nov 2026 12:00:00 +0000" "Real IMAP" ${person} ${person} ${person} ((NIL NIL "me" "example.com")) NIL NIL NIL "<${uid}@example.com>") BODYSTRUCTURE ${structure} BODY[HEADER.FIELDS (REFERENCES)] {${headers.length}}\r\n`,
+                        `* ${uid} FETCH (UID ${uid} ENVELOPE ("Tue, 3 Nov 2026 12:00:00 +0000" "Real IMAP" ${person} ${person} ${person} ((NIL NIL "me" "example.com")) NIL NIL NIL "<${uid}@example.com>") BODYSTRUCTURE ${structure} BODY[HEADER.FIELDS (REFERENCES)] {${headers.length}}\r\n`,
                     );
                     socket.write(headers);
                     socket.write(")\r\n");
@@ -239,7 +248,9 @@ try {
         platform.fetch(job("fetch", { from: ["friend@example.com"] }), done),
     );
     assert.equal(fetched.items.length, 1);
-    assert.match(fetched.items[0].object.content, /Hello over TLS/);
+    assert.equal(fetched.items[0].object.content, bodyText);
+    assert.equal(fetched.items[0].object.bodyOmitted, false);
+    assert.equal(fetched.items[0].object.bodyTruncated, false);
     assert.equal(fetched.cursors.INBOX.uidValidity, "7");
     assert.deepEqual(fetched.items[0].object.references, [
         "<root@example.com>",
@@ -254,11 +265,13 @@ try {
     );
     if (!idleTags.size) await once(events, "idle", { signal: commandTimeout });
     const incoming = once(output, "post", { signal: commandTimeout });
-    sources.push(sources[0]);
+    messages.push("Second message");
     for (const socket of imapSockets)
         if (!socket.destroyed) socket.write("* 2 EXISTS\r\n");
     const [received] = await incoming;
     assert.equal(received.object.uid, 2);
+    assert.equal(received.object.content, "Second message");
+    assert.deepEqual(fetchedSections, ["1", "1"]);
     await call((done) => platform.unwatch(job("unwatch"), done));
     const sent = await call((done) =>
         platform.send(

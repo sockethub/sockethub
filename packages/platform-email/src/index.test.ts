@@ -1,7 +1,7 @@
 import { describe, expect, it, mock } from "bun:test";
 import { EventEmitter, once } from "node:events";
 import type { ActivityStream, PlatformCallback, PlatformSession } from "@sockethub/schemas";
-import type { FetchMessageObject, ImapFlow, ImapFlowOptions, SearchObject } from "imapflow";
+import type { FetchMessageObject, FetchQueryObject, ImapFlow, ImapFlowOptions, MessageStructureObject, SearchObject } from "imapflow";
 import type { Transporter } from "nodemailer";
 import type SMTPTransport from "nodemailer/lib/smtp-transport/index.js";
 import Email, { attachmentMetadata, matchesAddresses } from "./index.js";
@@ -42,7 +42,16 @@ function setup() {
             const [start, end] = String(query.uid).split(":").map(Number);
             return [...messages.keys()].filter(uid => uid >= start && uid <= end);
         }),
-        fetchOne: mock(async (uid: number) => messages.get(uid) ?? false),
+        fetchOne: mock(async (uid: number, query: FetchQueryObject) => {
+            const message = messages.get(uid);
+            if (!message || !query.bodyParts) return message ?? false;
+            const bodyParts = new Map<string, Buffer>();
+            for (const { key, start, maxLength } of query.bodyParts as { key: string; start: number; maxLength: number }[]) {
+                const data = message.bodyParts?.get(key);
+                if (data) bodyParts.set(key, data.subarray(start, start + maxLength));
+            }
+            return { uid, bodyParts };
+        }),
         status: mock(async (folder: string) => ({ ...mailboxes.get(folder) })),
     });
     const sendMail = mock(async (_options: unknown) => ({ messageId: "<sent@example.com>", accepted: ["friend@example.com"], rejected: ["bad@example.com"] }));
@@ -60,12 +69,24 @@ function setup() {
         smtp: options => { smtpOptions = options; return transport as unknown as Transporter<SMTPTransport.SentMessageInfo>; },
     });
     function add(uid: number, from = "friend@example.com", to = actor.id, content = "Hello") {
-        const source = Buffer.from(`From: ${from}\r\nTo: ${to}\r\nSubject: Test\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${content}`);
-        messages.set(uid, { uid, size: source.length, source,
+        const body = Buffer.from(content);
+        messages.set(uid, { uid,
+            bodyStructure: { type: "text/plain", parameters: { charset: "utf-8" }, size: body.length },
+            bodyParts: new Map([["1", body]]),
             envelope: { from: [{ address: from }], to: [{ address: to }], subject: "Test", messageId: `<${uid}@example.com>` } });
         client.mailbox.uidNext = uid + 1;
     }
-    return { platform, client, messages, mailboxes, transport, sent, output, add, get imapOptions() { return imapOptions; }, get smtpOptions() { return smtpOptions; } };
+    function addParts(uid: number, bodyStructure: MessageStructureObject, parts: Record<string, string | Buffer>) {
+        add(uid);
+        Object.assign(messages.get(uid)!, { bodyStructure, bodyParts: new Map(Object.entries(parts).map(([key, data]) => [key, Buffer.from(data as string)])) });
+    }
+    const fetchedParts = () => client.fetchOne.mock.calls.flatMap(([, query]) => (query.bodyParts ?? []) as { key: string; start: number; maxLength: number }[]);
+    async function fetchObjects() {
+        await call(done => platform.connect(job("connect"), credentials, done));
+        const result = await call(done => platform.fetch(job("fetch"), done)) as ActivityStream & { items: ActivityStream[] };
+        return result.items.map(item => item.object as Record<string, unknown>);
+    }
+    return { platform, client, messages, mailboxes, transport, sent, output, add, addParts, fetchedParts, fetchObjects, get imapOptions() { return imapOptions; }, get smtpOptions() { return smtpOptions; } };
 }
 
 describe("email platform", () => {
@@ -97,24 +118,22 @@ describe("email platform", () => {
         s.add(1);
         const message = s.messages.get(1)!;
         message.envelope!.from![0].name = "Friend Example";
-        message.source = Buffer.concat([Buffer.from("References: <root@example.com>\r\n <parent@example.com>\r\n"), message.source!]);
-        message.size = message.source.length;
+        message.headers = Buffer.from("References: <root@example.com>\r\n <parent@example.com>\r\n\r\n");
         const result = await call(done => s.platform.fetch(job("fetch"), done)) as ActivityStream & { items: ActivityStream[] };
         expect(result.items[0].object?.references).toEqual(["<root@example.com>", "<parent@example.com>"]);
         expect(result.items[0].actor.name).toBe("Friend Example");
     });
-    it("preserves reference and attachment metadata when the body is omitted", async () => {
+    it("preserves reference and attachment metadata when no body can be returned", async () => {
         const s = setup();
         await call(done => s.platform.connect(job("connect"), credentials, done));
         s.add(1);
         const message = s.messages.get(1)!;
-        message.size = 300000;
         message.headers = Buffer.from("References: <root@example.com>\r\n\r\n");
         message.bodyStructure = { type: "application/pdf", disposition: "attachment", dispositionParameters: { filename: "report.pdf" } };
         const result = await call(done => s.platform.fetch(job("fetch"), done)) as ActivityStream & { items: ActivityStream[] };
-        expect(result.items[0].object).toMatchObject({ bodyOmitted: true, content: "", references: ["<root@example.com>"], attachments: [{ filename: "report.pdf", contentType: "application/pdf" }] });
+        expect(result.items[0].object).toMatchObject({ bodyOmitted: true, bodyTruncated: false, content: "", references: ["<root@example.com>"], attachments: [{ filename: "report.pdf", contentType: "application/pdf" }] });
         expect(s.client.fetchOne).toHaveBeenCalledTimes(1);
-        expect(s.client.fetchOne).toHaveBeenCalledWith(1, { envelope: true, size: true, bodyStructure: true, headers: ["references"] }, { uid: true });
+        expect(s.client.fetchOne).toHaveBeenCalledWith(1, { envelope: true, bodyStructure: true, headers: ["references"] }, { uid: true });
     });
     it("uses the ActivityStreams actor name when sending", async () => {
         const s = setup();
@@ -199,12 +218,111 @@ describe("email platform", () => {
         s.client.getMailboxLock.mockImplementation(async () => ({ release: mock(() => {}) }));
         await expect(call(done => s.platform.fetch(job("fetch", { cursors: { INBOX: { uidValidity: "7", uid: 0 } } }), done))).rejects.toThrow("email:cursor-invalid");
     });
-    it("returns oversized messages as metadata without transferring their body", async () => {
-        const s = setup(); await call(done => s.platform.connect(job("connect"), credentials, done));
-        s.add(1); s.messages.get(1)!.size = 300000;
-        const result = await call(done => s.platform.fetch(job("fetch"), done)) as ActivityStream & { items: ActivityStream[] };
-        expect(result.items[0].object?.bodyOmitted).toBeTrue();
-        expect(s.client.fetchOne).toHaveBeenCalledTimes(1);
+    const pdf = { type: "application/pdf", encoding: "base64", size: 280000, disposition: "attachment", dispositionParameters: { filename: "invoice.pdf" } };
+    const plain = (extra = {}) => ({ type: "text/plain", parameters: { charset: "utf-8" }, ...extra });
+    const html = (extra = {}) => ({ type: "text/html", parameters: { charset: "utf-8" }, ...extra });
+    it("returns a short body without fetching its large attachment, on fetch and watch", async () => {
+        const s = setup();
+        const structure = { type: "multipart/mixed", childNodes: [plain({ size: 18 }), pdf] };
+        s.addParts(1, structure, { "1": "Invoice due Friday" });
+        const [message] = await s.fetchObjects();
+        const expected = { content: "Invoice due Friday", bodyOmitted: false, bodyTruncated: false, attachments: [{ filename: "invoice.pdf", contentType: "application/pdf" }] };
+        expect(message).toMatchObject(expected);
+        await call(done => s.platform.watch(job("watch"), done));
+        const incoming = once(s.output, "post");
+        s.addParts(2, structure, { "1": "Invoice due Friday" });
+        s.client.emit("exists");
+        expect((await incoming)[0].object).toMatchObject(expected);
+        expect(s.fetchedParts().map(({ key }) => key)).toEqual(["1", "1"]);
+    });
+    it("returns HTML-only mail without fetching embedded images", async () => {
+        const s = setup();
+        s.addParts(1, { type: "multipart/related", childNodes: [html({ encoding: "quoted-printable", size: 30 }), { type: "image/png", encoding: "base64", size: 900000, id: "<logo>", disposition: "inline" }] },
+            { "1": "<p>caf=C3=A9</p><img src=3D\"cid:logo\">" });
+        const [message] = await s.fetchObjects();
+        expect(message).toMatchObject({ content: "", html: "<p>café</p><img src=\"cid:logo\">", bodyOmitted: false, bodyTruncated: false });
+        expect(s.fetchedParts().map(({ key }) => key)).toEqual(["1"]);
+    });
+    it("reads nested alternatives and forwarded messages but not text attachments", async () => {
+        const s = setup();
+        s.addParts(1, { type: "multipart/mixed", childNodes: [
+            { type: "multipart/alternative", childNodes: [
+                plain({ encoding: "base64" }),
+                { type: "multipart/related", childNodes: [html({ parameters: { charset: "iso-8859-1" } }), { type: "image/png", size: 900000 }] },
+            ] },
+            plain({ disposition: "attachment", dispositionParameters: { filename: "log.txt" } }),
+            { type: "message/rfc822", childNodes: [plain()] },
+            { type: "message/rfc822", childNodes: [{ type: "multipart/mixed", childNodes: [plain(), pdf] }] },
+        ] }, { "1.1": Buffer.from("Plain ✓").toString("base64"), "1.2.1": Buffer.from("<b>é</b>", "latin1"), "3.1": "Forwarded", "4.1": "Nested" });
+        const [message] = await s.fetchObjects();
+        expect(message).toMatchObject({ content: "Plain ✓\nForwarded\nNested", html: "<b>é</b>", bodyTruncated: false });
+        expect(s.fetchedParts().map(({ key }) => key)).toEqual(["1.1", "3.1", "4.1", "1.2.1"]);
+    });
+    it("truncates an oversized body at a character boundary for every transfer encoding", async () => {
+        const text = `a${"é✓😀".repeat(60000)}`;
+        const encoded = {
+            "8bit": text,
+            base64: Buffer.from(text).toString("base64").replace(/.{76}/g, "$&\r\n"),
+            "quoted-printable": Buffer.from(text).toString("hex").replace(/../g, "=$&").toUpperCase().replace(/.{75}/g, "$&=\r\n"),
+        };
+        for (const [encoding, source] of Object.entries(encoded)) {
+            const s = setup();
+            s.addParts(1, plain({ encoding, size: source.length }), { "1": source });
+            const [message] = await s.fetchObjects();
+            const content = message.content as string;
+            expect(message).toMatchObject({ bodyOmitted: false, bodyTruncated: true });
+            expect(text.startsWith(content)).toBeTrue();
+            const size = Buffer.byteLength(content);
+            expect(size).toBeLessThanOrEqual(256 * 1024);
+            expect(size).toBeGreaterThan(256 * 1024 - 4);
+            expect(s.fetchedParts().every(({ maxLength }) => maxLength <= 256 * 1024)).toBeTrue();
+        }
+    });
+    it("returns a body that fits the budget only after decoding", async () => {
+        const s = setup();
+        const text = "é".repeat(120000);
+        const source = "=C3=A9".repeat(120000);
+        s.addParts(1, plain({ encoding: "quoted-printable", size: source.length }), { "1": source });
+        const [message] = await s.fetchObjects();
+        expect(message.content).toBe(text);
+        expect(message.bodyTruncated).toBeFalse();
+    });
+    it("shares the budget between plain text and HTML", async () => {
+        const s = setup();
+        s.addParts(1, { type: "multipart/alternative", childNodes: [plain(), html()] }, { "1": "a".repeat(200 * 1024), "2": "b".repeat(200 * 1024) });
+        const [message] = await s.fetchObjects();
+        expect(message.content).toHaveLength(200 * 1024);
+        expect(message.html).toHaveLength(56 * 1024);
+        expect(message.bodyTruncated).toBeTrue();
+    });
+    it("stops transferring when the encoded data yields no text", async () => {
+        const s = setup();
+        s.addParts(1, plain({ encoding: "base64" }), { "1": "\r\n".repeat(1024 * 1024) });
+        const [message] = await s.fetchObjects();
+        expect(message.bodyOmitted).toBeTrue();
+        expect(s.fetchedParts()).toHaveLength(4);
+    });
+    it("distinguishes an empty body from one the server does not return", async () => {
+        const s = setup();
+        s.addParts(1, plain({ size: 0 }), {});
+        s.addParts(2, plain({ size: 5 }), {});
+        expect((await s.fetchObjects()).map(message => message.bodyOmitted)).toEqual([false, true]);
+    });
+    it("bounds a batch by text size and always makes progress", async () => {
+        const s = setup();
+        const large = "a".repeat(600 * 1024);
+        s.addParts(1, plain({ size: large.length }), { "1": large });
+        s.addParts(2, plain({ size: large.length }), { "1": large });
+        s.mailboxes.get("Orders")!.uidNext = 3;
+        await call(done => s.platform.connect(job("connect"), credentials, done));
+        let cursors: Record<string, { uid: number }> | undefined;
+        const seen: unknown[] = [];
+        for (let page = 0; page < 4; page++) {
+            const result = await call(done => s.platform.fetch(job("fetch", { folders: ["INBOX", "Orders"], ...(cursors ? { cursors } : {}) }), done)) as ActivityStream & { items: ActivityStream[]; cursors: Record<string, { uid: number }>; hasMore: boolean };
+            cursors = result.cursors;
+            seen.push([result.items.map(item => `${item.object?.folder}:${item.object?.uid}`), result.hasMore]);
+        }
+        expect(seen).toEqual([[["INBOX:1"], true], [["INBOX:2"], true], [["Orders:1"], true], [["Orders:2"], false]]);
     });
     it("watches only new matching messages, restores the watched folder, and stops on unwatch", async () => {
         const s = setup(); await call(done => s.platform.connect(job("connect"), credentials, done));

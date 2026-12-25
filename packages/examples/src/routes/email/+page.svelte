@@ -20,6 +20,7 @@ type Mail = {
     content?: string;
     folder?: string;
     bodyOmitted?: boolean;
+    bodyTruncated?: boolean;
     from?: { address?: string; name?: string }[];
     attachments?: { filename?: string; contentType: string }[];
     to?: { address?: string }[];
@@ -343,7 +344,7 @@ onMount(() => {
                         {/each}
                     </ul>
                 {/if}
-                {#if message.bodyOmitted}<p class="text-sm">Body omitted because this message exceeds the size limit.</p>{:else}<pre class="font-sans whitespace-pre-wrap break-words text-sm text-zinc-700">{message.content || "(No plain-text body)"}</pre>{/if}
+                {#if message.bodyOmitted}<p class="text-sm">This message has no readable text.</p>{:else}<pre class="font-sans whitespace-pre-wrap break-words text-sm text-zinc-700">{message.content || "(No plain-text body)"}</pre>{#if message.bodyTruncated}<p class="text-sm">Message shortened because it exceeds the size limit.</p>{/if}{/if}
             </article>
         {/each}
     </Step>

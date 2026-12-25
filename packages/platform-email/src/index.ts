@@ -17,6 +17,12 @@ import {
 import { simpleParser } from "mailparser";
 import { createTransport, type Transporter } from "nodemailer";
 import type SMTPTransport from "nodemailer/lib/smtp-transport/index.js";
+import {
+    bodyParts,
+    MAX_CHUNK_BYTES,
+    readBody,
+    transferEstimate,
+} from "./body.js";
 import { mailHost } from "./net.js";
 import { PlatformEmailSchema } from "./schema.js";
 import type {
@@ -41,7 +47,6 @@ export type {
 } from "./types.js";
 
 const CONTEXT = buildCanonicalContext(PlatformEmailSchema.contextUrl);
-const MAX_MESSAGE_BYTES = 256 * 1024;
 const MAX_BATCH_BYTES = 512 * 1024;
 const SCAN_WINDOW = 500;
 
@@ -227,8 +232,8 @@ export default class Email implements PersistentPlatformInterface {
                 },
                 logger: false,
                 disableCompression: true,
-                maxLiteralSize: MAX_MESSAGE_BYTES + 1,
-                maxResponseSize: MAX_MESSAGE_BYTES * 2,
+                maxLiteralSize: MAX_CHUNK_BYTES + 1,
+                maxResponseSize: MAX_CHUNK_BYTES * 2,
                 maxIdleTime: 5 * 60_000,
                 connectionTimeout: this.config.connectTimeoutMs,
                 greetingTimeout: this.config.connectTimeoutMs,
@@ -384,7 +389,6 @@ export default class Email implements PersistentPlatformInterface {
                 uid,
                 {
                     envelope: true,
-                    size: true,
                     bodyStructure: true,
                     headers: ["references"],
                 },
@@ -398,29 +402,30 @@ export default class Email implements PersistentPlatformInterface {
                 cursor.uid = uid;
                 continue;
             }
-            const oversized =
-                (metadata.size ?? MAX_MESSAGE_BYTES + 1) > MAX_MESSAGE_BYTES;
-            if (!oversized && bytes + (metadata.size ?? 0) > byteLimit) break;
-            let source = metadata.headers;
-            if (!oversized) {
-                const message = await client.fetchOne(
-                    uid,
-                    { source: { start: 0, maxLength: MAX_MESSAGE_BYTES + 1 } },
-                    { uid: true },
-                );
-                if (!message || !message.source)
-                    throw new Error("email:message-disappeared; retry fetch");
-                if (message.source.length > MAX_MESSAGE_BYTES)
-                    throw new Error("email:message-too-large");
-                bytes += message.source.length;
-                source = message.source;
-            }
-            const parsed = source
-                ? await simpleParser(source, {
-                      skipHtmlToText: true,
-                      skipTextToHtml: true,
-                      skipImageLinks: true,
-                  })
+            const parts = bodyParts(metadata.bodyStructure);
+            // One body may need more than a whole batch allows, so the first
+            // message of a batch is always read; otherwise it never would be.
+            const used = MAX_BATCH_BYTES - byteLimit + bytes;
+            if (used > 0 && used + transferEstimate(parts) > MAX_BATCH_BYTES)
+                break;
+            const body = await readBody(
+                parts,
+                async (key, start, maxLength) => {
+                    const message = await client.fetchOne(
+                        uid,
+                        { bodyParts: [{ key, start, maxLength }] },
+                        { uid: true },
+                    );
+                    if (!message)
+                        throw new Error(
+                            "email:message-disappeared; retry fetch",
+                        );
+                    return message.bodyParts?.get(key) || undefined;
+                },
+            );
+            bytes += body.bytes;
+            const parsed = metadata.headers
+                ? await simpleParser(metadata.headers)
                 : undefined;
             const references = parsed?.references;
             const envelope = metadata.envelope;
@@ -456,9 +461,10 @@ export default class Email implements PersistentPlatformInterface {
                     // Calling toISOString() on it throws, and this runs before
                     // the cursor moves, so one bad header stalled the mailbox.
                     published: publishedAt(envelope.date),
-                    content: oversized ? "" : (parsed?.text ?? ""),
-                    html: oversized ? undefined : parsed?.html || undefined,
-                    bodyOmitted: oversized,
+                    content: body.content,
+                    html: body.html,
+                    bodyOmitted: body.bodyOmitted,
+                    bodyTruncated: body.bodyTruncated,
                 },
             });
             cursor.uid = uid;
