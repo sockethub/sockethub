@@ -35,6 +35,8 @@ export type BodyPart = MessageStructureObject & { part: string };
 export function bodyParts(structure?: MessageStructureObject): BodyPart[] {
     const plain: BodyPart[] = [];
     const html: BodyPart[] = [];
+    // Named parts are listed as attachments, but some mail names its only body.
+    const named: BodyPart[] = [];
     const pending: { node: MessageStructureObject; section: string }[] = [];
     const join = (section: string, index: number) =>
         section ? `${section}.${index}` : `${index}`;
@@ -53,6 +55,7 @@ export function bodyParts(structure?: MessageStructureObject): BodyPart[] {
         const next = pending.pop();
         if (!next) continue;
         const { node, section } = next;
+        if (node.disposition && node.disposition !== "inline") continue;
         const children = node.childNodes ?? [];
         if (node.type.startsWith("multipart/")) {
             for (let index = children.length; index > 0; index--)
@@ -62,17 +65,26 @@ export function bodyParts(structure?: MessageStructureObject): BodyPart[] {
                 });
             continue;
         }
-        if (node.disposition && node.disposition !== "inline") continue;
         const part = { ...node, part: section };
         if (node.type === "message/rfc822") {
             if (children[0]) pushMessage(children[0], section);
         } else if (
+            /^text\/(plain|html)$/.test(node.type) &&
+            (node.parameters?.name || node.dispositionParameters?.filename)
+        )
+            named.push(part);
+        else if (
             node.type === "text/plain" ||
             node.type === "message/delivery-status"
         )
             plain.push(part);
         else if (node.type === "text/html") html.push(part);
     }
+    if (!plain.length && !html.length)
+        return named.sort(
+            (a, b) =>
+                Number(a.type === "text/html") - Number(b.type === "text/html"),
+        );
     return [...plain, ...html];
 }
 
@@ -117,7 +129,7 @@ async function decode(
     );
     const text = (isHtml ? parsed.html : parsed.text) || "";
     // The last character of a cut range may be incomplete.
-    return complete ? text : text.replace(/[�\uD800-\uDBFF]+$/, "");
+    return complete ? text : text.replace(/[\uFFFD\uD800-\uDBFF]$/, "");
 }
 
 /** Read a message's text within the transfer and decoded-size budgets. */
@@ -151,7 +163,11 @@ export async function readBody(
             }
             bytes += chunk.length;
             raw = Buffer.concat([raw, chunk]);
-            complete = chunk.length < length;
+            // A short read is the end. The declared size is only trusted when the
+            // transfer limit rules out another read to check.
+            complete =
+                chunk.length < length ||
+                (bytes >= MAX_TRANSFER_BYTES && raw.length === part.size);
             text = await decode(part, raw, complete);
             if (Buffer.byteLength(text) > remaining) break;
         }

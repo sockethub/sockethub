@@ -287,6 +287,37 @@ describe("email platform", () => {
         expect(message.content).toBe(text);
         expect(message.bodyTruncated).toBeFalse();
     });
+    it("keeps text inside attached containers and named files out of the body", async () => {
+        const s = setup();
+        const named = plain({ size: 9, parameters: { charset: "utf-8", name: "notes.txt" } });
+        s.addParts(1, { type: "multipart/mixed", childNodes: [
+            plain({ size: 4 }), named, { type: "multipart/alternative", disposition: "attachment", childNodes: [plain()] },
+        ] }, { "1": "Body", "2": "Notes", "3.1": "Attached" });
+        s.addParts(2, named, { "1": "Only text" });
+        expect((await s.fetchObjects()).map(message => message.content)).toEqual(["Body", "Only text"]);
+        expect(s.fetchedParts()).toHaveLength(2);
+    });
+    it("does not report truncation when a body ends exactly at the transfer limit", async () => {
+        const s = setup();
+        const source = "a=\r\n".repeat(256 * 1024);
+        s.addParts(1, plain({ encoding: "quoted-printable", size: source.length }), { "1": source });
+        const [message] = await s.fetchObjects();
+        expect(message.content).toHaveLength(256 * 1024);
+        expect(message.bodyTruncated).toBeFalse();
+    });
+    it("skips a message deleted before its body is read, but not a closed mailbox", async () => {
+        const s = setup();
+        s.add(1); s.add(2);
+        const fetchOne = s.client.fetchOne.getMockImplementation()!;
+        s.client.fetchOne.mockImplementation(async (uid, query) => uid === 1 && query.bodyParts ? false : fetchOne(uid, query));
+        expect((await s.fetchObjects()).map(message => message.uid)).toEqual([2]);
+        s.client.fetchOne.mockImplementation(async (uid, query) => {
+            if (!query.bodyParts) return fetchOne(uid, query);
+            Object.assign(s.client, { mailbox: false });
+            return false;
+        });
+        await expect(call(done => s.platform.fetch(job("fetch"), done))).rejects.toThrow("email:mailbox-not-selected");
+    });
     it("shares the budget between plain text and HTML", async () => {
         const s = setup();
         s.addParts(1, { type: "multipart/alternative", childNodes: [plain(), html()] }, { "1": "a".repeat(200 * 1024), "2": "b".repeat(200 * 1024) });

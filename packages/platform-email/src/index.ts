@@ -408,22 +408,31 @@ export default class Email implements PersistentPlatformInterface {
             const used = MAX_BATCH_BYTES - byteLimit + bytes;
             if (used > 0 && used + transferEstimate(parts) > MAX_BATCH_BYTES)
                 break;
+            let disappeared = false;
             const body = await readBody(
                 parts,
                 async (key, start, maxLength) => {
+                    if (disappeared) return undefined;
                     const message = await client.fetchOne(
                         uid,
                         { bodyParts: [{ key, start, maxLength }] },
                         { uid: true },
                     );
-                    if (!message)
-                        throw new Error(
-                            "email:message-disappeared; retry fetch",
-                        );
-                    return message.bodyParts?.get(key) || undefined;
+                    if (message)
+                        return message.bodyParts?.get(key) || undefined;
+                    // imapflow also returns nothing if the mailbox was closed.
+                    if (!client.usable || !client.mailbox)
+                        throw new Error("email:mailbox-not-selected");
+                    disappeared = true;
+                    return undefined;
                 },
             );
             bytes += body.bytes;
+            if (disappeared) {
+                // Deleted since its metadata was read; keep the other messages.
+                cursor.uid = uid;
+                continue;
+            }
             const parsed = metadata.headers
                 ? await simpleParser(metadata.headers)
                 : undefined;

@@ -148,7 +148,9 @@ decoded text, shared by `content` and `html` with plain text first. A longer bod
 is cut at a character boundary and marked `bodyTruncated: true`; cut HTML can end
 inside a tag, and `html` is absent if plain text used the whole limit.
 `bodyOmitted: true` means no text could be returned, for example when a message
-holds only an attachment.
+holds only an attachment. If the server does not return a text part it listed,
+the message is still delivered, with `bodyTruncated` or `bodyOmitted` set. Named
+text parts count as attachments unless the message has no other text.
 
 A request examines up to 500 UID positions per folder and transfers about 512 KiB
 of encoded text across the batch. A single message can take up to 1 MiB, and is
