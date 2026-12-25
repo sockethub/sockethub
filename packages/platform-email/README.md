@@ -140,12 +140,23 @@ as untrusted when rendering it.
 named inline parts and nested attachments. An attachment without a filename is
 still listed with its media type. Filenames and References are fetched separately
 from the body, so they remain available when `bodyOmitted` is true. Attachment
-contents are never returned.
+contents are never downloaded or returned.
 
-A request examines up to 500 UID positions per folder and transfers up to 512 KiB
-of source message data across the batch. A page can therefore be empty while
-`hasMore` remains true; continue using its cursors. Messages larger than 256 KiB
-are returned as metadata with `bodyOmitted: true`. Attachment contents are not returned.
+Sockethub downloads only a message's text parts, so attachments and embedded
+images do not count towards any limit. Each message returns up to 256 KiB of
+decoded text, shared by `content` and `html` with plain text first. A longer body
+is cut at a character boundary and marked `bodyTruncated: true`; cut HTML can end
+inside a tag, and `html` is absent if plain text used the whole limit.
+`bodyOmitted: true` means no text could be returned, for example when a message
+holds only an attachment. If the server does not return a text part it listed,
+the message is still delivered, with `bodyTruncated` or `bodyOmitted` set. Text
+that has a filename, or sits inside a named part, counts as an attachment unless
+the message has no other text.
+
+A request examines up to 500 UID positions per folder and transfers about 512 KiB
+of encoded text across the batch. A single message can take up to 1 MiB, and is
+then returned on its own page. A page can also be empty while `hasMore` remains
+true; continue using its cursors.
 
 The cursor combines UIDVALIDITY and the last scanned UID. Keep it tied to the
 same mail server, account, and folder: UIDVALIDITY values can overlap across
@@ -156,7 +167,9 @@ cursor storage and duplicate handling. Reset cursors when changing filters.
 
 If IMAP search fails, the acknowledgement is `email:search-failed; retry fetch`
 and that folder's cursor stays put. A failed search is not an empty window: an
-empty window advances the cursor across those UIDs. A `Date` header that is not
+empty window advances the cursor across those UIDs. Likewise, a message that
+exists but cannot be read fails with `email:message-read-failed; retry fetch`,
+while one deleted during the request is skipped. A `Date` header that is not
 a date leaves `published` unset. The rest of that message, and the page, still
 return.
 

@@ -17,6 +17,12 @@ import {
 import { simpleParser } from "mailparser";
 import { createTransport, type Transporter } from "nodemailer";
 import type SMTPTransport from "nodemailer/lib/smtp-transport/index.js";
+import {
+    bodyParts,
+    MAX_CHUNK_BYTES,
+    readBody,
+    transferEstimate,
+} from "./body.js";
 import { mailHost } from "./net.js";
 import { PlatformEmailSchema } from "./schema.js";
 import type {
@@ -41,7 +47,6 @@ export type {
 } from "./types.js";
 
 const CONTEXT = buildCanonicalContext(PlatformEmailSchema.contextUrl);
-const MAX_MESSAGE_BYTES = 256 * 1024;
 const MAX_BATCH_BYTES = 512 * 1024;
 const SCAN_WINDOW = 500;
 
@@ -227,8 +232,8 @@ export default class Email implements PersistentPlatformInterface {
                 },
                 logger: false,
                 disableCompression: true,
-                maxLiteralSize: MAX_MESSAGE_BYTES + 1,
-                maxResponseSize: MAX_MESSAGE_BYTES * 2,
+                maxLiteralSize: MAX_CHUNK_BYTES + 1,
+                maxResponseSize: MAX_CHUNK_BYTES * 2,
                 maxIdleTime: 5 * 60_000,
                 connectionTimeout: this.config.connectTimeoutMs,
                 greetingTimeout: this.config.connectTimeoutMs,
@@ -330,6 +335,16 @@ export default class Email implements PersistentPlatformInterface {
         if (!this.client?.usable) throw new Error("email:imap-not-connected");
         return this.client;
     }
+    /**
+     * imapflow returns nothing for a deleted message, but also when throttling
+     * outlasts its retries or the mailbox closes. Only a deleted message may be
+     * skipped; the others must fail so the cursor stays before them.
+     */
+    private async confirmDeleted(client: ImapFlow, uid: number): Promise<void> {
+        const found = await client.search({ uid: `${uid}` }, { uid: true });
+        if (!Array.isArray(found) || found.includes(uid))
+            throw new Error("email:message-read-failed; retry fetch");
+    }
     private async batch(
         folder: string,
         previous: Cursor | undefined,
@@ -384,12 +399,12 @@ export default class Email implements PersistentPlatformInterface {
                 uid,
                 {
                     envelope: true,
-                    size: true,
                     bodyStructure: true,
                     headers: ["references"],
                 },
                 { uid: true },
             );
+            if (!metadata) await this.confirmDeleted(client, uid);
             if (
                 !metadata ||
                 !metadata.envelope ||
@@ -398,29 +413,37 @@ export default class Email implements PersistentPlatformInterface {
                 cursor.uid = uid;
                 continue;
             }
-            const oversized =
-                (metadata.size ?? MAX_MESSAGE_BYTES + 1) > MAX_MESSAGE_BYTES;
-            if (!oversized && bytes + (metadata.size ?? 0) > byteLimit) break;
-            let source = metadata.headers;
-            if (!oversized) {
-                const message = await client.fetchOne(
-                    uid,
-                    { source: { start: 0, maxLength: MAX_MESSAGE_BYTES + 1 } },
-                    { uid: true },
-                );
-                if (!message || !message.source)
-                    throw new Error("email:message-disappeared; retry fetch");
-                if (message.source.length > MAX_MESSAGE_BYTES)
-                    throw new Error("email:message-too-large");
-                bytes += message.source.length;
-                source = message.source;
+            const parts = bodyParts(metadata.bodyStructure);
+            // One body may need more than a whole batch allows, so the first
+            // message of a batch is always read; otherwise it never would be.
+            const used = MAX_BATCH_BYTES - byteLimit + bytes;
+            if (used > 0 && used + transferEstimate(parts) > MAX_BATCH_BYTES)
+                break;
+            let disappeared = false;
+            const body = await readBody(
+                parts,
+                async (key, start, maxLength) => {
+                    if (disappeared) return undefined;
+                    const message = await client.fetchOne(
+                        uid,
+                        { bodyParts: [{ key, start, maxLength }] },
+                        { uid: true },
+                    );
+                    if (message)
+                        return message.bodyParts?.get(key) || undefined;
+                    await this.confirmDeleted(client, uid);
+                    disappeared = true;
+                    return undefined;
+                },
+            );
+            bytes += body.bytes;
+            if (disappeared) {
+                // Deleted since its metadata was read; keep the other messages.
+                cursor.uid = uid;
+                continue;
             }
-            const parsed = source
-                ? await simpleParser(source, {
-                      skipHtmlToText: true,
-                      skipTextToHtml: true,
-                      skipImageLinks: true,
-                  })
+            const parsed = metadata.headers
+                ? await simpleParser(metadata.headers)
                 : undefined;
             const references = parsed?.references;
             const envelope = metadata.envelope;
@@ -456,9 +479,10 @@ export default class Email implements PersistentPlatformInterface {
                     // Calling toISOString() on it throws, and this runs before
                     // the cursor moves, so one bad header stalled the mailbox.
                     published: publishedAt(envelope.date),
-                    content: oversized ? "" : (parsed?.text ?? ""),
-                    html: oversized ? undefined : parsed?.html || undefined,
-                    bodyOmitted: oversized,
+                    content: body.content,
+                    html: body.html,
+                    bodyOmitted: body.bodyOmitted,
+                    bodyTruncated: body.bodyTruncated,
                 },
             });
             cursor.uid = uid;
