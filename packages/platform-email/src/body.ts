@@ -37,41 +37,53 @@ export function bodyParts(structure?: MessageStructureObject): BodyPart[] {
     const html: BodyPart[] = [];
     // Named parts are listed as attachments, but some mail names its only body.
     const named: BodyPart[] = [];
-    const pending: { node: MessageStructureObject; section: string }[] = [];
+    const pending: {
+        node: MessageStructureObject;
+        section: string;
+        insideNamed: boolean;
+    }[] = [];
     const join = (section: string, index: number) =>
         section ? `${section}.${index}` : `${index}`;
     // Sections are numbered here because imapflow leaves a single-part message
     // unnumbered and gives a forwarded message's only part its wrapper's number,
     // which would fetch the whole forwarded message.
-    const pushMessage = (node: MessageStructureObject, section: string) =>
+    const pushMessage = (
+        node: MessageStructureObject,
+        section: string,
+        insideNamed: boolean,
+    ) =>
         pending.push({
             node,
             section: node.type.startsWith("multipart/")
                 ? section
                 : join(section, 1),
+            insideNamed,
         });
-    if (structure) pushMessage(structure, "");
+    if (structure) pushMessage(structure, "", false);
     while (pending.length) {
         const next = pending.pop();
         if (!next) continue;
         const { node, section } = next;
         if (node.disposition && node.disposition !== "inline") continue;
+        const isNamed = Boolean(
+            next.insideNamed ||
+                node.parameters?.name ||
+                node.dispositionParameters?.filename,
+        );
         const children = node.childNodes ?? [];
         if (node.type.startsWith("multipart/")) {
             for (let index = children.length; index > 0; index--)
                 pending.push({
                     node: children[index - 1],
                     section: join(section, index),
+                    insideNamed: isNamed,
                 });
             continue;
         }
         const part = { ...node, part: section };
         if (node.type === "message/rfc822") {
-            if (children[0]) pushMessage(children[0], section);
-        } else if (
-            /^text\/(plain|html)$/.test(node.type) &&
-            (node.parameters?.name || node.dispositionParameters?.filename)
-        )
+            if (children[0]) pushMessage(children[0], section, isNamed);
+        } else if (isNamed && /^text\/(plain|html)$/.test(node.type))
             named.push(part);
         else if (
             node.type === "text/plain" ||

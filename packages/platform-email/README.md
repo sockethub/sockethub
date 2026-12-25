@@ -149,8 +149,9 @@ is cut at a character boundary and marked `bodyTruncated: true`; cut HTML can en
 inside a tag, and `html` is absent if plain text used the whole limit.
 `bodyOmitted: true` means no text could be returned, for example when a message
 holds only an attachment. If the server does not return a text part it listed,
-the message is still delivered, with `bodyTruncated` or `bodyOmitted` set. Named
-text parts count as attachments unless the message has no other text.
+the message is still delivered, with `bodyTruncated` or `bodyOmitted` set. Text
+that has a filename, or sits inside a named part, counts as an attachment unless
+the message has no other text.
 
 A request examines up to 500 UID positions per folder and transfers about 512 KiB
 of encoded text across the batch. A single message can take up to 1 MiB, and is
@@ -166,7 +167,9 @@ cursor storage and duplicate handling. Reset cursors when changing filters.
 
 If IMAP search fails, the acknowledgement is `email:search-failed; retry fetch`
 and that folder's cursor stays put. A failed search is not an empty window: an
-empty window advances the cursor across those UIDs. A `Date` header that is not
+empty window advances the cursor across those UIDs. Likewise, a message that
+exists but cannot be read fails with `email:message-read-failed; retry fetch`,
+while one deleted during the request is skipped. A `Date` header that is not
 a date leaves `published` unset. The rest of that message, and the page, still
 return.
 

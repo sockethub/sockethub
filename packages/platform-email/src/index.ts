@@ -335,6 +335,16 @@ export default class Email implements PersistentPlatformInterface {
         if (!this.client?.usable) throw new Error("email:imap-not-connected");
         return this.client;
     }
+    /**
+     * imapflow returns nothing for a deleted message, but also when throttling
+     * outlasts its retries or the mailbox closes. Only a deleted message may be
+     * skipped; the others must fail so the cursor stays before them.
+     */
+    private async confirmDeleted(client: ImapFlow, uid: number): Promise<void> {
+        const found = await client.search({ uid: `${uid}` }, { uid: true });
+        if (!Array.isArray(found) || found.includes(uid))
+            throw new Error("email:message-read-failed; retry fetch");
+    }
     private async batch(
         folder: string,
         previous: Cursor | undefined,
@@ -394,6 +404,7 @@ export default class Email implements PersistentPlatformInterface {
                 },
                 { uid: true },
             );
+            if (!metadata) await this.confirmDeleted(client, uid);
             if (
                 !metadata ||
                 !metadata.envelope ||
@@ -420,9 +431,7 @@ export default class Email implements PersistentPlatformInterface {
                     );
                     if (message)
                         return message.bodyParts?.get(key) || undefined;
-                    // imapflow also returns nothing if the mailbox was closed.
-                    if (!client.usable || !client.mailbox)
-                        throw new Error("email:mailbox-not-selected");
+                    await this.confirmDeleted(client, uid);
                     disappeared = true;
                     return undefined;
                 },

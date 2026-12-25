@@ -39,7 +39,7 @@ function setup() {
             return { release: mock(() => {}) };
         }),
         search: mock(async (query: SearchObject) => {
-            const [start, end] = String(query.uid).split(":").map(Number);
+            const [start, end = start] = String(query.uid).split(":").map(Number);
             return [...messages.keys()].filter(uid => uid >= start && uid <= end);
         }),
         fetchOne: mock(async (uid: number, query: FetchQueryObject) => {
@@ -292,7 +292,8 @@ describe("email platform", () => {
         const named = plain({ size: 9, parameters: { charset: "utf-8", name: "notes.txt" } });
         s.addParts(1, { type: "multipart/mixed", childNodes: [
             plain({ size: 4 }), named, { type: "multipart/alternative", disposition: "attachment", childNodes: [plain()] },
-        ] }, { "1": "Body", "2": "Notes", "3.1": "Attached" });
+            { type: "message/rfc822", parameters: { name: "forward.eml" }, childNodes: [plain()] },
+        ] }, { "1": "Body", "2": "Notes", "3.1": "Attached", "4.1": "Named wrapper" });
         s.addParts(2, named, { "1": "Only text" });
         expect((await s.fetchObjects()).map(message => message.content)).toEqual(["Body", "Only text"]);
         expect(s.fetchedParts()).toHaveLength(2);
@@ -305,18 +306,21 @@ describe("email platform", () => {
         expect(message.content).toHaveLength(256 * 1024);
         expect(message.bodyTruncated).toBeFalse();
     });
-    it("skips a message deleted before its body is read, but not a closed mailbox", async () => {
+    it("skips a message deleted during a fetch, but not one that could not be read", async () => {
         const s = setup();
-        s.add(1); s.add(2);
+        s.add(1); s.add(2); s.add(3);
         const fetchOne = s.client.fetchOne.getMockImplementation()!;
-        s.client.fetchOne.mockImplementation(async (uid, query) => uid === 1 && query.bodyParts ? false : fetchOne(uid, query));
-        expect((await s.fetchObjects()).map(message => message.uid)).toEqual([2]);
         s.client.fetchOne.mockImplementation(async (uid, query) => {
-            if (!query.bodyParts) return fetchOne(uid, query);
-            Object.assign(s.client, { mailbox: false });
-            return false;
+            // 1 disappears before its metadata is read, 2 before its body is.
+            if (uid === 1 || (uid === 2 && query.bodyParts)) s.messages.delete(uid);
+            return fetchOne(uid, query);
         });
-        await expect(call(done => s.platform.fetch(job("fetch"), done))).rejects.toThrow("email:mailbox-not-selected");
+        expect((await s.fetchObjects()).map(message => message.uid)).toEqual([3]);
+        for (const failing of [false, true]) {
+            // imapflow returns false for a live message once throttling outlasts its retries.
+            s.client.fetchOne.mockImplementation(async (uid, query) => Boolean(query.bodyParts) === failing ? false : fetchOne(uid, query));
+            await expect(call(done => s.platform.fetch(job("fetch"), done))).rejects.toThrow("email:message-read-failed");
+        }
     });
     it("shares the budget between plain text and HTML", async () => {
         const s = setup();
