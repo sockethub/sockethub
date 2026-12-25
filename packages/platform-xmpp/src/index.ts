@@ -49,7 +49,9 @@ import {
     DISCO_INFO_NS,
 } from "./caps.js";
 import {
+    CARBONS_NS,
     IQ_ID_ATTENDANCE,
+    IQ_ID_CARBONS,
     IQ_ID_DISPLAYED_PUBLISH,
     IQ_ID_DISPLAYED_QUERY,
     IQ_ID_MAM,
@@ -68,6 +70,8 @@ import { mamCompletion } from "./mam-completion.js";
 import { PlatformSchema } from "./schema.js";
 import type {
     XmppAccountQuery,
+    XmppCarbonsObject,
+    XmppCarbonsRequest,
     XmppCredentialsObject,
     XmppDisplayedPublish,
     XmppDisplayedPublishObject,
@@ -81,6 +85,8 @@ import { bareJidKey, utils } from "./utils.js";
 
 export type {
     XmppAccountQuery,
+    XmppCarbonsObject,
+    XmppCarbonsRequest,
     XmppCredentialsObject,
     XmppDisplayedEntry,
     XmppDisplayedPublish,
@@ -112,6 +118,7 @@ const ROOM_QUERY_TIMEOUT_MS = 30000;
  * the client job hanging until disconnect.
  */
 const DISPLAYED_PUBLISH_TIMEOUT_MS = 30000;
+const CARBONS_REQUEST_TIMEOUT_MS = 30000;
 
 /**
  * xmpp.js never sets TLS SNI, and `@xmpp/resolve` connects to raw IPs from
@@ -191,6 +198,8 @@ export default class XMPP implements PersistentPlatformInterface {
     public __mamQueries: Map<string, XmppMamQuery>;
     /** @internal In-flight displayed publishes, keyed by their `displayed_publish_` id. */
     public __displayedPublishes: Map<string, XmppDisplayedPublish>;
+    /** @internal In-flight carbons enable/disable requests, keyed by their `carbons_` id. */
+    public __carbonsRequests: Map<string, XmppCarbonsRequest>;
     /** @internal In-flight account-self queries (`displayed_query_`/`server_info_`), by IQ id. */
     public __accountQueries: Map<string, XmppAccountQuery>;
     /** @internal In-flight room attendance and room-info queries, by IQ id. */
@@ -215,6 +224,8 @@ export default class XMPP implements PersistentPlatformInterface {
     private __initialized: boolean;
     /** Whether an initial `online` has already been seen (so a later one is a reconnect). */
     private __hasConnected: boolean;
+    /** Whether the client has enabled XEP-0280 Message Carbons (re-sent after reconnect). */
+    private __carbonsEnabled: boolean;
     /** @internal Exposed for test access and IncomingHandlers. */
     public __client: XmppClientInstance | undefined;
 
@@ -230,10 +241,12 @@ export default class XMPP implements PersistentPlatformInterface {
         this.credentialsHash = undefined;
         this.__initialized = false;
         this.__hasConnected = false;
+        this.__carbonsEnabled = false;
         this.__knownRooms = new Set();
         this.__mucRooms = new Set();
         this.__mamQueries = new Map();
         this.__displayedPublishes = new Map();
+        this.__carbonsRequests = new Map();
         this.__accountQueries = new Map();
         this.__roomQueries = new Map();
         this.createClient();
@@ -583,6 +596,9 @@ export default class XMPP implements PersistentPlatformInterface {
                 // session's IQ replies can no longer arrive, so settle what was
                 // waiting on them instead of leaving it to the timeouts.
                 this.__abandonInflightIqs(true);
+                if (this.__carbonsEnabled) {
+                    this.__reEnableCarbons();
+                }
                 const boundJid = this.__bareJid ?? job.actor.id;
                 this.sendToClient({
                     "@context": buildCanonicalContext(this.schema.contextUrl),
@@ -809,9 +825,114 @@ export default class XMPP implements PersistentPlatformInterface {
                 .catch(done);
         } else if (job.object?.type === "displayed") {
             this.__publishDisplayed(job, done);
+        } else if (job.object?.type === "carbons") {
+            this.__updateCarbons(job, done);
         } else {
             done(`unknown update object type: ${job.object?.type}`);
         }
+    }
+
+    /**
+     * Enable or disable XEP-0280 Message Carbons on the current stream.
+     *
+     * Sends `<iq type="set"><enable|disable xmlns="urn:xmpp:carbons:2"/></iq>`
+     * and settles the job from the server's IQ result or error. When enabled,
+     * the preference is remembered so an automatic reconnect re-enables it.
+     */
+    private __updateCarbons(job: ActivityStream, done: PlatformCallback): void {
+        if (!this.__client) {
+            done("not connected");
+            return;
+        }
+        const obj = job.object as XmppCarbonsObject | undefined;
+        if (typeof obj?.enabled !== "boolean") {
+            done("carbons update requires a boolean enabled property");
+            return;
+        }
+        const enabled = obj.enabled;
+        this.__sendCarbonsIq(enabled, (err) => {
+            if (!err) {
+                this.__carbonsEnabled = enabled;
+            }
+            done(err);
+        });
+    }
+
+    /**
+     * Re-enable XEP-0280 Message Carbons after an automatic reconnect, since
+     * servers drop the per-stream carbons setting when a session ends.
+     */
+    private __reEnableCarbons(): void {
+        this.__sendCarbonsIq(
+            true,
+            (err) => {
+                if (err) {
+                    const accountJid = this.__bareJid ?? "";
+                    this.log.warn(
+                        `re-enabling carbons after reconnect failed for ${accountJid || "(unknown account)"}: ${err}`,
+                    );
+                    this.sendToClient({
+                        "@context": buildCanonicalContext(
+                            this.schema.contextUrl,
+                        ),
+                        type: "error",
+                        actor: { id: accountJid, type: "person" },
+                        target: { id: accountJid, type: "person" },
+                        error: `failed to re-enable message carbons after reconnect: ${err}`,
+                    });
+                }
+            },
+            { reconnect: true },
+        );
+    }
+
+    private __sendCarbonsIq(
+        enabled: boolean,
+        settle: PlatformCallback,
+        options?: { reconnect?: boolean },
+    ): void {
+        if (!this.__client) {
+            settle("not connected");
+            return;
+        }
+        const action = enabled ? "enable" : "disable";
+        const queryId = `${IQ_ID_CARBONS}${randomUUID()}`;
+        const entry: XmppCarbonsRequest = {
+            settle,
+            reconnect: options?.reconnect,
+            timer: setTimeout(() => {
+                if (this.__carbonsRequests.get(queryId) !== entry) {
+                    return;
+                }
+                this.__carbonsRequests.delete(queryId);
+                this.log.warn(
+                    `carbons ${action} ${queryId} timed out after ${CARBONS_REQUEST_TIMEOUT_MS}ms`,
+                );
+                settle(`carbons ${action} timed out`);
+            }, CARBONS_REQUEST_TIMEOUT_MS),
+        };
+        this.__carbonsRequests.set(queryId, entry);
+        this.log.debug(`sending carbons ${action} IQ ${queryId}`);
+
+        this.__client
+            .send(
+                this.__xml(
+                    "iq",
+                    { id: queryId, type: "set" },
+                    this.__xml(action, { xmlns: CARBONS_NS }),
+                ),
+            )
+            .catch((err: unknown) => {
+                if (this.__carbonsRequests.get(queryId) !== entry) {
+                    return;
+                }
+                clearTimeout(entry.timer);
+                this.__carbonsRequests.delete(queryId);
+                this.log.warn(
+                    `carbons ${action} ${queryId} failed: ${toError(err)}`,
+                );
+                settle(toError(err));
+            });
     }
 
     /**
@@ -1438,6 +1559,13 @@ export default class XMPP implements PersistentPlatformInterface {
             pending.settle("disconnected");
         }
         this.__displayedPublishes.clear();
+        for (const pending of this.__carbonsRequests.values()) {
+            clearTimeout(pending.timer);
+            if (!pending.reconnect || notifyClient) {
+                pending.settle("disconnected");
+            }
+        }
+        this.__carbonsRequests.clear();
         for (const [queryId, query] of this.__accountQueries) {
             clearTimeout(query.timer);
             if (notifyClient) {
@@ -1512,6 +1640,7 @@ export default class XMPP implements PersistentPlatformInterface {
         this.log.debug("cleanup");
         this.__initialized = false;
         this.__hasConnected = false;
+        this.__carbonsEnabled = false;
         // Clear the account identity so a stale bound resource can't outlive the
         // session if a query were ever sent before the next `online`.
         this.__bareJid = undefined;

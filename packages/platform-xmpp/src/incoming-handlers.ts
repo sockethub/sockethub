@@ -7,7 +7,10 @@ import { buildCanonicalContext } from "@sockethub/schemas";
 import type { XmppElement } from "@xmpp/client";
 import { accountCompletion } from "./account-completion.js";
 import {
+    CARBONS_NS,
+    FORWARD_NS,
     IQ_ID_ATTENDANCE,
+    IQ_ID_CARBONS,
     IQ_ID_DISPLAYED_PUBLISH,
     IQ_ID_DISPLAYED_QUERY,
     IQ_ID_MAM,
@@ -89,6 +92,20 @@ function getMessageReplaceId(stanza: XmppElement): string | null {
     } catch (_e) {
         return null;
     }
+}
+
+function getCarbonElement(
+    stanza: XmppElement,
+): { direction: "received" | "sent"; element: XmppElement } | undefined {
+    const received = stanza.getChild("received", CARBONS_NS);
+    if (received) {
+        return { direction: "received", element: received };
+    }
+    const sent = stanza.getChild("sent", CARBONS_NS);
+    if (sent) {
+        return { direction: "sent", element: sent };
+    }
+    return undefined;
 }
 
 /**
@@ -339,6 +356,14 @@ export class IncomingHandlers {
             return;
         }
 
+        // XEP-0280 Message Carbons: intercept before checking `<body>` so a
+        // forged carbon carrying a stray body is dropped instead of delivered
+        // as chat (CVE-2017-5589).
+        if (getCarbonElement(stanza)) {
+            this.notifyCarbonMessage(stanza);
+            return;
+        }
+
         const body = getMessageBody(stanza);
         if (body) {
             this.notifyChatMessage(stanza, body);
@@ -357,15 +382,70 @@ export class IncomingHandlers {
         );
     }
 
-    notifyChatMessage(stanza: XmppElement, message: string): void {
-        const from = stanza.attrs.from ?? "";
-        const timestamp = getMessageTimestamp(stanza);
+    /**
+     * Handle an inbound XEP-0280 Message Carbon (`<received>` or `<sent>` in
+     * `urn:xmpp:carbons:2`). Only accepted when the outer `from` is the
+     * account's own bare JID or absent; forged carbons from any other JID
+     * (including a resource-qualified own JID) are dropped at debug level.
+     */
+    notifyCarbonMessage(stanza: XmppElement): void {
+        const carbon = getCarbonElement(stanza);
+        if (!carbon) {
+            return;
+        }
+        const outerFrom = stanza.attrs.from;
+        const trustedSender =
+            outerFrom === undefined || this.__isOwnBareJid(outerFrom);
+        if (!trustedSender) {
+            this.session?.log.debug(
+                `ignoring forged carbon message from ${outerFrom}; expected ${this.session?.__bareJid ?? "(unknown)"}`,
+            );
+            return;
+        }
+
+        const forwarded = carbon.element.getChild("forwarded", FORWARD_NS);
+        const inner = forwarded?.getChild("message");
+        if (!forwarded || !inner) {
+            this.session?.log.debug("ignoring malformed carbon message");
+            return;
+        }
+
+        if (inner.attrs.type === "error") {
+            this.notifyError(inner);
+            return;
+        }
+
+        const body = getMessageBody(inner);
+        if (!body) {
+            this.dispatchBodylessMessage(inner);
+            return;
+        }
+
+        this.notifyChatMessage(inner, body, {
+            carbon: carbon.direction,
+            forwarded,
+        });
+    }
+
+    notifyChatMessage(
+        stanza: XmppElement,
+        message: string,
+        options?: { carbon?: "received" | "sent"; forwarded?: XmppElement },
+    ): void {
+        const from =
+            stanza.attrs.from ??
+            (options?.carbon === "sent" ? (this.session?.__bareJid ?? "") : "");
+        const timestamp =
+            getMessageTimestamp(stanza) ??
+            (options?.forwarded
+                ? getMessageTimestamp(options.forwarded)
+                : null);
         const messageId = getMessageId(stanza);
         const type = stanza.attrs.type === "groupchat" ? "room" : "person";
 
         let targetId = stanza.attrs.to ?? "";
         const actor: ActivityActor = { type: "person", id: from };
-        if (type === "room") {
+        if (type === "room" && options?.carbon !== "sent") {
             const [roomId, memberName] = from.split("/");
             targetId = roomId;
             actor.name = memberName;
@@ -392,6 +472,10 @@ export class IncomingHandlers {
         const messageReplaceId = getMessageReplaceId(stanza);
         if (messageReplaceId) {
             object["xmpp:replace"] = { id: messageReplaceId };
+        }
+
+        if (options?.carbon) {
+            object["xmpp:carbon"] = options.carbon;
         }
 
         const activity: ActivityStream & { published?: string } = {
@@ -787,6 +871,10 @@ export class IncomingHandlers {
             result: (s) => this.notifyServerInfo(s),
             error: (s) => this.notifyServerInfoError(s),
         },
+        [IQ_ID_CARBONS]: {
+            result: (s) => this.notifyCarbonsResult(s),
+            error: (s) => this.notifyCarbonsResult(s),
+        },
     };
 
     /**
@@ -1135,6 +1223,31 @@ export class IncomingHandlers {
         if (stanza.attrs.type === "error") {
             session.log.warn(
                 `displayed publish ${stanza.attrs.id ?? ""} for ${session.__bareJid ?? "(unknown account)"} failed: ${errorCondition(stanza)}`,
+            );
+            entry.settle(errorXml(stanza));
+        } else {
+            entry.settle();
+        }
+    }
+
+    /**
+     * The result/error of an XEP-0280 carbons enable/disable IQ, settling the
+     * pending job.
+     */
+    notifyCarbonsResult(stanza: XmppElement): void {
+        const session = this.session;
+        if (!session) return;
+        const entry = this.__consumePending(
+            session.__carbonsRequests,
+            stanza,
+            "carbons result",
+        );
+        if (!entry) {
+            return;
+        }
+        if (stanza.attrs.type === "error") {
+            session.log.warn(
+                `carbons request ${stanza.attrs.id ?? ""} for ${session.__bareJid ?? "(unknown account)"} failed: ${errorCondition(stanza)}`,
             );
             entry.settle(errorXml(stanza));
         } else {

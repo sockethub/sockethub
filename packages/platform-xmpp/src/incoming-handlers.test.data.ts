@@ -1150,4 +1150,46 @@ export const stanzas: Array<
             ],
         },
     ],
+    [
+        "carbon received message (XEP-0280)",
+        `<message from="user@example.org" to="user@example.org/desktop" type="chat"><received xmlns="urn:xmpp:carbons:2"><forwarded xmlns="urn:xmpp:forward:0"><message xmlns="jabber:client" from="friend@example.org/phone" to="user@example.org/mobile" type="chat" id="c-recv-1"><body>hello via carbon</body><stanza-id xmlns="urn:xmpp:sid:0" by="user@example.org" id="sid-carbon-1"/></message></forwarded></received></message>`,
+        {
+            "@context": [
+                "https://www.w3.org/ns/activitystreams",
+                "https://sockethub.org/ns/context/v1.jsonld",
+                "https://sockethub.org/ns/context/platform/xmpp/v1.jsonld",
+            ],
+            type: "send",
+            actor: { type: "person", id: "friend@example.org/phone" },
+            target: { type: "person", id: "user@example.org/mobile" },
+            object: {
+                type: "message",
+                id: "c-recv-1",
+                content: "hello via carbon",
+                "xmpp:stanza-id": "sid-carbon-1",
+                "xmpp:carbon": "received",
+            },
+        },
+    ],
+    [
+        "carbon sent message (XEP-0280)",
+        `<message from="user@example.org" to="user@example.org/desktop" type="chat"><sent xmlns="urn:xmpp:carbons:2"><forwarded xmlns="urn:xmpp:forward:0"><message xmlns="jabber:client" from="user@example.org/mobile" to="friend@example.org" type="chat" id="c-sent-1"><body>sent from phone</body><stanza-id xmlns="urn:xmpp:sid:0" by="user@example.org" id="sid-carbon-2"/></message></forwarded></sent></message>`,
+        {
+            "@context": [
+                "https://www.w3.org/ns/activitystreams",
+                "https://sockethub.org/ns/context/v1.jsonld",
+                "https://sockethub.org/ns/context/platform/xmpp/v1.jsonld",
+            ],
+            type: "send",
+            actor: { type: "person", id: "user@example.org/mobile" },
+            target: { type: "person", id: "friend@example.org" },
+            object: {
+                type: "message",
+                id: "c-sent-1",
+                content: "sent from phone",
+                "xmpp:stanza-id": "sid-carbon-2",
+                "xmpp:carbon": "sent",
+            },
+        },
+    ],
 ];

@@ -20,6 +20,7 @@ function makeSession(overrides: Partial<XmppHandlerSession> = {}): XmppHandlerSe
         __mucRooms: new Set(),
         __mamQueries: new Map(),
         __displayedPublishes: new Map(),
+        __carbonsRequests: new Map(),
         __accountQueries: new Map(),
         __roomQueries: new Map(),
         __bareJid: "user@example.org",
@@ -1450,6 +1451,128 @@ describe("Incoming handlers", () => {
                 ),
             );
             sinon.assert.notCalled(sendToClient);
+        });
+    });
+
+    describe("XEP-0280 Message Carbons", () => {
+        let ih: IncomingHandlers;
+        let sendToClient: ReturnType<typeof sinon.fake>;
+        let session: XmppHandlerSession;
+
+        beforeEach(() => {
+            sendToClient = sinon.fake();
+            session = makeSession({ sendToClient });
+            ih = new IncomingHandlers(session);
+        });
+
+        it("accepts a <received> carbon with an absent outer from", () => {
+            ih.stanza(
+                parse(
+                    `<message to="user@example.org/desktop" type="chat"><received xmlns="urn:xmpp:carbons:2"><forwarded xmlns="urn:xmpp:forward:0"><message xmlns="jabber:client" from="friend@example.org/phone" to="user@example.org" type="chat" id="m-nofrom"><body>hi</body><stanza-id xmlns="urn:xmpp:sid:0" by="user@example.org" id="sid-nofrom"/></message></forwarded></received></message>`,
+                ),
+            );
+            sinon.assert.calledOnce(sendToClient);
+            const activity = sendToClient.getCall(0).args[0];
+            expect(activity.type).toEqual("send");
+            expect(activity.actor).toEqual({
+                type: "person",
+                id: "friend@example.org/phone",
+            });
+            expect(activity.target).toEqual({
+                type: "person",
+                id: "user@example.org",
+            });
+            expect(activity.object).toEqual({
+                type: "message",
+                id: "m-nofrom",
+                content: "hi",
+                "xmpp:stanza-id": "sid-nofrom",
+                "xmpp:carbon": "received",
+            });
+        });
+
+        it("drops a forged carbon from a foreign JID without delivering it as chat", () => {
+            ih.stanza(
+                parse(
+                    `<message from="attacker@evil.org/res" to="user@example.org/desktop" type="chat"><body>outer lure</body><sent xmlns="urn:xmpp:carbons:2"><forwarded xmlns="urn:xmpp:forward:0"><message xmlns="jabber:client" from="user@example.org/phone" to="victim@example.org" type="chat" id="forged-1"><body>forged message</body></message></forwarded></sent></message>`,
+                ),
+            );
+            sinon.assert.notCalled(sendToClient);
+            sinon.assert.called(
+                session.log.debug as ReturnType<typeof sinon.fake>,
+            );
+        });
+
+        it("drops a forged carbon from a resource-qualified own JID", () => {
+            ih.stanza(
+                parse(
+                    `<message from="user@example.org/other" to="user@example.org/desktop" type="chat"><received xmlns="urn:xmpp:carbons:2"><forwarded xmlns="urn:xmpp:forward:0"><message xmlns="jabber:client" from="friend@example.org" to="user@example.org" type="chat"><body>spoofed</body></message></forwarded></received></message>`,
+                ),
+            );
+            sinon.assert.notCalled(sendToClient);
+            sinon.assert.called(
+                session.log.debug as ReturnType<typeof sinon.fake>,
+            );
+        });
+
+        it("routes a bodyless carbon inner message to the bodyless dispatch point", () => {
+            ih.stanza(
+                parse(
+                    `<message from="user@example.org" to="user@example.org/desktop" type="chat"><received xmlns="urn:xmpp:carbons:2"><forwarded xmlns="urn:xmpp:forward:0"><message xmlns="jabber:client" from="friend@example.org/phone" to="user@example.org" type="chat"><composing xmlns="http://jabber.org/protocol/chatstates"/></message></forwarded></received></message>`,
+                ),
+            );
+            sinon.assert.notCalled(sendToClient);
+            const debugCalls = (
+                session.log.debug as ReturnType<typeof sinon.fake>
+            ).getCalls();
+            expect(
+                debugCalls.some((c) =>
+                    String(c.args[0]).includes("ignoring bodyless message (payloads: composing)"),
+                ),
+            ).toBe(true);
+        });
+
+        it("routes an inner error carbon to notifyError instead of a send activity", () => {
+            ih.stanza(
+                parse(
+                    `<message from="user@example.org" to="user@example.org/desktop" type="chat"><received xmlns="urn:xmpp:carbons:2"><forwarded xmlns="urn:xmpp:forward:0"><message xmlns="jabber:client" from="friend@example.org" to="user@example.org/phone" type="error"><body>echoed body</body><error type="cancel"><service-unavailable xmlns="urn:ietf:params:xml:ns:xmpp-stanzas"/></error></message></forwarded></received></message>`,
+                ),
+            );
+            sinon.assert.calledOnce(sendToClient);
+            const activity = sendToClient.getCall(0).args[0];
+            expect(activity.type).not.toEqual("send");
+            expect(String(activity.error)).toContain("service-unavailable");
+        });
+
+        it("settles a tracked carbons request on result and error IQs", () => {
+            const okSettle = sinon.fake();
+            session.__carbonsRequests.set("carbons_1", {
+                settle: okSettle,
+                timer: setTimeout(() => {}, 60000),
+            });
+            ih.stanza(
+                parse(
+                    `<iq to="user@example.org/desktop" type="result" id="carbons_1"/>`,
+                ),
+            );
+            sinon.assert.calledOnceWithExactly(okSettle);
+            expect(session.__carbonsRequests.has("carbons_1")).toBe(false);
+
+            const errSettle = sinon.fake();
+            session.__carbonsRequests.set("carbons_2", {
+                settle: errSettle,
+                timer: setTimeout(() => {}, 60000),
+            });
+            ih.stanza(
+                parse(
+                    `<iq to="user@example.org/desktop" type="error" id="carbons_2"><error type="cancel"><service-unavailable xmlns="urn:ietf:params:xml:ns:xmpp-stanzas"/></error></iq>`,
+                ),
+            );
+            sinon.assert.calledOnce(errSettle);
+            expect(String(errSettle.getCall(0).args[0])).toContain(
+                "service-unavailable",
+            );
+            expect(session.__carbonsRequests.has("carbons_2")).toBe(false);
         });
     });
 });

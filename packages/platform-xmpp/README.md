@@ -748,6 +748,47 @@ When the stanza has an `id` attribute, it is copied to `object.id`. A
 earlier message being corrected. It is not `object["xmpp:stanza-id"]`.
 Archived MAM results copy the same two fields from the archived message.
 
+### Message Carbons (XEP-0280)
+
+Message Carbons are opt-in and are not enabled automatically on connect. Send
+an `update` job with `object.type` set to `"carbons"` and `object.enabled` set
+to `true` (or `false` to disable):
+
+```javascript
+{
+  type: "update",
+  "@context": sc.contextFor("xmpp"),
+  actor: {
+    id: "user@example.org",
+    type: "person"
+  },
+  object: {
+    type: "carbons",
+    enabled: true
+  }
+}
+```
+
+The platform sends `<iq type="set"><enable xmlns="urn:xmpp:carbons:2"/></iq>`
+(or `<disable/>`), correlates the reply by IQ id, and completes or fails the
+job from the server's result or error. When carbons are enabled, the platform
+remembers the setting and sends `<enable/>` again after an automatic reconnect.
+
+Incoming carbons (`<received>` and `<sent>` in `urn:xmpp:carbons:2` wrapping a
+`<forwarded xmlns="urn:xmpp:forward:0"><message/></forwarded>`) are accepted
+only when the outer stanza's `from` is this account's own bare JID or absent.
+Carbons from any other sender are dropped and logged at debug level.
+
+* `<received>` carbons are emitted as the same `send` activity as a live
+  message, with `object["xmpp:carbon"]` set to `"received"`.
+* `<sent>` carbons are emitted as a `send` activity with the account as `actor`
+  and the peer as `target`, with `object["xmpp:carbon"]` set to `"sent"`.
+* `object["xmpp:stanza-id"]` and `object["xmpp:replace"]` are read from the
+  inner message the same way as live messages so carbons can be deduplicated
+  against MAM archive entries.
+* A carbon whose inner message has no `<body>` is routed to the bodyless
+  message handler rather than emitting a `send` activity.
+
 ## Incoming presence and roster
 
 Live presence arrives as an `update` with `object.type` `presence`. `actor.id`

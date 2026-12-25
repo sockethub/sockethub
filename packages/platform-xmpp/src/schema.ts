@@ -38,6 +38,7 @@ export const PlatformSchema: PlatformSchemaStruct = {
                     { $ref: "#/definitions/objectTypes/join" },
                     { $ref: "#/definitions/objectTypes/displayed" },
                     { $ref: "#/definitions/objectTypes/serverInfo" },
+                    { $ref: "#/definitions/objectTypes/carbons" },
                 ],
             },
         },
@@ -170,6 +171,16 @@ export const PlatformSchema: PlatformSchemaStruct = {
                     additionalProperties: false,
                     properties: { type: { enum: ["server-info"] } },
                 },
+                // Enable or disable XEP-0280 Message Carbons.
+                carbons: {
+                    type: "object",
+                    required: ["type", "enabled"],
+                    additionalProperties: false,
+                    properties: {
+                        type: { enum: ["carbons"] },
+                        enabled: { type: "boolean" },
+                    },
+                },
             },
         },
     },
@@ -250,6 +261,11 @@ export const PlatformSchema: PlatformSchemaStruct = {
                             properties: {
                                 queryId: { type: "string" },
                             },
+                        },
+                        // Marks a XEP-0280 Message Carbon ("received" or "sent")
+                        // so clients can distinguish carbons from live traffic.
+                        "xmpp:carbon": {
+                            enum: ["received", "sent"],
                         },
                     },
                 },

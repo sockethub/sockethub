@@ -8,6 +8,23 @@ import type {
     PlatformSession,
 } from "@sockethub/schemas";
 
+/** Inbound `object` of a `carbons` job (`update` verb = enable/disable XEP-0280). */
+export interface XmppCarbonsObject {
+    type: "carbons";
+    enabled: boolean;
+}
+
+/**
+ * Context for an in-flight XEP-0280 carbons enable/disable IQ, keyed by its
+ * `carbons_` id.
+ */
+export interface XmppCarbonsRequest {
+    settle: PlatformCallback;
+    timer: ReturnType<typeof setTimeout>;
+    /** True for automatic reconnect restorations that have no caller job waiting. */
+    reconnect?: boolean;
+}
+
 /** Inbound `object` of a `displayed` job (`update` verb = publish). */
 export interface XmppDisplayedPublishObject {
     type: "displayed";
@@ -70,6 +87,8 @@ export interface XmppHandlerSession {
     __mamQueries: Map<string, XmppMamQuery>;
     /** In-flight displayed publishes keyed by their `displayed_publish_` id. */
     __displayedPublishes: Map<string, XmppDisplayedPublish>;
+    /** In-flight carbons enable/disable requests keyed by their `carbons_` id. */
+    __carbonsRequests: Map<string, XmppCarbonsRequest>;
     /**
      * In-flight account-self queries (`displayed_query_`/`server_info_`) by their
      * IQ id, so unsolicited results/errors are not trusted and a lost query can
