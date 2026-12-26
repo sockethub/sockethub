@@ -6,6 +6,7 @@ import {
     type DavNetworkOptions,
     davHref,
     propertyHref,
+    propertyText,
     rejectDavResponse,
     successfulProps,
 } from "@sockethub/dav";
@@ -235,8 +236,8 @@ export class CalDavClient extends DavClient {
             for (const item of await this.readMultistatus(response)) {
                 const props = successfulProps(item);
                 const itemHref = davHref(item.href);
-                const data = props["calendar-data"];
-                if (!itemHref || typeof data !== "string") continue;
+                const data = propertyText(props["calendar-data"]);
+                if (!itemHref || data === undefined) continue;
                 items.push(
                     calendarItem(
                         data,

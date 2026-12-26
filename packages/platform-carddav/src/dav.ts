@@ -5,6 +5,7 @@ import {
     type DavNetworkOptions,
     davHref,
     propertyHref,
+    propertyText,
     rejectDavResponse,
     successfulProps,
 } from "@sockethub/dav";
@@ -162,8 +163,8 @@ export class CardDavClient extends DavClient {
         for (const item of await this.readMultistatus(response)) {
             const props = successfulProps(item);
             const itemHref = davHref(item.href);
-            const data = props["address-data"];
-            if (!itemHref || typeof data !== "string") continue;
+            const data = propertyText(props["address-data"]);
+            if (!itemHref || data === undefined) continue;
             contacts.push(
                 contact(data, new URL(itemHref, book.id).href, props.getetag),
             );
