@@ -637,4 +637,25 @@ describe("recurrence exceptions on reads", () => {
         expect(single.overrides?.[0].recurrenceId).toBe("2026-08-24T09:00:00Z");
         expect(() => parseICalendar("BEGIN:VEVENT\nEND:VTODO", id)).toThrow("invalid calendar data");
     });
+
+    it("keeps an event or task that has no SUMMARY", () => {
+        const eventItem = parseICalendar(
+            "BEGIN:VEVENT\nUID:nameless\nDTSTART:20260803T090000Z\nEND:VEVENT",
+            id,
+        );
+        expect(eventItem.name).toBe("nameless");
+        expect(eventItem.startTime).toBe("2026-08-03T09:00:00Z");
+        const taskItem = parseICalendar(
+            "BEGIN:VTODO\nUID:todo-1\nDUE:20260804T120000Z\nEND:VTODO",
+            id,
+        );
+        expect(taskItem.name).toBe("todo-1");
+        expect(taskItem.due).toBe("2026-08-04T12:00:00Z");
+        expect(() =>
+            parseICalendar(
+                "BEGIN:VEVENT\nSUMMARY:No UID\nDTSTART:20260803T090000Z\nEND:VEVENT",
+                id,
+            ),
+        ).toThrow("calendar item is missing UID");
+    });
 });
