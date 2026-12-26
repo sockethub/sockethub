@@ -7,6 +7,7 @@ import {
     DiscoveryCache,
     isDavCollectionChild,
     parseDavXml,
+    propertyText,
 } from "./index.js";
 
 describe("shared DAV helpers", () => {
@@ -20,6 +21,20 @@ describe("shared DAV helpers", () => {
                     "davtest",
                 ),
         ).toThrow(new DavFailure("davtest:https-required"));
+    });
+
+    it("reads property text from a string or an attributed element", () => {
+        expect(propertyText("BEGIN:VCALENDAR")).toBe("BEGIN:VCALENDAR");
+        expect(
+            propertyText({
+                "#text": "BEGIN:VCARD",
+                "@_content-type": "text/vcard",
+            }),
+        ).toBe("BEGIN:VCARD");
+        expect(propertyText({ "@_content-type": "text/calendar" })).toBe(
+            undefined,
+        );
+        expect(propertyText(undefined)).toBe(undefined);
     });
 
     it("parses multistatus XML without expanding custom entities", () => {
