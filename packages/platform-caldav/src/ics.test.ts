@@ -170,6 +170,30 @@ describe("iCalendar feed parsing", () => {
         expect(april.items).toEqual([]);
     });
 
+    it("keeps a completed task that has no COMPLETED stamp", () => {
+        const body = [
+            "BEGIN:VCALENDAR",
+            "BEGIN:VEVENT",
+            "UID:keep@example",
+            "DTSTART:20260803T150000Z",
+            "SUMMARY:Keep",
+            "END:VEVENT",
+            "BEGIN:VTODO",
+            "UID:done@example",
+            "SUMMARY:Done",
+            "STATUS:COMPLETED",
+            "END:VTODO",
+            "END:VCALENDAR",
+            "",
+        ].join("\r\n");
+        const result = parseICalendarFeed(body, source);
+        expect(result.skipped).toBe(0);
+        expect(result.items.map((item) => [item.uid, item.status, item.completedTime])).toEqual([
+            ["keep@example", undefined, undefined],
+            ["done@example", "completed", undefined],
+        ]);
+    });
+
     it("rejects documents that are not iCalendar", () => {
         expect(() => parseICalendarFeed("<html></html>", source)).toThrow("not an iCalendar document");
         expect(() =>

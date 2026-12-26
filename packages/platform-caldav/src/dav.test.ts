@@ -417,7 +417,7 @@ describe("CalDAV client", () => {
             const headers = new Headers(init?.headers);
             methods.push({ method: init?.method, match: headers.get("if-match"), body: init?.body as string | undefined });
             if (init?.method === "REPORT") {
-                return new Response(`<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>/calendars/alice/work/item.ics</d:href><d:propstat><d:prop><d:getetag>&quot;v1&quot;</d:getetag><c:calendar-data>BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:item-1\r\nSUMMARY:Item\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`, { status: 207 });
+                return new Response(`<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>/calendars/alice/work/item.ics</d:href><d:propstat><d:prop><d:getetag>&quot;v1&quot;</d:getetag><c:calendar-data>BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:item-1\r\nDTSTART:20260803T150000Z\r\nSUMMARY:Item\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`, { status: 207 });
             }
             if (init?.method === "GET") {
                 return new Response("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:item-1\r\nSUMMARY:Item\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", { status: 200 });
@@ -438,6 +438,64 @@ describe("CalDAV client", () => {
         expect(methods[2]?.match).toBe('"v1"');
         expect(methods[3]?.match).toBe('"v2"');
         expect(methods[5]?.body).toContain("SUMMARY:Renamed\r\n");
+    });
+
+    it("returns a completed task that has no COMPLETED stamp", async () => {
+        const event =
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:keep\r\nDTSTART:20260803T150000Z\r\nSUMMARY:Keep\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        const task =
+            "BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:done\r\nSUMMARY:Done\r\nSTATUS:COMPLETED\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+        const props = (name: string, data: string) =>
+            `<d:response><d:href>/calendars/alice/work/${name}</d:href><d:propstat><d:prop><d:getetag>"${name}"</d:getetag><c:calendar-data>${data}</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`;
+        globalThis.fetch = (async (_url: URL | RequestInfo, init?: RequestInit) => {
+            if (init?.method === "REPORT") {
+                const body = String(init.body);
+                const data = body.includes("VTODO") ? props("done.ics", task) : props("keep.ics", event);
+                return new Response(
+                    `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">${data}</d:multistatus>`,
+                    { status: 207 },
+                );
+            }
+            return new Response(null, { status: 200 });
+        }) as typeof fetch;
+        const client = CalDavClient("https://calendar.example/dav/", { token: "t" });
+        const queried = await client.query({
+            id: "https://calendar.example/calendars/alice/work/",
+            type: "calendar",
+            name: "Work",
+            components: ["event", "task"],
+        });
+        await client.close();
+        expect(queried.map((item) => [item.uid, item.status, item.completedTime])).toEqual([
+            ["keep", undefined, undefined],
+            ["done", "completed", undefined],
+        ]);
+    });
+
+    it("skips an event with no start instead of failing the query", async () => {
+        const keep =
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:keep\r\nDTSTART:20260803T150000Z\r\nSUMMARY:Keep\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        const missing =
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:nostart\r\nSUMMARY:No start\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        const props = (name: string, data: string) =>
+            `<d:response><d:href>/calendars/alice/work/${name}</d:href><d:propstat><d:prop><d:getetag>"${name}"</d:getetag><c:calendar-data>${data}</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`;
+        globalThis.fetch = (async () =>
+            new Response(
+                `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">${props("keep.ics", keep)}${props("nostart.ics", missing)}</d:multistatus>`,
+                { status: 207 },
+            )) as typeof fetch;
+        const client = CalDavClient("https://calendar.example/dav/", { token: "t" });
+        const queried = await client.query(
+            {
+                id: "https://calendar.example/calendars/alice/work/",
+                type: "calendar",
+                name: "Work",
+                components: ["event"],
+            },
+            { type: "event" },
+        );
+        await client.close();
+        expect(queried.map((item) => item.uid)).toEqual(["keep"]);
     });
 });
 
