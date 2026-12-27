@@ -813,12 +813,12 @@ export function parseICalendar(
     if (!master) throw new Error("invalid calendar data");
     const { component, values, first, alarmBlocks } = master;
     const uid = first("UID")?.value;
-    // With no master, use the first instance for the resource envelope.
-    // Cancellations can omit both SUMMARY and DTSTART.
+    if (!uid) throw new Error("calendar item is missing UID");
+    // SUMMARY is optional in RFC 5545. Dropping the resource, or failing the
+    // whole query or sync, hides every other item in the calendar. Use the
+    // UID so a nameless event or task still round-trips.
     const detachedOnly = source === "resource" && first("RECURRENCE-ID");
-    const summary = first("SUMMARY")?.value || (detachedOnly ? uid : undefined);
-    if (!uid || !summary)
-        throw new Error("calendar item is missing UID or SUMMARY");
+    const summary = first("SUMMARY")?.value || uid;
     const item: CalendarItem = {
         id,
         etag,
