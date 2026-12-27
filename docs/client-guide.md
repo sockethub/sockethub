@@ -162,12 +162,14 @@ success/failure.
 The `actor` object must have an `id` and `type` field, and if `name` does not exist,
 the `id` will be used for display purposes.
 
-For IRC, room targets use `#channel@server` in `target.id` (for example
-`#sockethub@irc.libera.chat`). Put the channel name as it appears on IRC in
-`target.name` (for example `#sockethub`). Keeping the channel sigil in
-`target.id` preserves the IRC channel name and distinguishes room ids from
-person ids (`nick@server`); additional sigils are preserved as well (for
-example `##private@irc.libera.chat`).
+For IRC, room targets use `<prefix>channel@server` in `target.id` (for
+example `#sockethub@irc.libera.chat` or `&local@irc.libera.chat`). The
+channel prefix must be one of the server's `CHANTYPES` (commonly `#` and `&`,
+and servers may also advertise `+` or `!`). Put the channel name as it
+appears on IRC in `target.name` (for example `#sockethub` or `&local`).
+Keeping the channel prefix in `target.id` preserves the IRC channel name and
+distinguishes room ids from person ids (`nick@server`); additional sigils are
+preserved as well (for example `##private@irc.libera.chat`).
 
 ### Platform-Specific Object Properties
 

@@ -172,7 +172,60 @@ describe("irc messages (inbound) object validation", () => {
         ).not.toEqual("");
     });
 
-    it("rejects a room target without a leading '#' sigil", () => {
+    it("accepts room targets with RFC 2811 channel prefixes", () => {
+        for (const id of [
+            "&local@localhost",
+            "+modeless@localhost",
+            "!ABCDESecret@localhost",
+        ]) {
+            expect(
+                validateActivityStream({
+                    "@context": FULL_CTX,
+                    type: "join",
+                    actor: { id: "u@localhost", type: "person" },
+                    target: { id, type: "room" },
+                    // biome-ignore lint/suspicious/noExplicitAny: test
+                } as any),
+            ).toEqual("");
+        }
+    });
+
+    it("rejects a room target with an unknown channel prefix", () => {
+        expect(
+            validateActivityStream({
+                "@context": FULL_CTX,
+                type: "join",
+                actor: { id: "u@localhost", type: "person" },
+                target: { id: "$room@localhost", type: "room" },
+                // biome-ignore lint/suspicious/noExplicitAny: test
+            } as any),
+        ).not.toEqual("");
+    });
+
+    it("accepts an irc2as room response for a non-# channel", () => {
+        const irc2as = new IrcToActivityStreams({
+            server: "irc.example.net",
+            contexts: FULL_CTX,
+        });
+        let message: Record<string, unknown> | undefined;
+        irc2as.events.on("incoming", (stream: Record<string, unknown>) => {
+            message = stream;
+        });
+        irc2as.input(":alice!user@example.test PRIVMSG &local :hello");
+        expect(message?.target).toEqual({
+            type: "room",
+            id: "&local@irc.example.net",
+            name: "&local",
+        });
+        expect(
+            validateActivityStreamResponse(
+                // biome-ignore lint/suspicious/noExplicitAny: parser output
+                message as any,
+            ),
+        ).toEqual("");
+    });
+
+    it("rejects a room target without a channel prefix", () => {
         expect(
             validateActivityStream({
                 "@context": FULL_CTX,

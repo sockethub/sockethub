@@ -23,7 +23,7 @@ function parseCtcp(content) {
 }
 
 export class ASEmitter {
-    constructor(events, server, contexts) {
+    constructor(events, server, contexts, isChannelName) {
         if (!Array.isArray(contexts) || contexts.length === 0) {
             throw new Error(
                 "ASEmitter requires a non-empty contexts array from the caller",
@@ -32,6 +32,7 @@ export class ASEmitter {
         this.server = server;
         this.events = events;
         this.contexts = [...contexts];
+        this.isChannelName = isChannelName ?? ((name) => name.startsWith("#"));
     }
 
     emitEvent(code, asObject) {
@@ -142,7 +143,7 @@ export class ASEmitter {
                 content: content,
             },
             target: {
-                type: nick.startsWith("#") ? "room" : "person",
+                type: this.isChannelName(nick) ? "room" : "person",
                 id: `${nick}@${this.server}`,
                 name: nick,
             },
@@ -277,7 +278,7 @@ export class ASEmitter {
                 name: nick,
             },
             target: {
-                type: target.startsWith("#") ? "room" : "person",
+                type: this.isChannelName(target) ? "room" : "person",
                 id: `${target}@${this.server}`,
                 name: target,
             },

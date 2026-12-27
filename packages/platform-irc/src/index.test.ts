@@ -480,6 +480,166 @@ describe("Initialize IRC Platform", () => {
             ).toEqual("##a-room");
         });
 
+        describe("non-# channel prefixes", () => {
+            const localRoom = {
+                type: "room",
+                id: "&local@irc.example.com",
+                name: "&local",
+            };
+            let rawCalls: Array<Array<unknown>>;
+
+            beforeEach(() => {
+                rawCalls = [];
+                platform.session.client.raw = (...args: Array<unknown>) => {
+                    rawCalls.push(args);
+                };
+            });
+
+            it("joins and sends to an &local room", (done) => {
+                platform.join(
+                    {
+                        "@context": IRC_CONTEXT,
+                        type: "join",
+                        actor: actor,
+                        target: localRoom,
+                    },
+                    (err) => {
+                        expect(err).toBeUndefined();
+                        expect(platform.actions.channels.has("&local")).toEqual(
+                            true,
+                        );
+                        expect(rawCalls).toContainEqual([["JOIN", "&local"]]);
+                        rawCalls = [];
+                        platform.send(
+                            {
+                                "@context": IRC_CONTEXT,
+                                type: "send",
+                                actor: actor,
+                                target: localRoom,
+                                object: { type: "message", content: "hello" },
+                            } as ActivityStream,
+                            (sendErr) => {
+                                expect(sendErr).toBeUndefined();
+                                expect(rawCalls).toContainEqual([
+                                    "PRIVMSG &local :hello",
+                                ]);
+                                done();
+                            },
+                        );
+                        platform.jobs.completeNext();
+                    },
+                );
+                platform.jobs.completeNext();
+            });
+
+            it("rejects sending to an unjoined &local room", (done) => {
+                platform.send(
+                    {
+                        "@context": IRC_CONTEXT,
+                        type: "send",
+                        actor: actor,
+                        target: localRoom,
+                        object: { type: "message", content: "hello" },
+                    } as ActivityStream,
+                    (err) => {
+                        expect(err).toEqual(
+                            "cannot send message to a channel of which you've not first joined.",
+                        );
+                        expect(rawCalls).toEqual([]);
+                        done();
+                    },
+                );
+            });
+
+            it("rejects a + room when the server does not advertise it in CHANTYPES", (done) => {
+                platform.join(
+                    {
+                        "@context": IRC_CONTEXT,
+                        type: "join",
+                        actor: actor,
+                        target: {
+                            type: "room",
+                            id: "+modeless@irc.example.com",
+                            name: "+modeless",
+                        },
+                    },
+                    (err) => {
+                        expect(err).toContain("CHANTYPES");
+                        expect(rawCalls).toEqual([]);
+                        done();
+                    },
+                );
+            });
+
+            it("rejects sending to a + room when CHANTYPES does not allow it", (done) => {
+                platform.send(
+                    {
+                        "@context": IRC_CONTEXT,
+                        type: "send",
+                        actor: actor,
+                        target: {
+                            type: "room",
+                            id: "+modeless@irc.example.com",
+                            name: "+modeless",
+                        },
+                        object: { type: "message", content: "hello" },
+                    } as ActivityStream,
+                    (err) => {
+                        expect(err).toContain("CHANTYPES");
+                        expect(rawCalls).toEqual([]);
+                        done();
+                    },
+                );
+            });
+
+            it("accepts + and ! rooms after RPL_ISUPPORT CHANTYPES", (done) => {
+                platform.incoming.irc2as.input(
+                    ":irc.example.com 005 testingham CHANTYPES=+#! :are supported",
+                );
+                let joinErr: unknown = "pending";
+                platform.join(
+                    {
+                        "@context": IRC_CONTEXT,
+                        type: "join",
+                        actor: actor,
+                        target: {
+                            type: "room",
+                            id: "+modeless@irc.example.com",
+                            name: "+modeless",
+                        },
+                    },
+                    (err) => {
+                        joinErr = err ?? null;
+                    },
+                );
+                platform.jobs.completeNext();
+                expect(joinErr).toEqual(null);
+                expect(rawCalls).toContainEqual([["JOIN", "+modeless"]]);
+                rawCalls = [];
+
+                platform.join(
+                    {
+                        "@context": IRC_CONTEXT,
+                        type: "join",
+                        actor: actor,
+                        target: {
+                            type: "room",
+                            id: "!ABCDESecret@irc.example.com",
+                            name: "!ABCDESecret",
+                        },
+                    },
+                    (secondErr) => {
+                        expect(secondErr).toBeUndefined();
+                        expect(rawCalls).toContainEqual([
+                            ["JOIN", "!ABCDESecret"],
+                        ]);
+                        done();
+                    },
+                );
+                platform.jobs.completeNext();
+            });
+        });
+
         it("fails a join when the server replies that the channel is unavailable", async () => {
             let failure: unknown;
             platform.join(
@@ -1951,7 +2111,7 @@ describe("Initialize IRC Platform", () => {
                         },
                         (err) => {
                             expect(err).toEqual(
-                                "IRC room targets must be server-qualified as '#channel@server'",
+                                "IRC room targets must be server-qualified as '<channel>@server'",
                             );
                             expect(rawCalls).toEqual([]);
                             done();

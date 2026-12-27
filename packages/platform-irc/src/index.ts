@@ -104,19 +104,21 @@ export class IRC implements PersistentPlatformInterface {
                 );
             },
         });
-        this.actions = new IrcActions({
-            log: this.log,
-            session: this.session,
-            jobs: this.jobs,
-            updateActor: (credentials) => this.updateActor(credentials),
-            prepareActorUpdate: () => this.prepareActorUpdate?.bind(this),
-        });
         this.incoming = new IrcIncoming({
             log: this.log,
             session: this.session,
             jobs: this.jobs,
             sendToClient: (msg, special) => this.sendToClient(msg, special),
             updateActor: (credentials) => this.updateActor(credentials),
+        });
+        this.actions = new IrcActions({
+            log: this.log,
+            session: this.session,
+            jobs: this.jobs,
+            updateActor: (credentials) => this.updateActor(credentials),
+            prepareActorUpdate: () => this.prepareActorUpdate?.bind(this),
+            isChannelName: (channelName) =>
+                this.incoming.isChannelName(channelName),
         });
     }
 

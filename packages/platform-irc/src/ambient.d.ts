@@ -14,6 +14,12 @@ declare module "irc-socket-sasl" {
 }
 
 declare module "@sockethub/irc2as" {
+    export const DEFAULT_CHANTYPES: string;
+    export function isChannelName(
+        channelName: string,
+        chantypes?: string,
+    ): boolean;
+
     interface IrcToActivityStreamsOptions {
         server: string;
         contexts?: Array<string>;
@@ -31,6 +37,7 @@ declare module "@sockethub/irc2as" {
     export class IrcToActivityStreams {
         constructor(options: IrcToActivityStreamsOptions);
         input(data: unknown): void;
+        isChannelName(channelName: string): boolean;
         events: {
             on(event: string, handler: (...args: Array<unknown>) => void): void;
         };

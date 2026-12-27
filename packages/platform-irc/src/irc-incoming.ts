@@ -1,4 +1,9 @@
-import { type IncomingCtcp, IrcToActivityStreams } from "@sockethub/irc2as";
+import {
+    DEFAULT_CHANTYPES,
+    type IncomingCtcp,
+    IrcToActivityStreams,
+    isChannelName as isIrcChannelName,
+} from "@sockethub/irc2as";
 import type {
     ActivityStream,
     Logger,
@@ -58,6 +63,13 @@ export class IrcIncoming {
         this.jobs = options.jobs;
         this.sendToClient = options.sendToClient;
         this.updateActor = options.updateActor;
+    }
+
+    /** Whether a channel name uses a prefix from the server's live CHANTYPES. */
+    isChannelName(channelName: string): boolean {
+        return this.irc2as
+            ? this.irc2as.isChannelName(channelName)
+            : isIrcChannelName(channelName, DEFAULT_CHANTYPES);
     }
 
     /** Start translating lines from a newly connected client. */

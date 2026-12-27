@@ -374,14 +374,35 @@ describe("IrcToActivityStreams", () => {
     // RFC 2812 prefixes ops with "@" and voiced users with "+". UnrealIRCd and
     // InspIRCd also send "~", "&", "%", and "!". The prefix is not part of the
     it("ignores NAMES for a channel type it does not route", (done) => {
-        // Only `#` rooms are recognised as channels; a `&local` reply must
-        // not surface as an attendance message with an `undefined` room id.
+        // Prefixes outside the server's CHANTYPES (default `#&`) are not
+        // recognised as channels; a `+local` reply must not surface as an
+        // attendance message with an `undefined` room id.
         irc2as.events.on("incoming", (stream) => {
             done(new Error(`unexpected message ${JSON.stringify(stream)}`));
         });
+        irc2as.input(":irc.example.net 353 alice @ +local :alice bob");
+        irc2as.input(":irc.example.net 366 alice +local :End of /NAMES list.");
+        setTimeout(done, 0);
+    });
+
+    it("emits attendance for NAMES on an &local room", (done) => {
+        irc2as.events.on("incoming", (stream) => {
+            expect(stream.type).toEqual("query");
+            expect(stream.actor).toEqual({
+                type: "room",
+                id: "&local@localhost",
+                name: "&local",
+            });
+            expect(stream.target).toEqual({
+                type: "person",
+                id: "alice@localhost",
+                name: "alice",
+            });
+            expect(stream.object.members).toEqual(["alice", "bob"]);
+            done();
+        });
         irc2as.input(":irc.example.net 353 alice @ &local :alice bob");
         irc2as.input(":irc.example.net 366 alice &local :End of /NAMES list.");
-        setTimeout(done, 0);
     });
 
     it("keeps the role of a nick named __proto__", (done) => {
@@ -538,6 +559,70 @@ describe("IrcToActivityStreams", () => {
             );
         }
         irc2as.input(":irc.example.net 323 alice :End of /LIST");
+    });
+
+    it("emits room targets for &local PRIVMSG, JOIN, PART and TOPIC", () => {
+        const streams = [];
+        irc2as.events.on("incoming", (stream) => streams.push(stream));
+        irc2as.input(":alice!user@example.test PRIVMSG &local :hello");
+        irc2as.input(":alice!user@example.test JOIN &local");
+        irc2as.input(":alice!user@example.test PART &local :bye");
+        irc2as.input(":alice!user@example.test TOPIC &local :new topic");
+
+        expect(streams).toHaveLength(4);
+        for (const stream of streams) {
+            expect(stream.target).toEqual({
+                type: "room",
+                id: "&local@localhost",
+                name: "&local",
+            });
+        }
+        expect(streams[0].object).toEqual({
+            type: "message",
+            content: "hello",
+        });
+        expect(streams[3].object).toEqual({
+            type: "topic",
+            content: "new topic",
+        });
+    });
+
+    it("reads a trailing JOIN for a non-# channel", (done) => {
+        irc2as.events.on("incoming", (stream) => {
+            expect(stream.type).toEqual("join");
+            expect(stream.target).toEqual({
+                type: "room",
+                id: "&local@localhost",
+                name: "&local",
+            });
+            done();
+        });
+        irc2as.input(":alice!user@example.test JOIN :&local");
+    });
+
+    it("honours live CHANTYPES for + and ! channel targets", () => {
+        const streams = [];
+        irc2as.events.on("incoming", (stream) => streams.push(stream));
+        irc2as.input(
+            ":irc.example.net 005 alice CHANTYPES=+#! CHANMODES=beI,fkL,lj,psmnt :are supported",
+        );
+        irc2as.input(":alice!user@example.test PRIVMSG +modeless :hello");
+        irc2as.input(
+            ":alice!user@example.test NOTICE !ABCDESecret :secret notice",
+        );
+
+        expect(streams.map((stream) => stream.target)).toEqual([
+            {
+                type: "room",
+                id: "+modeless@localhost",
+                name: "+modeless",
+            },
+            {
+                type: "room",
+                id: "!ABCDESecret@localhost",
+                name: "!ABCDESecret",
+            },
+        ]);
     });
 
     it("keeps a positional JOIN channel when the realname is trailing", (done) => {

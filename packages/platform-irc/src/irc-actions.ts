@@ -1,3 +1,7 @@
+import {
+    DEFAULT_CHANTYPES,
+    isChannelName as isIrcChannelName,
+} from "@sockethub/irc2as";
 import type {
     ActivityStream,
     Logger,
@@ -11,36 +15,42 @@ import type { IrcSession } from "./irc-session.js";
 import type { PlatformIrcCredentialsObject } from "./types.js";
 
 const BARE_ROOM_ERROR =
-    "IRC room targets must be server-qualified as '#channel@server'";
+    "IRC room targets must be server-qualified as '<channel>@server'";
 
 /**
  * Resolve an activity target to its IRC recipient (channel or nick).
  *
  * Targets are server-qualified for consistency with what the platform emits
- * (see irc2as): rooms are addressed as `#channel@server` and users
+ * (see irc2as): rooms are addressed as `<channel>@server` and users
  * (private messages) as
  * `nick@server` — the same `@server` suffix for both. Returns `null` for a
- * `room` target that isn't server-qualified (a bare channel), which callers
- * reject — bare channel names are no longer accepted.
+ * `room` target that isn't server-qualified (a bare channel) or whose channel
+ * prefix is not accepted by the supplied channel-name predicate.
  *
  * @param target activity stream target (`job.target`)
- * @returns the IRC channel (`#channel`) or nick, or `null` for a bare room
+ * @param isChannelName predicate for the server's live CHANTYPES
+ * @returns the IRC channel (`#channel`, `&channel`, ...) or nick, or `null`
  */
-export function resolveIrcTarget(target?: {
-    id?: string;
-    name?: string;
-    type?: string;
-}): string | null {
+export function resolveIrcTarget(
+    target?: {
+        id?: string;
+        name?: string;
+        type?: string;
+    },
+    isChannelName: (channelName: string) => boolean = (channelName) =>
+        isIrcChannelName(channelName, DEFAULT_CHANTYPES),
+): string | null {
     const id = target?.id ?? "";
     const at = id.lastIndexOf("@");
     if (target?.type === "room") {
-        if (at <= 0 || !id.startsWith("#") || at === id.length - 1) {
+        if (at <= 0 || at === id.length - 1) {
             // bare channel (no server) — rejected for consistency with inbound
             return null;
         }
-        // #channel@server -> #channel. Splitting at the final `@` preserves
+        // <channel>@server -> <channel>. Splitting at the final `@` preserves
         // any `@` characters that are part of the IRC channel name.
-        return id.slice(0, at);
+        const channel = id.slice(0, at);
+        return isChannelName(channel) ? channel : null;
     }
     // nick@server -> nick (private message); otherwise pass through
     return at !== -1 ? id.slice(0, at) : id;
@@ -93,6 +103,7 @@ export interface IrcActionsOptions {
     jobs: IrcJobTracker;
     updateActor: PlatformUpdateActor;
     prepareActorUpdate: () => PlatformPrepareActorUpdate | undefined;
+    isChannelName: (channelName: string) => boolean;
 }
 
 /**
@@ -170,10 +181,11 @@ export class IrcActions {
             if (err) {
                 return done(err);
             }
-            const channel = resolveIrcTarget(job.target);
-            if (!channel) {
-                return done(BARE_ROOM_ERROR);
+            const resolved = this.resolveRoomChannel(job.target);
+            if ("error" in resolved) {
+                return done(resolved.error);
             }
+            const { channel } = resolved;
             if (this.channels.has(channel)) {
                 this.log.debug(`channel ${channel} already joined`);
                 return done();
@@ -203,10 +215,11 @@ export class IrcActions {
             if (err) {
                 return done(err);
             }
-            const channel = resolveIrcTarget(job.target);
-            if (!channel) {
-                return done(BARE_ROOM_ERROR);
+            const resolved = this.resolveRoomChannel(job.target);
+            if ("error" in resolved) {
+                return done(resolved.error);
             }
+            const { channel } = resolved;
             this.log.debug(`left ${channel}`);
             this.channels.delete(channel);
             this.lostChannels.delete(channel);
@@ -237,9 +250,22 @@ export class IrcActions {
             if (typeof job.object.content !== "string") {
                 return done("cannot send message with no object.content");
             }
-            const recipient = resolveIrcTarget(job.target);
-            if (!recipient) {
-                return done(BARE_ROOM_ERROR);
+            let recipient: string;
+            if (job.target?.type === "room") {
+                const resolved = this.resolveRoomChannel(job.target);
+                if ("error" in resolved) {
+                    return done(resolved.error);
+                }
+                recipient = resolved.channel;
+            } else {
+                const resolved = resolveIrcTarget(
+                    job.target,
+                    this.options.isChannelName,
+                );
+                if (!resolved) {
+                    return done(BARE_ROOM_ERROR);
+                }
+                recipient = resolved;
             }
 
             const outgoing = parseOutgoingMessage(job.object.content);
@@ -327,10 +353,11 @@ export class IrcActions {
                 });
                 client.raw(["NICK", job.target.name]);
             } else if (job.object.type === "topic") {
-                const channel = resolveIrcTarget(job.target);
-                if (!channel) {
-                    return done(BARE_ROOM_ERROR);
+                const resolved = this.resolveRoomChannel(job.target);
+                if ("error" in resolved) {
+                    return done(resolved.error);
                 }
+                const { channel } = resolved;
                 this.log.debug(`changing topic in channel ${channel}`);
                 this.jobs.awaitPong(done);
                 client.raw(["topic", channel, job.object.content]);
@@ -374,16 +401,17 @@ export class IrcActions {
                 client.raw(mask ? ["LIST", mask] : ["LIST"]);
                 done();
             } else if (job.object.type === "attendance") {
-                // `resolveIrcTarget` returns null for a bare (non
-                // server-qualified) room target, so we never emit a bare
-                // `NAMES` (no channel argument): IRC servers answer that with
-                // the entire network channel list, flooding the client with
-                // presence for rooms it never joined. See
-                // sockethub/sockethub#1085.
-                const channel = resolveIrcTarget(job.target);
-                if (!channel) {
-                    return done(BARE_ROOM_ERROR);
+                // `resolveRoomChannel` rejects a bare (non server-qualified)
+                // room target and a prefix outside the server's CHANTYPES, so
+                // we never emit a bare `NAMES` (no channel argument): IRC
+                // servers answer that with the entire network channel list,
+                // flooding the client with presence for rooms it never joined.
+                // See sockethub/sockethub#1085.
+                const resolved = this.resolveRoomChannel(job.target);
+                if ("error" in resolved) {
+                    return done(resolved.error);
                 }
+                const { channel } = resolved;
                 this.log.debug(`query() - sending NAMES for ${channel}`);
                 client.raw(["NAMES", channel]);
                 done();
@@ -393,8 +421,27 @@ export class IrcActions {
         });
     }
 
+    private resolveRoomChannel(target?: {
+        id?: string;
+        name?: string;
+        type?: string;
+    }): { channel: string } | { error: string } {
+        const id = target?.id ?? "";
+        const at = id.lastIndexOf("@");
+        if (at <= 0 || at === id.length - 1) {
+            return { error: BARE_ROOM_ERROR };
+        }
+        const channel = id.slice(0, at);
+        if (!this.options.isChannelName(channel)) {
+            return {
+                error: `IRC channel '${channel}' is not allowed by the server's CHANTYPES`,
+            };
+        }
+        return { channel };
+    }
+
     private isJoined(recipient: string) {
-        if (recipient.indexOf("#") === 0) {
+        if (this.options.isChannelName(recipient)) {
             return this.channels.has(recipient);
         }
         // usernames are always OK to send to

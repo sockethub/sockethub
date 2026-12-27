@@ -24,9 +24,12 @@ with `/me`.
 
 ## Usage
 
-IRC room targets use `#channel@server` in `target.id` (for example
-`#general@irc.libera.chat`). When you include `target.name`, use the channel
-name as it appears on IRC (for example `#general`).
+IRC room targets use `<prefix>channel@server` in `target.id`. The channel
+prefix must be one of the server's `CHANTYPES` (RFC 2811 defines `#`, `&`,
+`+`, and `!`; before the server advertises `CHANTYPES`, Sockethub accepts `#`
+and `&`), for example `#general@irc.libera.chat` or
+`&local@irc.libera.chat`. When you include `target.name`, use the channel name
+as it appears on IRC (for example `#general` or `&local`).
 
 ### Send Message Example
 
