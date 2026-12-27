@@ -101,6 +101,12 @@ name as it appears on IRC (for example `#general`).
 }
 ```
 
+A `send` or topic `update` fails when the server rejects it. The callback
+`error` is the server's reason text. These numeric replies fail the command
+instead of letting the trailing PONG report success: 401 (no such nick),
+402 (no such server), 404 (cannot send to channel), 407 (too many targets),
+411 (no recipient), 412 (no text to send), and 442 (not on that channel).
+
 ### Update Topic Example
 
 ```json

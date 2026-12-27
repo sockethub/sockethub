@@ -632,6 +632,117 @@ describe("Initialize IRC Platform", () => {
                 platform.jobs.completeNext();
             });
 
+            it("fails a send when the server says the nick does not exist", async () => {
+                let failure: unknown = "pending";
+                platform.send(
+                    {
+                        "@context": IRC_CONTEXT,
+                        type: "send",
+                        actor: actor,
+                        object: { content: "hello?" },
+                        target: {
+                            type: "person",
+                            id: "nosuchnick@irc.example.com",
+                            name: "nosuchnick",
+                        },
+                    } as ActivityStream,
+                    (err: unknown) => {
+                        failure = err ?? null;
+                    },
+                );
+                await new Promise((resolve) => setImmediate(resolve));
+
+                // 401 used to be unprocessed, so the trailing PONG completed
+                // the send as success even though the server dropped it.
+                platform.incoming.irc2as.input(
+                    ":irc.example.com 401 testingham nosuchnick :No such nick/channel",
+                );
+                await new Promise((resolve) => setImmediate(resolve));
+
+                expect(failure).toEqual("No such nick/channel");
+                expect(platform.jobs.size).toEqual(0);
+            });
+
+            it("does not let the PONG from a rejected send complete the next send", async () => {
+                let first: unknown = "pending";
+                platform.send(
+                    {
+                        "@context": IRC_CONTEXT,
+                        type: "send",
+                        actor: actor,
+                        object: { content: "hello?" },
+                        target: {
+                            type: "person",
+                            id: "nosuchnick@irc.example.com",
+                            name: "nosuchnick",
+                        },
+                    } as ActivityStream,
+                    (err: unknown) => {
+                        first = err ?? null;
+                    },
+                );
+                await new Promise((resolve) => setImmediate(resolve));
+                platform.incoming.irc2as.input(
+                    ":irc.example.com 401 testingham nosuchnick :No such nick/channel",
+                );
+                expect(first).toEqual("No such nick/channel");
+
+                let second: unknown = "pending";
+                platform.send(
+                    {
+                        "@context": IRC_CONTEXT,
+                        type: "send",
+                        actor: actor,
+                        object: { content: "still here" },
+                        target: {
+                            type: "person",
+                            id: "alice@irc.example.com",
+                            name: "alice",
+                        },
+                    } as ActivityStream,
+                    (err: unknown) => {
+                        second = err ?? null;
+                    },
+                );
+                await new Promise((resolve) => setImmediate(resolve));
+
+                platform.incoming.irc2as.input(
+                    ":irc.example.com PONG irc.example.com :testingham",
+                );
+                expect(second).toEqual("pending");
+                expect(platform.jobs.size).toEqual(1);
+
+                platform.incoming.irc2as.input(
+                    ":irc.example.com PONG irc.example.com :testingham",
+                );
+                expect(second).toEqual(null);
+            });
+
+            it("fails a channel send the server rejects", async () => {
+                platform.actions.channels.add("#a-room");
+                let failure: unknown = "pending";
+                platform.send(
+                    {
+                        "@context": IRC_CONTEXT,
+                        type: "send",
+                        actor: actor,
+                        object: { content: "hello channel" },
+                        target: targetRoom,
+                    } as ActivityStream,
+                    (err: unknown) => {
+                        failure = err ?? null;
+                    },
+                );
+                await new Promise((resolve) => setImmediate(resolve));
+                platform.incoming.irc2as.input(
+                    ":irc.example.com 404 testingham #a-room :Cannot send to channel",
+                );
+                await new Promise((resolve) => setImmediate(resolve));
+
+                expect(failure).toEqual("Cannot send to channel");
+                expect(platform.jobs.size).toEqual(0);
+            });
+
             describe("incoming CTCP", () => {
                 let rawCalls: Array<unknown>;
                 let delivered: Array<ActivityStream>;
