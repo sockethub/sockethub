@@ -314,29 +314,6 @@ describe("iCalendar generation", () => {
         expect(item.completedTime).toBeUndefined();
     });
 
-    it("drops recurrence and contact fields the response schema rejects", () => {
-        const item = parseICalendar(
-            [
-                "BEGIN:VCALENDAR",
-                "BEGIN:VEVENT",
-                "UID:odd",
-                "SUMMARY:Odd",
-                "DTSTART:20260803T150000Z",
-                "RRULE:FREQ=HOURLY",
-                "ORGANIZER:mailto:not-an-email",
-                "URL:not a uri",
-                "END:VEVENT",
-                "END:VCALENDAR",
-                "",
-            ].join("\r\n"),
-            "https://calendar.example/odd.ics",
-        );
-        expect(item.recurrence).toBeUndefined();
-        expect(item.organizer).toBeUndefined();
-        expect(item.url).toBeUndefined();
-        expect(item.startTime).toBe("2026-08-03T15:00:00Z");
-    });
-
     it("parses items returned by a CalDAV server", () => {
         const generated = buildICalendar({ type: "task", uid: "task-1", name: "Do it", due: "2026-08-04", allDay: true });
         expect(parseICalendar(generated.body, "https://calendar.example/tasks/task-1.ics", '"v1"')).toMatchObject({

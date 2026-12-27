@@ -362,6 +362,60 @@ describe("read-only recurrence fields", () => {
         ).toBeTrue();
     });
 
+    const read = (component: "VEVENT" | "VTODO", ...lines: string[]) =>
+        parseICalendar(
+            [`BEGIN:${component}`, "UID:odd", "SUMMARY:Odd", ...lines, `END:${component}`].join("\r\n"),
+            "https://calendar.example/cal/odd.ics",
+            '"1"',
+        );
+
+    // The server drops the whole collection when one value is invalid.
+    for (const [field, ...lines] of [
+        ["url", "URL:https://example.com/stra\u00dfe"],
+        ["url", "URL:"],
+        ["organizer", "ORGANIZER:/principals/alice/"],
+        ["attendees", "ATTENDEE:mailto:j\u00fcrgen@example.de"],
+        ["attachments", "ATTACH:https://example.com/a b.pdf"],
+        ["reminders", "BEGIN:VALARM", "ACTION:EMAIL", "TRIGGER:-PT5M", "ATTENDEE:mailto:a..b@example.com", "END:VALARM"],
+        ["recurrence", "RRULE:FREQ=HOURLY"],
+        ["recurrence", "RRULE:FREQ=WEEKLY;INTERVAL=x"],
+        ["endTime", "DTEND:soon"],
+        ["sequence", "SEQUENCE:99999999999"],
+    ]) {
+        it(`omits ${field} the response schema rejects: ${lines.join(" ")}`, () => {
+            const item = read("VEVENT", "DTSTART:20260803T150000Z", ...lines);
+            expect(item).not.toHaveProperty(field);
+            expect(item.startTime).toBe("2026-08-03T15:00:00Z");
+            expect(validateResponse(collection(item))).toBeTrue();
+        });
+    }
+
+    it("keeps the valid attendees next to an invalid one", () => {
+        const item = read(
+            "VEVENT",
+            "DTSTART:20260803T150000Z",
+            "ATTENDEE:urn:uuid:1",
+            "ATTENDEE:mailto:bob@example.com",
+        );
+        expect(item.attendees).toEqual([{ email: "bob@example.com" }]);
+        expect(validateResponse(collection(item))).toBeTrue();
+    });
+
+    it("trusts STATUS over a stale COMPLETED stamp", () => {
+        for (const [status, expected] of [
+            ["STATUS:NEEDS-ACTION", "needs-action"],
+            ["STATUS:CANCELLED", "cancelled"],
+        ]) {
+            const item = read("VTODO", status, "COMPLETED:20260801T000000Z");
+            expect(item.status).toBe(expected as typeof item.status);
+            expect(item.completedTime).toBeUndefined();
+            expect(validateResponse(collection(item))).toBeTrue();
+        }
+        const implied = read("VTODO", "COMPLETED:20260801T000000Z");
+        expect(implied).toMatchObject({ status: "completed", completedTime: "2026-08-01T00:00:00Z" });
+        expect(validateResponse(collection(implied))).toBeTrue();
+    });
+
     it("accepts override text longer than the input limits", () => {
         const recurrenceId = "2026-08-17";
         const override = {
