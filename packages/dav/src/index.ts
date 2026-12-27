@@ -110,13 +110,22 @@ export function successfulProps(
     return {};
 }
 
-export function davHref(value: unknown): string | undefined {
+/**
+ * Text of a DAV property. An element with attributes, such as
+ * `calendar-data` or `address-data` carrying `content-type`, parses to an
+ * object whose `#text` holds the payload.
+ */
+export function propertyText(value: unknown): string | undefined {
     if (typeof value === "string") return value;
     if (value && typeof value === "object") {
         const text = (value as Record<string, unknown>)["#text"];
         if (typeof text === "string") return text;
     }
     return undefined;
+}
+
+export function davHref(value: unknown): string | undefined {
+    return propertyText(value);
 }
 
 export function propertyHref(value: unknown): string | undefined {
@@ -749,13 +758,8 @@ export class DavClient {
         const resources: DavSyncResource[] = [];
         const missing = new Map<string, unknown>();
         const add = (id: string, value: unknown, etag: unknown) => {
-            // An element with attributes, such as content-type, parses to
-            // an object holding its text.
-            const data =
-                value && typeof value === "object"
-                    ? (value as Record<string, unknown>)["#text"]
-                    : value;
-            if (typeof data !== "string") return false;
+            const data = propertyText(value);
+            if (data === undefined) return false;
             resources.push({
                 id,
                 data,

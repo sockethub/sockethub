@@ -193,6 +193,35 @@ describe("CardDAV client", () => {
     });
 });
 
+describe("CardDAV query", () => {
+    it("returns contacts when address-data carries content-type", async () => {
+        // The query asks for address-data with content-type="text/vcard".
+        // Servers that echo that attribute used to make every contact vanish.
+        const card =
+            "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:alice-1\r\nFN:Alice\r\nEND:VCARD\r\n";
+        const fetch: DavFetch = async () =>
+            new Response(
+                `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:carddav"><d:response><d:href>/books/alice/a.vcf</d:href><d:propstat><d:prop><d:getetag>"1"</d:getetag><c:address-data content-type="text/vcard">${card}</c:address-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`,
+                { status: 207 },
+            );
+        const client = new CardDavClient(
+            "https://contacts.example/",
+            { token: "t" },
+            15_000,
+            { fetch },
+        );
+        const contacts = await client.query({
+            id: "https://contacts.example/books/alice/",
+            type: "addressBook",
+            name: "Contacts",
+        });
+        await client.close();
+        expect(contacts.map((item) => [item.id, item.uid, item.etag])).toEqual([
+            ["https://contacts.example/books/alice/a.vcf", "alice-1", '"1"'],
+        ]);
+    });
+});
+
 describe("CardDAV sync", () => {
     it("parses changed contacts and keeps removals", async () => {
         const card =

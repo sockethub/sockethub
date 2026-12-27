@@ -439,6 +439,32 @@ describe("CalDAV client", () => {
         expect(methods[3]?.match).toBe('"v2"');
         expect(methods[5]?.body).toContain("SUMMARY:Renamed\r\n");
     });
+
+    it("returns query items when calendar-data carries content-type", async () => {
+        // RFC 4791 allows content-type and version on calendar-data. Those
+        // attributes make the XML parser return an object, and treating that
+        // as a missing payload used to drop every matching resource.
+        globalThis.fetch = (async () =>
+            new Response(
+                `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>/calendars/alice/work/item.ics</d:href><d:propstat><d:prop><d:getetag>"v1"</d:getetag><c:calendar-data content-type="text/calendar" version="2.0">BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:item-1\r\nSUMMARY:Item\r\nDTSTART:20260803T090000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`,
+                { status: 207 },
+            )) as typeof fetch;
+        const client = CalDavClient("https://calendar.example/dav/", {
+            username: "alice",
+            password: "secret",
+        });
+        const calendar = {
+            id: "https://calendar.example/calendars/alice/work/",
+            type: "calendar" as const,
+            name: "Work",
+            components: ["event" as const],
+        };
+        const queried = await client.query(calendar, { type: "event" });
+        expect(queried).toHaveLength(1);
+        expect(queried[0]?.uid).toBe("item-1");
+        expect(queried[0]?.etag).toBe('"v1"');
+        await client.close();
+    });
 });
 
 describe("CalDAV sync", () => {
