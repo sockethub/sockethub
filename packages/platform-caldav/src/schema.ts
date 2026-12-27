@@ -153,6 +153,14 @@ const eventObject = {
         status: { enum: ["tentative", "confirmed", "cancelled"] },
     },
 };
+const completedTimeNeedsStatus = {
+    if: { required: ["completedTime"] },
+    // biome-ignore lint/suspicious/noThenProperty: JSON Schema conditional keyword
+    then: {
+        properties: { status: { const: "completed" } },
+        required: ["status"],
+    },
+};
 const taskObject = {
     type: "object",
     required: ["type", "name"],
@@ -178,14 +186,7 @@ const taskObject = {
             // biome-ignore lint/suspicious/noThenProperty: JSON Schema conditional keyword
             then: { required: ["completedTime"] },
         },
-        {
-            if: { required: ["completedTime"] },
-            // biome-ignore lint/suspicious/noThenProperty: JSON Schema conditional keyword
-            then: {
-                properties: { status: { const: "completed" } },
-                required: ["status"],
-            },
-        },
+        completedTimeNeedsStatus,
     ],
 };
 const deleteObject = {
@@ -274,27 +275,42 @@ function exceptionFields(properties: Record<string, unknown>) {
         },
     };
 }
+// Reads copy stored calendar text as-is. Input limits on those fields would
+// drop the whole query or sync collection over one long SUMMARY or DESCRIPTION.
+const responseShared = {
+    uid: { type: "string", minLength: 1 },
+    name: { type: "string", minLength: 1 },
+    content: { type: "string" },
+    location: { type: "string" },
+    timeZone: { type: "string", minLength: 1 },
+};
+export const responseItemProperties = {
+    event: {
+        ...eventObject.properties,
+        ...responseShared,
+        ...exceptionFields({
+            endTime: occurrenceDate,
+            status: eventObject.properties.status,
+        }),
+    },
+    task: {
+        ...taskObject.properties,
+        ...responseShared,
+        ...exceptionFields({
+            due: occurrenceDate,
+            status: taskObject.properties.status,
+        }),
+    },
+};
 const responseItem = {
     oneOf: [
-        {
-            ...eventObject,
-            properties: {
-                ...eventObject.properties,
-                ...exceptionFields({
-                    endTime: occurrenceDate,
-                    status: eventObject.properties.status,
-                }),
-            },
-        },
+        { ...eventObject, properties: responseItemProperties.event },
+        // RFC 5545 makes COMPLETED optional even when STATUS is COMPLETED,
+        // so only writes require completedTime.
         {
             ...taskObject,
-            properties: {
-                ...taskObject.properties,
-                ...exceptionFields({
-                    due: occurrenceDate,
-                    status: taskObject.properties.status,
-                }),
-            },
+            properties: responseItemProperties.task,
+            allOf: [completedTimeNeedsStatus],
         },
     ],
 };

@@ -305,6 +305,15 @@ describe("iCalendar generation", () => {
         );
     });
 
+    it("keeps a completed task that has no COMPLETED stamp", () => {
+        const item = parseICalendar(
+            "BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:done\r\nSUMMARY:Done\r\nSTATUS:COMPLETED\r\nEND:VTODO\r\nEND:VCALENDAR\r\n",
+            "https://calendar.example/done.ics",
+        );
+        expect(item.status).toBe("completed");
+        expect(item.completedTime).toBeUndefined();
+    });
+
     it("parses items returned by a CalDAV server", () => {
         const generated = buildICalendar({ type: "task", uid: "task-1", name: "Do it", due: "2026-08-04", allDay: true });
         expect(parseICalendar(generated.body, "https://calendar.example/tasks/task-1.ics", '"v1"')).toMatchObject({

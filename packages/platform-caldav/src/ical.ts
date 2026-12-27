@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { omitInvalidFields } from "./readable.js";
 import { timeZoneLines } from "./timezone.js";
 import type {
     AttachmentInput,
@@ -843,8 +844,16 @@ export function parseICalendar(
         if (item.startTime && DATE_ONLY.test(item.startTime))
             item.allDay = true;
     }
-    if (component === "task" && first("COMPLETED"))
-        item.completedTime = parseDate(first("COMPLETED")?.value ?? "");
+    const completedTime = utcTimestamp(first("COMPLETED")?.value);
+    // A reopened or cancelled task can keep its old stamp. STATUS decides.
+    if (
+        component === "task" &&
+        completedTime &&
+        (item.status ?? "completed") === "completed"
+    ) {
+        item.completedTime = completedTime;
+        item.status = "completed";
+    }
     const percentComplete = Number(first("PERCENT-COMPLETE")?.value);
     if (
         component === "task" &&
@@ -962,7 +971,7 @@ export function parseICalendar(
         const present = reminders.filter((entry) => entry !== undefined);
         if (present.length) item.reminders = present;
     }
-    return item;
+    return omitInvalidFields(item);
 }
 
 /** Whether rewriting this resource can preserve all recurrence semantics. */
