@@ -165,6 +165,10 @@ export class IrcActions {
             this.log.debug(`left ${channel}`);
             this.channels.delete(channel);
             client.raw(["PART", channel]);
+            // leave() does not wait for the server, but a rejected PART (442)
+            // must not fail the command that runs next.
+            this.jobs.awaitPong(() => {});
+            client.raw(`PING ${job.actor.name}`);
             done();
         });
     }
@@ -203,16 +207,7 @@ export class IrcActions {
                 client.raw(
                     `PRIVMSG ${recipient} :\x01ACTION ${job.object.content}\x01`,
                 );
-                // /me reports success without the PING/PONG round-trip used
-                // by normal sends. IRC servers only echo PRIVMSG back to the
-                // sender when the IRCv3 `echo-message` capability is
-                // negotiated, and this platform only requests `sasl`, so
-                // nothing comes back that could complete another job. If
-                // `echo-message` is ever enabled, the regular send path would
-                // also need to dedupe echoed PRIVMSGs.
-                return done();
-            }
-            if (job.object.type === "notice") {
+            } else if (job.object.type === "notice") {
                 client.raw(`NOTICE ${recipient} :${job.object.content}`);
             } else if (this.isJoined(recipient)) {
                 client.raw(`PRIVMSG ${recipient} :${job.object.content}`);

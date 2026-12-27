@@ -193,6 +193,12 @@ export class IrcIncoming {
         }
         // `from` and `args` came off a single IRC line, so they cannot
         // carry a line break.
-        this.session.client?.raw(`NOTICE ${ctcp.from} :\u0001${reply}\u0001`);
+        const client = this.session.client;
+        if (!client) return;
+        client.raw(`NOTICE ${ctcp.from} :\u0001${reply}\u0001`);
+        // Some servers answer 401 when the requester has already left. That
+        // must not fail a command the client is waiting on.
+        this.jobs.awaitPong(() => {});
+        client.raw(`PING ${ctcp.command}`);
     }
 }

@@ -301,6 +301,35 @@ describe("IrcToActivityStreams", () => {
         done();
     });
 
+    it("reports send and topic rejections instead of leaving them unprocessed", (done) => {
+        const seen = [];
+        irc2as.events.on("error", (stream) => {
+            seen.push(stream.error);
+        });
+        irc2as.events.on("unprocessed", () => {
+            done(new Error("send rejection was left unprocessed"));
+        });
+        irc2as.input(
+            ":irc.example.net 401 alice nosuchnick :No such nick/channel",
+        );
+        irc2as.input(
+            ":irc.example.net 404 alice #room :Cannot send to channel",
+        );
+        irc2as.input(
+            ":irc.example.net 404 alice &local :Cannot send to channel",
+        );
+        irc2as.input(":irc.example.net 442 alice #room :You're not on that channel");
+        irc2as.input(":irc.example.net 401 alice nosuchnick NoSuchNick");
+        expect(seen).toEqual([
+            "No such nick/channel",
+            "Cannot send to channel",
+            "Cannot send to channel",
+            "You're not on that channel",
+            "NoSuchNick",
+        ]);
+        done();
+    });
+
     it("reads a nick change that omits the trailing colon", (done) => {
         irc2as.events.on("incoming", (stream) => {
             expect(stream.actor).toEqual({

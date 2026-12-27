@@ -16,7 +16,14 @@ const ERR_TEMP_UNAVAIL = "437";
 // Not in RFC 1459. solanum (Libera), ircu, and Unreal send it when a nick
 // change exceeds the server's nick-flood limit.
 const ERR_NICK_TOO_FAST = "438";
+const ERR_NO_SUCH_NICK = "401";
+const ERR_NO_SUCH_SERVER = "402";
 const ERR_NO_CHANNEL = "403";
+const ERR_CANNOT_SEND_TO_CHAN = "404";
+const ERR_TOO_MANY_TARGETS = "407";
+const ERR_NO_RECIPIENT = "411";
+const ERR_NO_TEXT_TO_SEND = "412";
+const ERR_NOT_ON_CHANNEL = "442";
 const ERR_NOT_INVITED = "471";
 const ERR_BADMODE = "472";
 const ERR_INVITE_ONLY = "473";
@@ -230,6 +237,24 @@ export class IrcToActivityStreams {
             /** */
             case ERR_NO_CHANNEL: // no such channel
                 ase.joinError(pos2);
+                break;
+
+            // PRIVMSG/NOTICE rejections, and TOPIC while not on the channel.
+            // These used to be unprocessed, so the PONG after the command
+            // completed the send or topic change as success.
+            case ERR_NO_SUCH_NICK:
+            case ERR_NO_SUCH_SERVER:
+            case ERR_CANNOT_SEND_TO_CHAN:
+            case ERR_TOO_MANY_TARGETS:
+            case ERR_NO_RECIPIENT:
+            case ERR_NO_TEXT_TO_SEND:
+            case ERR_NOT_ON_CHANNEL:
+                ase.serviceError(
+                    pos2 || pos1,
+                    trailingParam(content, pos3) ||
+                        trailingParam(content, pos2) ||
+                        "message rejected",
+                );
                 break;
 
             /** */
