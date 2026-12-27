@@ -765,6 +765,7 @@ describe("Initialize IRC Platform", () => {
                         [
                             `NOTICE alice :\u0001VERSION Sockethub ${platform.schema.version}\u0001`,
                         ],
+                        ["PING VERSION"],
                     ]);
                 });
 
@@ -775,6 +776,7 @@ describe("Initialize IRC Platform", () => {
                     expect(delivered).toEqual([]);
                     expect(rawCalls).toEqual([
                         ["NOTICE alice :\u0001PING 1234567890\u0001"],
+                        ["PING PING"],
                     ]);
                 });
 
@@ -853,79 +855,114 @@ describe("Initialize IRC Platform", () => {
                 expect(rawCalls).toHaveLength(0);
             });
 
-            // Regression coverage for the /me handling: /me must report
-            // synchronous success without enqueueing a jobQueue handler.
-            // See the long comment in src/index.ts for the protocol-level
-            // reasoning (no echo-message capability => no incoming event
-            // for the sender's PRIVMSG/CTCP ACTION).
-            it("send() /me completes synchronously without queueing", async () => {
+            it("send() /me frames a CTCP ACTION and waits for its PONG", async () => {
                 const rawCalls: Array<unknown> = [];
                 platform.session.client.raw = (...args) => rawCalls.push(args);
-                expect(platform.jobs.size).toEqual(0);
-                const meErr = await new Promise((resolve) => {
-                    platform.send(
-                        {
-                            "@context": IRC_CONTEXT,
-                            type: "send",
-                            actor: actor,
-                            object: { content: "/me waves" },
-                            target: targetRoom,
-                        } as ActivityStream,
-                        (err: unknown) => resolve(err),
-                    );
-                });
-                expect(meErr).toBeUndefined();
-                expect(platform.jobs.size).toEqual(0);
-                // CTCP ACTION framing: payload delimited by 0x01 bytes
-                expect(rawCalls).toEqual([
-                    [
-                        `PRIVMSG ${targetRoom.name} :${String.fromCharCode(1)}ACTION waves${String.fromCharCode(1)}`,
-                    ],
-                ]);
-            });
-
-            it("send() /me does not consume an in-flight job's handler", async () => {
-                // Queue a normal send first; do NOT complete it.
-                let normalDoneCalls = 0;
+                let result: unknown = "pending";
                 platform.send(
                     {
                         "@context": IRC_CONTEXT,
                         type: "send",
                         actor: actor,
-                        object: { content: "first message" },
+                        object: { content: "/me waves" },
                         target: targetRoom,
                     } as ActivityStream,
-                    () => {
-                        normalDoneCalls++;
+                    (err: unknown) => {
+                        result = err ?? null;
                     },
                 );
-                // Wait a tick for the async send path to push onto jobQueue.
-                await new Promise((r) => setImmediate(r));
-                expect(platform.jobs.size).toEqual(1);
+                await new Promise((resolve) => setImmediate(resolve));
+                expect(rawCalls).toEqual([
+                    [
+                        `PRIVMSG ${targetRoom.name} :\u0001ACTION waves\u0001`,
+                    ],
+                    [`PING ${actor.name}`],
+                ]);
+                expect(result).toEqual("pending");
+                platform.incoming.irc2as.input(
+                    ":irc.example.com PONG irc.example.com :testingham",
+                );
+                expect(result).toEqual(null);
+                expect(platform.jobs.size).toEqual(0);
+            });
 
-                // Now issue a /me. Its done callback should fire without
-                // touching the queued handler of the prior send.
-                const meErr = await new Promise((resolve) => {
+            // Each of these is refused while a later send is waiting. The
+            // refusal must not fail that send, and neither may its PONG.
+            const refusals: Array<[string, () => void, string]> = [
+                [
+                    "/me",
+                    () =>
+                        platform.send(
+                            {
+                                "@context": IRC_CONTEXT,
+                                type: "send",
+                                actor: actor,
+                                object: { content: "/me waves" },
+                                target: {
+                                    type: "person",
+                                    id: "gone@irc.example.com",
+                                    name: "gone",
+                                },
+                            } as ActivityStream,
+                            () => {},
+                        ),
+                    ":irc.example.com 401 testingham gone :No such nick/channel",
+                ],
+                [
+                    "leave",
+                    () =>
+                        platform.leave(
+                            {
+                                "@context": IRC_CONTEXT,
+                                type: "leave",
+                                actor: actor,
+                                target: targetRoom,
+                            } as ActivityStream,
+                            () => {},
+                        ),
+                    ":irc.example.com 442 testingham #a-room :You're not on that channel",
+                ],
+                [
+                    "CTCP reply",
+                    () =>
+                        platform.incoming.irc2as.input(
+                            ":gone!u@h PRIVMSG testingham :\u0001VERSION\u0001",
+                        ),
+                    ":irc.example.com 401 testingham gone :No such nick/channel",
+                ],
+            ];
+            for (const [name, command, refusal] of refusals) {
+                it(`does not fail the next send when a ${name} is refused`, async () => {
+                    command();
+                    let result: unknown = "pending";
                     platform.send(
                         {
                             "@context": IRC_CONTEXT,
                             type: "send",
                             actor: actor,
-                            object: { content: "/me sneaks in" },
-                            target: targetRoom,
+                            object: { content: "still here" },
+                            target: {
+                                type: "person",
+                                id: "alice@irc.example.com",
+                                name: "alice",
+                            },
                         } as ActivityStream,
-                        (err: unknown) => resolve(err),
+                        (err: unknown) => {
+                            result = err ?? null;
+                        },
                     );
+                    await new Promise((resolve) => setImmediate(resolve));
+                    platform.incoming.irc2as.input(refusal);
+                    platform.incoming.irc2as.input(
+                        ":irc.example.com PONG irc.example.com :testingham",
+                    );
+                    expect(result).toEqual("pending");
+                    platform.incoming.irc2as.input(
+                        ":irc.example.com PONG irc.example.com :testingham",
+                    );
+                    expect(result).toEqual(null);
                 });
-                expect(meErr).toBeUndefined();
-                expect(normalDoneCalls).toEqual(0);
-                expect(platform.jobs.size).toEqual(1);
-
-                // Drain the normal send's handler explicitly.
-                platform.jobs.completeNext();
-                expect(normalDoneCalls).toEqual(1);
-                expect(platform.jobs.size).toEqual(0);
-            });
+            }
 
             it("update() topic", (done) => {
                 platform.update(
