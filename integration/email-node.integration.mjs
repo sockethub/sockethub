@@ -208,7 +208,6 @@ const platform = new Email(session, {
         new ImapFlow({
             ...options,
             tls: { ...options.tls, ca },
-            autoIdleDelay: 10,
         }),
     smtp: (options) =>
         createTransport({ ...options, tls: { ...options.tls, ca } }),
@@ -272,6 +271,15 @@ try {
     assert.equal(received.object.uid, 2);
     assert.equal(received.object.content, "Second message");
     assert.deepEqual(fetchedSections, ["1", "1"]);
+    // Mail arriving outside IDLE is announced only once the client idles again.
+    const prompt = AbortSignal.timeout(5000);
+    const next = once(output, "post", { signal: prompt });
+    messages.push("Third message");
+    if (!idleTags.size) await once(events, "idle", { signal: prompt });
+    for (const socket of imapSockets)
+        if (!socket.destroyed) socket.write("* 3 EXISTS\r\n");
+    const [third] = await next;
+    assert.equal(third.object.uid, 3);
     await call((done) => platform.unwatch(job("unwatch"), done));
     const sent = await call((done) =>
         platform.send(

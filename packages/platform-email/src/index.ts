@@ -49,6 +49,9 @@ export type {
 const CONTEXT = buildCanonicalContext(PlatformEmailSchema.contextUrl);
 const MAX_BATCH_BYTES = 512 * 1024;
 const SCAN_WINDOW = 500;
+// Many servers announce new mail only during IDLE, so imapflow's 15 s default
+// delays it that long. Not 0, or IDLE would start between consecutive commands.
+const AUTO_IDLE_DELAY_MS = 500;
 
 function publishedAt(date: unknown): string | undefined {
     if (!(date instanceof Date) || Number.isNaN(date.getTime()))
@@ -235,6 +238,7 @@ export default class Email implements PersistentPlatformInterface {
                 maxLiteralSize: MAX_CHUNK_BYTES + 1,
                 maxResponseSize: MAX_CHUNK_BYTES * 2,
                 maxIdleTime: 5 * 60_000,
+                autoIdleDelay: AUTO_IDLE_DELAY_MS,
                 connectionTimeout: this.config.connectTimeoutMs,
                 greetingTimeout: this.config.connectTimeoutMs,
                 socketTimeout: 10 * 60_000,
