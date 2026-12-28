@@ -271,7 +271,7 @@ export class JobQueue extends JobBase {
 
     private async onCompleted(
         jobId: string,
-        returnvalue: unknown,
+        returnvalue: string,
         eventId: string,
     ): Promise<void> {
         const job = await this.getJob(jobId);
@@ -280,7 +280,7 @@ export class JobQueue extends JobBase {
             return;
         }
         this.log.debug(`completed ${job.data.title} ${job.data.msg.type}`);
-        this.emit("completed", job.data, returnvalue);
+        this.emit("completed", job.data, this.decryptResult(returnvalue));
         // Cleanup is not waited on by settleResults(): the result is
         // already delivered, and a slow Redis call must not hold up a
         // replacement.
@@ -308,7 +308,8 @@ export class JobQueue extends JobBase {
             });
     }
 
-    private async onFailed(jobId: string, failedReason: string): Promise<void> {
+    private async onFailed(jobId: string, storedReason: string): Promise<void> {
+        const failedReason = this.decryptFailure(storedReason);
         const job = await this.getJob(jobId);
         if (!job) {
             this.log.debug(

@@ -42,7 +42,7 @@ Sockethub is a protocol gateway that runs as four coordinated components:
 └────────────────┘     └─────────────────────┘    └─────────────────┘
 ```
 
-**Data Flow**: Credentials and job payloads are encrypted at rest in Redis and on the
+**Data Flow**: Credentials, job payloads and job results are encrypted at rest in Redis and on the
 server↔platform job queue. The browser↔server hop is plain Socket.IO — run it over HTTPS/WSS
 for transport encryption. Each phase handles specific responsibilities:
 
@@ -321,7 +321,8 @@ Every client WebSocket connection gets its own completely isolated environment:
 Redis and BullMQ provide reliable, encrypted communication between server and platforms:
 
 - **Async Processing**: Server doesn't block waiting for platform responses
-- **Message Encryption**: All job data encrypted before queuing
+- **Message Encryption**: Messages, results and failure reasons are encrypted
+  before they are stored
 - **Completed results**: Deleted from Redis once delivered to the caller. A
   restart does not resume another boot's queues. See
   [When a worker stops](#when-a-worker-stops).
@@ -377,7 +378,8 @@ Redis and BullMQ provide reliable, encrypted communication between server and pl
 ### Encryption Everywhere
 
 - **Session Keys**: Unique 32-character encryption key per client session
-- **Encrypted at rest**: credentials and job payloads are encrypted before being stored in Redis
+- **Encrypted at rest**: credentials, job payloads, job results and platform failure reasons
+  are encrypted before being stored in Redis
 - **Encrypted on the queue**: job messages are encrypted between the server and platform workers
 - **Transport**: the browser↔server Socket.IO hop is not app-encrypted — serve over HTTPS/WSS
 
@@ -406,7 +408,8 @@ see [Message limits](client-guide.md#message-limits) in the client guide.
 Encryption is not a middleware step — it happens inside `@sockethub/data-layer`
 (`JobQueue.createJob` → `encryptActivityStream`) when `platformInstance.queue.add()`
 is called; the worker decrypts via `decryptJobData` before running the platform
-handler.
+handler. It encrypts the handler's result or error message with the same secret,
+and `JobQueue` decrypts that before emitting `completed` or `failed`.
 
 ## Platform Types
 

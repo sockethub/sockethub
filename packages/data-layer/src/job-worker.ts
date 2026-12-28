@@ -14,7 +14,7 @@ import type { JobEncrypted, JobHandler, RedisConfig } from "./types.js";
  *
  * Connects to the same queue as its corresponding JobQueue instance and processes
  * jobs using a platform-specific handler function. Provides automatic decryption
- * of job data and error handling.
+ * of job data, encryption of results and failure reasons, and error handling.
  *
  * @example
  * ```typescript
@@ -133,9 +133,23 @@ export class JobWorker extends JobBase {
         await this.worker.close();
     }
 
-    protected async jobHandler(encryptedJob: JobEncrypted) {
-        const job = this.decryptJobData(encryptedJob);
-        this.log.debug(`handling ${job.title} ${job.msg.type}`);
-        return await this.handler(job);
+    /**
+     * BullMQ stores whatever this returns or throws in Redis, so both leave
+     * here encrypted. {@link JobQueue} decrypts them.
+     */
+    protected async jobHandler(encryptedJob: JobEncrypted): Promise<string> {
+        try {
+            const job = this.decryptJobData(encryptedJob);
+            this.log.debug(`handling ${job.title} ${job.msg.type}`);
+            return this.encryptResult(await this.handler(job));
+        } catch (err) {
+            // A new error, because BullMQ also stores the stack, and the
+            // original's repeats the message.
+            throw new Error(
+                this.encryptFailure(
+                    err instanceof Error ? err.message : String(err),
+                ),
+            );
+        }
     }
 }
