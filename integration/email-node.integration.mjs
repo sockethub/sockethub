@@ -47,6 +47,14 @@ const bodyText = "Invoice due Friday ✓";
 // The encoded attachment alone is larger than the 256 KiB body limit.
 const pdfSize = 280000;
 const messages = [bodyText];
+// Names as sent on the wire: "Caf&AOk-" is modified UTF-7 for "Café".
+const mailboxes = [
+    ["INBOX", "\\HasNoChildren"],
+    ["Archive", "\\NoSelect \\HasChildren"],
+    ["Archive/Caf&AOk-", "\\HasNoChildren"],
+    ["/Shared", "\\HasNoChildren"],
+];
+const selections = [];
 const fetchedSections = [];
 const submissions = [];
 const events = new EventEmitter();
@@ -87,17 +95,22 @@ const imap = serve(
         const ok = () => socket.write(`${tag} OK ${command} complete\r\n`);
         if (command === "CAPABILITY")
             socket.write("* CAPABILITY IMAP4rev1 AUTH=PLAIN SASL-IR IDLE\r\n");
-        else if (command === "LIST" || command === "LSUB")
-            socket.write(`* ${command} (\\HasNoChildren) "/" "INBOX"\r\n`);
-        else if (command === "SELECT" || command === "EXAMINE") {
+        else if (command === "LIST" || command === "LSUB") {
+            const pattern = /"?([^"\s]+)"?$/.exec(rest)?.[1];
+            for (const [name, flags] of mailboxes)
+                if (pattern === "*" || pattern === name)
+                    socket.write(`* ${command} (${flags}) "/" "${name}"\r\n`);
+        } else if (command === "SELECT" || command === "EXAMINE") {
+            selections.push(rest.replaceAll('"', ""));
             socket.write(
                 `* FLAGS (\\Seen)\r\n* ${messages.length} EXISTS\r\n* OK [UIDVALIDITY 7]\r\n* OK [UIDNEXT ${messages.length + 1}]\r\n`,
             );
             socket.write(`${tag} OK [READ-ONLY] selected\r\n`);
             return;
         } else if (command === "STATUS") {
+            const name = /^"?([^"\s]+)/.exec(rest)[1];
             socket.write(
-                `* STATUS "INBOX" (UIDNEXT ${messages.length + 1} UIDVALIDITY 7)\r\n`,
+                `* STATUS "${name}" (UIDNEXT ${messages.length + 1} UIDVALIDITY 7)\r\n`,
             );
         } else if (command === "UID" && rest.startsWith("SEARCH")) {
             const range = /UID (\d+)(?::(\d+))?/.exec(rest);
@@ -263,6 +276,36 @@ try {
         platform.watch(job("watch", { to: [actor.id] }), done),
     );
     if (!idleTags.size) await once(events, "idle", { signal: commandTimeout });
+    const selected = selections.length;
+    const listed = await call((done) =>
+        platform["list-folders"](job("list-folders"), done),
+    );
+    assert.deepEqual(listed.items, [
+        { type: "folder", path: "INBOX", delimiter: "/", selectable: true },
+        { type: "folder", path: "Archive", delimiter: "/", selectable: false },
+        {
+            type: "folder",
+            path: "Archive/Café",
+            delimiter: "/",
+            selectable: true,
+        },
+        { type: "folder", path: "/Shared", delimiter: "/", selectable: true },
+    ]);
+    assert.equal(selections.length, selected, "listing selects no folder");
+    const paths = listed.items.slice(2).map(({ path }) => path);
+    const nested = await call((done) =>
+        platform.fetch(job("fetch", { folders: paths }), done),
+    );
+    assert.deepEqual(
+        nested.items.map(({ object }) => object.folder),
+        paths,
+    );
+    // Folders were opened by their wire names, then the watch restored.
+    assert.deepEqual(selections.slice(selected), [
+        "Archive/Caf&AOk-",
+        "/Shared",
+        "INBOX",
+    ]);
     const incoming = once(output, "post", { signal: commandTimeout });
     messages.push("Second message");
     for (const socket of imapSockets)
@@ -270,7 +313,8 @@ try {
     const [received] = await incoming;
     assert.equal(received.object.uid, 2);
     assert.equal(received.object.content, "Second message");
-    assert.deepEqual(fetchedSections, ["1", "1"]);
+    assert.equal(received.object.folder, "INBOX");
+    assert.deepEqual(fetchedSections, ["1", "1", "1", "1"]);
     // Mail arriving outside IDLE is announced only once the client idles again.
     const prompt = AbortSignal.timeout(5000);
     const next = once(output, "post", { signal: prompt });
@@ -298,7 +342,9 @@ try {
     assert.match(submissions[0], /Hello over SMTP/);
     assert.match(submissions[0], /From: .*Sockethub Sender.*<me@example\.com>/);
     await call((done) => platform.disconnect(job("disconnect"), done));
-    console.log(`Email TLS fetch/watch/send: ok on ${process.version}`);
+    console.log(
+        `Email TLS fetch/list-folders/watch/send: ok on ${process.version}`,
+    );
 } finally {
     platform.cleanup(() => {});
     for (const socket of sockets) socket.destroy();

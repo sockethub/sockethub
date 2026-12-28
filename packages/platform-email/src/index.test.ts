@@ -52,6 +52,14 @@ function setup() {
             }
             return { uid, bodyParts };
         }),
+        list: mock(async () => [
+            { path: "INBOX", pathAsListed: "INBOX", delimiter: "/", flags: new Set(["\\HasNoChildren"]) },
+            { path: "Archive", pathAsListed: "Archive", delimiter: "/", flags: new Set(["\\NoSelect"]) },
+            { path: "Archive/Café", pathAsListed: "Archive/Caf&AOk-", delimiter: "/", flags: new Set<string>() },
+            { path: "Gone", pathAsListed: "Gone", delimiter: "/", flags: new Set(["\\NonExistent"]) },
+            { path: "Flat", pathAsListed: "Flat", delimiter: null, flags: new Set<string>() },
+            { path: "Shared", pathAsListed: "/Shared", delimiter: "/", flags: new Set<string>() },
+        ]),
         status: mock(async (folder: string) => ({ ...mailboxes.get(folder) })),
     });
     const sendMail = mock(async (_options: unknown) => ({ messageId: "<sent@example.com>", accepted: ["friend@example.com"], rejected: ["bad@example.com"] }));
@@ -188,6 +196,38 @@ describe("email platform", () => {
         expect(result.type).toBe("collection");
         expect(s.client.mailboxOpen.mock.calls.map(call => call[0])).toEqual(["INBOX", "Orders"]);
         await expect(call(done => s.platform.fetch(job("fetch", { cursors: { INBOX: { uidValidity: "6", uid: 1 } } }), done))).rejects.toThrow("email:cursor-invalid");
+    });
+    it("lists folders without selecting one or disturbing a watch", async () => {
+        const s = setup();
+        await call(done => s.platform.connect(job("connect"), credentials, done));
+        await call(done => s.platform.watch(job("watch"), done));
+        await tick();
+        const opened = s.client.mailboxOpen.mock.calls.length;
+        const sent = s.sent.length;
+        const result = await call(done => s.platform["list-folders"](job("list-folders"), done)) as ActivityStream & { items: unknown };
+        expect(result.type).toBe("collection");
+        expect(result.items).toEqual([
+            { type: "folder", path: "INBOX", delimiter: "/", selectable: true },
+            { type: "folder", path: "Archive", delimiter: "/", selectable: false },
+            { type: "folder", path: "Archive/Café", delimiter: "/", selectable: true },
+            { type: "folder", path: "Gone", delimiter: "/", selectable: false },
+            { type: "folder", path: "Flat", delimiter: null, selectable: true },
+            { type: "folder", path: "/Shared", delimiter: "/", selectable: true },
+        ]);
+        await tick();
+        expect(s.client.mailboxOpen).toHaveBeenCalledTimes(opened);
+        expect(s.client.fetchOne).not.toHaveBeenCalled();
+        expect(s.sent).toHaveLength(sent);
+        const incoming = once(s.output, "post");
+        s.add(1); s.client.emit("exists");
+        expect((await incoming)[0].object?.uid).toBe(1);
+    });
+    it("reports a failed folder listing and requires an IMAP connection", async () => {
+        const s = setup();
+        await expect(call(done => s.platform["list-folders"](job("list-folders"), done))).rejects.toThrow("email:imap-not-connected");
+        await call(done => s.platform.connect(job("connect"), credentials, done));
+        s.client.list.mockImplementation(async () => { throw new Error("secret provider error"); });
+        await expect(call(done => s.platform["list-folders"](job("list-folders"), done))).rejects.toThrow("email:list-folders-failed");
     });
     it("paginates mailbox names that collide with Object prototype properties", async () => {
         const s = setup();
