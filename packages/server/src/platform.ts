@@ -439,7 +439,7 @@ async function startPlatformProcess() {
                                 type: job.msg.type,
                             });
                         } else {
-                            sentry.reportError(new Error(message));
+                            sentry.reportError(toError(err));
                         }
                         reject(new Error(message));
                     } else {

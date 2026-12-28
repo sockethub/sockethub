@@ -26,8 +26,12 @@ const integrations = [
     // By default Sentry attaches the body of each incoming HTTP request to
     // the transaction it records for it. An HTTP actions body is a client's
     // message: credentials, chat text, a Web Push delivery URL. None of that
-    // may leave the server.
-    Sentry.httpIntegration({ maxIncomingRequestBodySize: "none" }),
+    // may leave the server. Nor do traces of incoming requests: they hold the
+    // client's address and user agent. Actions are traced by `startAction`.
+    Sentry.httpIntegration({
+        maxIncomingRequestBodySize: "none",
+        disableIncomingRequestSpans: true,
+    }),
 ];
 // Sentry records every outbound request's URL as a breadcrumb, and as a span
 // when tracing is sampled. For the Web Push platform that URL is a secret:
@@ -48,6 +52,34 @@ if (sentryConfig.profileSessionSampleRate > 0) {
     integrations.push(nodeProfilingIntegration());
 }
 
+/** The first error code in a chain of causes, such as `ECONNREFUSED`. */
+function errorCode(error: unknown): string | undefined {
+    for (let depth = 0; depth < 5 && error instanceof Error; depth++) {
+        const { code } = error as { code?: unknown };
+        if (typeof code === "string" && /^[A-Z][A-Z0-9_]*$/.test(code)) {
+            return code;
+        }
+        error = error.cause;
+    }
+    return undefined;
+}
+
+/**
+ * Error messages quote what failed: message bodies, actor IDs, servers, URLs.
+ * Report the type, code and stack of an error, but not its message.
+ */
+function withholdDetails(
+    event: Sentry.ErrorEvent,
+    hint: Sentry.EventHint,
+): Sentry.ErrorEvent {
+    const value = errorCode(hint.originalException) ?? "[message withheld]";
+    for (const exception of event.exception?.values ?? []) {
+        exception.value = value;
+    }
+    delete event.request;
+    return event;
+}
+
 Sentry.init({
     dsn: sentryConfig.dsn,
     environment: sentryConfig.environment,
@@ -60,6 +92,10 @@ Sentry.init({
     profileSessionSampleRate: sentryConfig.profileSessionSampleRate,
     profileLifecycle: "trace",
     sendDefaultPii: sentryConfig.sendDefaultPii,
+    // Breadcrumbs hold console output and the URLs of outbound requests.
+    ...(sentryConfig.sendDefaultPii
+        ? {}
+        : { beforeSend: withholdDetails, maxBreadcrumbs: 0 }),
     // Sockethub fetches caller-controlled feed and metadata URLs. Never attach
     // project/deployment baggage or trace identifiers to outbound requests.
     tracePropagationTargets: [],

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
+import { gunzipSync } from "node:zlib";
 
 describe("Sentry Integration Bug - Issue #918", () => {
     it("initializes Sentry without changing the test runner's config module", () => {
@@ -48,6 +49,66 @@ describe("Sentry Integration Bug - Issue #918", () => {
         
         expect(bugInfo.brokenVersion).toBe("9.5.0");
     });
+});
+
+describe("privacy of error reports", () => {
+    /** What Sentry receives for an error that quotes private data. */
+    async function report(sendDefaultPii: boolean): Promise<string> {
+        const bodies: Array<string> = [];
+        const server = Bun.serve({
+            port: 0,
+            hostname: "127.0.0.1",
+            async fetch(req) {
+                const body = Buffer.from(await req.arrayBuffer());
+                bodies.push(
+                    (req.headers.get("content-encoding") === "gzip"
+                        ? gunzipSync(body)
+                        : body
+                    ).toString(),
+                );
+                return new Response("{}");
+            },
+        });
+        const entry = new URL("./sentry.ts", import.meta.url).href;
+        const child = Bun.spawn([process.execPath, "-e", `
+            const { reportError, flush } = await import(${JSON.stringify(entry)});
+            console.log("private log line");
+            const cause = new Error("connect ECONNREFUSED private.host");
+            cause.code = "ECONNREFUSED";
+            reportError(new TypeError("private message", { cause }));
+            reportError(new Error("other private message"));
+            await flush(5000);
+        `], {
+            env: {
+                ...process.env,
+                SOCKETHUB_SENTRY_CONFIG: JSON.stringify({
+                    dsn: `http://key@127.0.0.1:${server.port}/1`,
+                    sendDefaultPii,
+                }),
+            },
+            stdout: "ignore",
+            stderr: "ignore",
+        });
+        await child.exited;
+        server.stop(true);
+        return bodies.join("\n");
+    }
+
+    it("sends the type, code and stack, but no message or breadcrumb", async () => {
+        const sent = await report(false);
+        expect(sent).toContain('"type":"TypeError","value":"ECONNREFUSED"');
+        expect(sent).toContain('"type":"Error","value":"[message withheld]"');
+        expect(sent).toContain('"stacktrace"');
+        // The source lines around each frame are sent, and here they are the
+        // script above, so look only at the fields that hold messages.
+        const values = [...sent.matchAll(/"(?:value|message)":"([^"]*)"/g)];
+        expect(values.map(([, text]) => text).join()).not.toContain("private");
+        expect(sent).not.toContain('"breadcrumbs"');
+    }, 15_000);
+
+    it("sends messages when sendDefaultPii is on", async () => {
+        expect(await report(true)).toContain('"value":"other private message"');
+    }, 15_000);
 });
 
 describe("Sentry Integration Workaround", () => {
