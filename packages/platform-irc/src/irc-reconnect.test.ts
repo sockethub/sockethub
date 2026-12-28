@@ -303,11 +303,15 @@ describe("IRC reconnect after a socket drop", () => {
     it("keeps trying until the server is back", async () => {
         const received: ActivityStream[] = [];
         const { server } = await connected(received);
+        const debug = spyOn(log, "debug");
         await server.close();
         servers.pop();
-        await waitUntil(() => received.length > 0);
-        // Longer than the first delay, so at least one attempt is refused.
-        await new Promise((resolve) => setTimeout(resolve, 600));
+        await waitUntil(() =>
+            debug.mock.calls.some(([line]: unknown[]) =>
+                String(line).startsWith("irc reconnect failed"),
+            ),
+        );
+        debug.mockRestore();
         expect(statuses(received)).toEqual(["reconnecting"]);
 
         servers.push(await startFakeIrcServer({ port: server.port }));
@@ -380,12 +384,25 @@ describe("IRC reconnect after a socket drop", () => {
         const received: ActivityStream[] = [];
         const { server, platform, creds } = await connected(received);
         expect(await joinRoom(platform, "#room")).toBeNull();
+        // Minutes away, so only the client's connect can open a socket.
+        random.mockReturnValue(1000);
         server.dropAll();
         await waitUntil(() => received.length > 0);
 
         expect(await connectPlatform(platform, creds)).toBeNull();
+        expect(server.registrations.length).toBe(2);
         await waitUntil(() => statuses(received).includes("online"));
         expect(server.joins).toEqual(["#room", "#room"]);
+    });
+
+    it("drops the scheduled retry when a client sends connect", async () => {
+        const received: ActivityStream[] = [];
+        const { server, platform, creds } = await connected(received);
+        server.dropAll();
+        await waitUntil(() => received.length > 0);
+
+        expect(await connectPlatform(platform, creds)).toBeNull();
+        // Longer than the 500ms the retry was scheduled for.
         await new Promise((resolve) => setTimeout(resolve, 600));
         expect(server.registrations.length).toBe(2);
     });
