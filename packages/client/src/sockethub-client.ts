@@ -1241,6 +1241,10 @@ export default class SockethubClient {
         type: ReplayKind,
         entry: ActivityStream,
     ): Promise<void> {
+        if (this.replayRun !== run) {
+            // A `replay_error` listener disconnected while entries were sent.
+            return Promise.resolve();
+        }
         const account = accountOf(entry);
         const isCredentials = type === "credentials";
         const timeoutMs = isCredentials

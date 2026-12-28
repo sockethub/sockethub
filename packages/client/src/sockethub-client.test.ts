@@ -989,6 +989,22 @@ describe("SockethubClient", () => {
             expect(completed).to.deep.equal([]);
         });
 
+        it("stops resending when a replay_error listener disconnects", async () => {
+            const emit = wire.emit;
+            wire.emit = (event, content, ack) => {
+                if (content.actor.id.startsWith("alice")) {
+                    throw new Error("cannot serialize");
+                }
+                return emit(event, content, ack);
+            };
+            client.socket.once("replay_error", () => client.socket.disconnect());
+            reconnect();
+            await settle();
+            expect(errors.map((e) => e.error)).to.deep.equal(["cannot serialize"]);
+            expect(sent).to.deep.equal([]);
+            expect(completed).to.deep.equal([]);
+        });
+
         it("keeps messages queued when a callback disconnects during the flush", async () => {
             reconnect();
             // Has no actor, so it fails locally and its callback runs mid-flush.
