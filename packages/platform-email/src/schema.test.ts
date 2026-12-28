@@ -9,6 +9,7 @@ addFormats(ajv);
 const credentials = ajv.compile(PlatformEmailSchema.credentials);
 addPlatformContext("email", PlatformEmailSchema.contextUrl);
 addPlatformSchema(PlatformEmailSchema.messages, "email/messages");
+const response = ajv.compile(PlatformEmailSchema.responses);
 const message = (value: Record<string, unknown>) => validateActivityStream({
     "@context": buildCanonicalContext(PlatformEmailSchema.contextUrl),
     actor: { id: "me@example.com", type: "person" },
@@ -34,6 +35,17 @@ describe("email schema", () => {
         expect(message({ type: "fetch", object: { limit: 100000 } })).toBeFalse();
         expect(message({ type: "watch", object: { folders: ["INBOX", "Orders"] } })).toBeFalse();
         expect(message({ type: "fetch", object: { folders: ["INBOX\r\nLOGOUT"] } })).toBeFalse();
+    });
+    it("accepts folder listings of any length but keeps message pages bounded", () => {
+        expect(message({ type: "list-folders" })).toBeTrue();
+        const collection = (item: object, count: number) => response({ type: "collection", items: Array(count).fill(item) });
+        const folder = { type: "folder", path: "Archive/2026", delimiter: "/", selectable: true };
+        expect(collection(folder, 300)).toBeTrue();
+        expect(collection({ ...folder, delimiter: null }, 1)).toBeTrue();
+        expect(collection({ ...folder, selectable: undefined }, 1)).toBeFalse();
+        const post = { type: "post", actor: {}, object: {} };
+        expect(collection(post, 50)).toBeTrue();
+        expect(collection(post, 51)).toBeFalse();
     });
     it("requires recipients and a body, and rejects unsupported attachment inputs", () => {
         expect(message({ type: "send", object: { to: ["friend@example.com"], content: "Hello" } })).toBeTrue();

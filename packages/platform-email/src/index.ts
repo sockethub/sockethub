@@ -335,6 +335,37 @@ export default class Email implements PersistentPlatformInterface {
             };
         });
     }
+    "list-folders"(job: ActivityStream, done: PlatformCallback): void {
+        this.run("list-folders", done, async () => {
+            // LIST leaves the selected mailbox alone, so a watch needs no restoring.
+            const folders = await this.imap().list();
+            const items = folders.map(
+                ({ path, pathAsListed, delimiter, flags }) => ({
+                    type: "folder",
+                    // imapflow strips a leading delimiter here, but not when opening a folder.
+                    path:
+                        delimiter && pathAsListed.startsWith(delimiter)
+                            ? delimiter + path
+                            : path,
+                    // NIL when the server has no folder hierarchy.
+                    delimiter: delimiter || null,
+                    // Attributes are case-insensitive; some servers send \NoSelect.
+                    selectable: ![...flags].some((flag) =>
+                        /^\\(noselect|nonexistent)$/i.test(flag),
+                    ),
+                }),
+            );
+            return {
+                "@context": CONTEXT,
+                id: job.id,
+                type: "collection",
+                actor: job.actor,
+                summary: "Email folders",
+                totalItems: items.length,
+                items,
+            };
+        });
+    }
     private imap(): ImapFlow {
         if (!this.client?.usable) throw new Error("email:imap-not-connected");
         return this.client;
