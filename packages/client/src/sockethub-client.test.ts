@@ -835,6 +835,173 @@ describe("SockethubClient", () => {
         });
     });
 
+    describe("replay results", () => {
+        let wire: any;
+        let client: any;
+        let sent: Array<{ activity: any; ack: (...args: any[]) => void }>;
+        let errors: any[];
+        let completed: any[];
+
+        const activity = (type: string, name: string) => ({
+            "@context": client.contextFor("test-xmpp"),
+            type,
+            actor: { id: `${name}@example.com`, type: "person" },
+            ...(type === "credentials" ? { object: { type: "credentials" } } : {}),
+            ...(type === "join" || type === "send"
+                ? { target: { id: "room@example.com", type: "room" } }
+                : {}),
+            ...(type === "send"
+                ? { object: { type: "message", content: "hi" } }
+                : {}),
+        });
+        const summary = () =>
+            sent.map(({ activity: a }) => `${a.type} ${a.actor.id.split("@")[0]}`);
+        const settle = () => new Promise((resolve) => setImmediate(resolve));
+        const reconnect = () => {
+            wire.receive("disconnect");
+            sent = [];
+            wire.receive("connect");
+            wire.receive("schemas", TEST_REGISTRY);
+        };
+
+        beforeEach(() => {
+            // Outgoing emits are captured with their ack instead of looping
+            // back into the client's own listeners.
+            wire = new EventEmitter();
+            wire.connected = true;
+            wire.receive = wire.emit;
+            sent = [];
+            wire.emit = (_event: string, content: any, ack: any) => {
+                sent.push({ activity: content, ack });
+            };
+            client = new SockethubClient(wire, { validation: "off" });
+            client.debug = false;
+            errors = [];
+            completed = [];
+            client.socket.on("replay_error", (e: any) => errors.push(e));
+            client.socket.on("replay_complete", (i: any) => completed.push(i));
+            wire.receive("schemas", TEST_REGISTRY);
+            for (const name of ["alice", "bob"]) {
+                client.socket.emit("credentials", activity("credentials", name));
+                client.socket.emit("message", activity("connect", name));
+                client.socket.emit("message", activity("join", name));
+            }
+        });
+
+        it("reports refused credentials and skips what depends on them", async () => {
+            reconnect();
+            expect(summary()).to.deep.equal(["credentials alice", "credentials bob"]);
+
+            sent[0].ack({ error: "store unavailable" });
+            sent[1].ack({});
+            await settle();
+
+            const failure = {
+                type: "credentials",
+                platform: "test-xmpp",
+                actorId: "alice@example.com",
+                error: "store unavailable",
+            };
+            expect(errors).to.deep.equal([failure]);
+            expect(summary().slice(2)).to.deep.equal(["connect bob", "join bob"]);
+            expect(completed).to.deep.equal([]);
+
+            sent[2].ack({});
+            sent[3].ack({});
+            await settle();
+            expect(completed).to.deep.equal([{ failures: [failure] }]);
+        });
+
+        it("reports a failed connect and join, including error-first acks", async () => {
+            reconnect();
+            for (const { ack } of sent) ack({});
+            await settle();
+            expect(summary().slice(2)).to.deep.equal([
+                "connect alice", "connect bob", "join alice", "join bob",
+            ]);
+
+            sent[2].ack({ error: "login failed" });
+            sent[3].ack(null, {});
+            sent[4].ack(null, { error: "not connected" });
+            sent[5].ack(new Error("operation has timed out"));
+            await settle();
+
+            expect(errors.map((e) => [e.type, e.actorId, e.targetId, e.error])).to.deep.equal([
+                ["connect", "alice@example.com", undefined, "login failed"],
+                ["join", "alice@example.com", "room@example.com", "not connected"],
+                ["join", "bob@example.com", "room@example.com", "operation has timed out"],
+            ]);
+            expect(completed).to.deep.equal([{ failures: errors }]);
+        });
+
+        it("sends messages emitted during replay after the replayed joins", async () => {
+            reconnect();
+            client.socket.emit("message", activity("send", "alice"));
+            // A registry push must not release the queue early either.
+            wire.receive("schemas", { ...TEST_REGISTRY });
+            expect(summary()).to.deep.equal(["credentials alice", "credentials bob"]);
+
+            for (const { ack } of [...sent]) ack({});
+            await settle();
+            expect(summary().slice(2)).to.deep.equal([
+                "connect alice", "connect bob", "join alice", "join bob", "send alice",
+            ]);
+        });
+
+        it("abandons a replay when the socket drops and reports the next one", async () => {
+            reconnect();
+            const stale = sent;
+            reconnect();
+            for (const { ack } of stale) ack({ error: "late" });
+            await settle();
+            expect(errors).to.deep.equal([]);
+            expect(summary()).to.deep.equal(["credentials alice", "credentials bob"]);
+
+            for (const { ack } of [...sent]) ack({});
+            await settle();
+            for (const { ack } of sent.slice(2)) ack({});
+            await settle();
+            expect(completed).to.deep.equal([{ failures: [] }]);
+        });
+
+        it("reports activities the server never answers", async () => {
+            const clock = sandbox.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+            try {
+                reconnect();
+                sent[1].ack({});
+                clock.tick(10000);
+                await settle();
+                expect(errors).to.have.length(1);
+                expect(errors[0].type).to.equal("credentials");
+                expect(errors[0].error).to.include("no answer from the server");
+                expect(summary().slice(2)).to.deep.equal(["connect bob", "join bob"]);
+
+                clock.tick(60000);
+                await settle();
+                expect(errors.map((e) => e.type)).to.deep.equal([
+                    "credentials", "connect", "join",
+                ]);
+                expect(completed).to.have.length(1);
+            } finally {
+                clock.restore();
+            }
+        });
+
+        it("completes with no failures when nothing is stored", async () => {
+            expect(completed).to.deep.equal([]);
+            for (const name of ["alice", "bob"]) {
+                client.clearCredentials({
+                    platform: "test-xmpp",
+                    actorId: `${name}@example.com`,
+                });
+            }
+            reconnect();
+            await settle();
+            expect(sent).to.deep.equal([]);
+            expect(completed).to.deep.equal([{ failures: [] }]);
+        });
+    });
+
     describe("replay keys are scoped by platform", () => {
         beforeEach(() => {
             sc.socket.connected = true;
@@ -951,6 +1118,7 @@ describe("SockethubClient", () => {
 
         it("replays the renamed identity on reconnect", (done) => {
             rename("test-xmpp", "alice", "alice_away");
+            socket.on("credentials", (_creds: any, ack: any) => ack({}));
 
             socket.emit.resetHistory();
             socket.emit("connect");

@@ -219,15 +219,20 @@ sequenceDiagram
     C->>C: ready() resolves
     Note over C: replay in dependency order
     C->>S: replay credentials  (re-auth first)
+    S-->>C: credentials answered
     C->>S: replay connect      (re-establish platform sessions)
     C->>S: replay join         (re-join rooms/channels)
     C->>S: flush queued outbound messages
     S->>P: re-run as normal validated jobs
+    S-->>C: connect and join answered
+    Note over C: replay_complete
 ```
 
 Replay order matters — **credentials → connect → join → queued messages** — so
 the platform is authenticated before it's asked to connect, and connected before
-it's asked to join a room.
+it's asked to join a room. The client waits for the credentials to be answered
+before it sends the rest, and skips the `connect` and `join` of an account whose
+credentials failed. Each failure is reported to the app as `replay_error`.
 
 ### Important properties
 

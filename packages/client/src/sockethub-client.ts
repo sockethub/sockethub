@@ -25,10 +25,12 @@ import {
     type SocketFactory,
 } from "./discovery";
 import {
-    hasActorId,
+    accountOf,
+    ackError,
     isActorRename,
     isErrorResult,
     matchesAccount,
+    type ReplayKind,
     ReplayStore,
 } from "./replay-store";
 
@@ -44,12 +46,25 @@ export {
     resolveEndpoint,
     type SocketFactory,
 } from "./discovery";
-export type { EventMapping } from "./replay-store";
+export type { EventMapping, ReplayKind } from "./replay-store";
 
-type ReplayEventMap = {
-    credentials: ActivityStream;
-    message: ActivityStream;
-};
+/**
+ * How long a replayed activity may go unacknowledged before it is reported
+ * as failed. The server drops rate-limited events without an answer, so
+ * waiting forever would keep `replay_complete` from firing. Storing
+ * credentials is quick; a `connect` or `join` waits on the remote service,
+ * and IRC alone allows 30 seconds for that.
+ */
+const REPLAY_CREDENTIALS_TIMEOUT_MS = 10000;
+const REPLAY_MESSAGE_TIMEOUT_MS = 60000;
+
+/** One pass of resending stored state after a reconnect. */
+interface ReplayRun {
+    /** Outbound events are queued while replayed credentials are unanswered. */
+    holdOutbound: boolean;
+    failures: ClientReplayError[];
+    timers: Set<ReturnType<typeof setTimeout>>;
+}
 
 type InitState = "idle" | "initializing" | "ready" | "init_error" | "closed";
 
@@ -142,6 +157,25 @@ export interface ClientInitError {
 }
 
 /**
+ * Payload of `replay_error`: one stored activity the server did not accept
+ * when it was resent after a reconnect. `platform` and `actorId` are the
+ * scope `clearCredentials()` takes.
+ */
+export interface ClientReplayError {
+    type: ReplayKind;
+    platform: string;
+    actorId: string;
+    /** The room or channel, for a `join`. */
+    targetId?: string;
+    error: string;
+}
+
+/** Payload of `replay_complete`. `failures` is empty when all of it worked. */
+export interface ClientReplayInfo {
+    failures: ClientReplayError[];
+}
+
+/**
  * SockethubClient - Client library for Sockethub protocol gateway
  *
  * A JavaScript client for connecting to Sockethub servers. Provides a high-level
@@ -185,6 +219,12 @@ export interface ClientInitError {
  * - Activity Objects (actor definitions)
  * - Connect commands (platform connections)
  * - Join commands (room/channel joins)
+ *
+ * **Replay Results:**
+ * - `replay_error` fires for each replayed activity that fails, with its type,
+ *   platform, actor, and the server's error
+ * - `replay_complete` fires once every replayed activity has been answered
+ * - When credentials fail, that account's connect and joins are not sent
  *
  * When one of this client's actors is renamed (an `update` with
  * `object.type: "address"`, e.g. an IRC nick change, whether this client
@@ -270,6 +310,7 @@ export default class SockethubClient {
     private readyWaiters: Array<PendingReadyWaiter> = [];
     private outboundQueue: Array<QueuedOutboundEvent> = [];
     private outboundSequence = 0;
+    private replayRun?: ReplayRun;
     // Scoped clears issued before the registry loads: noncanonical context
     // URLs cannot be matched to a platform until then, so re-apply at flush.
     private pendingScopedClears: Array<{
@@ -818,10 +859,8 @@ export default class SockethubClient {
 
         if (replayOnReady) {
             // Replay previously sent state before flushing newly queued outbound events.
-            const { credentials, connect, join } = this.replayStore.events;
-            this.replay("credentials", credentials);
-            this.replay("message", connect);
-            this.replay("message", join);
+            void this.replay(reason);
+            return;
         }
 
         this.flushOutboundQueue();
@@ -900,8 +939,9 @@ export default class SockethubClient {
             sequence: this.outboundSequence++,
         };
 
-        if (!this.isReady()) {
-            // Hold outbound until schemas/context metadata is loaded.
+        if (!this.isReady() || this.replayRun?.holdOutbound) {
+            // Hold outbound until schemas/context metadata is loaded and
+            // replayed credentials are answered.
             this.enqueueOutbound(queuedEvent);
             return;
         }
@@ -925,7 +965,11 @@ export default class SockethubClient {
     }
 
     private flushOutboundQueue() {
-        if (!this.isReady() || this.outboundQueue.length === 0) {
+        if (
+            !this.isReady() ||
+            this.replayRun?.holdOutbound ||
+            this.outboundQueue.length === 0
+        ) {
             return;
         }
         const now = Date.now();
@@ -1040,6 +1084,7 @@ export default class SockethubClient {
                 this.initState = "idle";
             }
             this.clearInitTimers();
+            this.cancelReplay();
             this.socket._emit("disconnect", obj);
         });
         this._socket.on("schemas", (payload: unknown) => {
@@ -1102,17 +1147,7 @@ export default class SockethubClient {
             return callback;
         }
         return (...args: unknown[]) => {
-            // Socket.IO delivers the ack as `(result)`, or as `(err, result)`
-            // when the socket was created with `ackTimeout`. A timeout or a
-            // dropped socket arrives as an Error in the first slot; the
-            // server reports a rejected rename as `{ error }` in whichever
-            // slot carries the result.
-            const [first, second] = args;
-            const failed =
-                first instanceof Error ||
-                isErrorResult(first) ||
-                isErrorResult(second);
-            if (!failed) {
+            if (ackError(args) === undefined) {
                 this.moveReplayState(outgoing);
             }
             if (typeof callback === "function") {
@@ -1135,29 +1170,127 @@ export default class SockethubClient {
      * credentials and connection state so the user doesn't need to manually
      * re-authenticate or rejoin channels.
      *
+     * Credentials go first and are answered before anything else is sent, so
+     * that a failure stops the `connect` and `join` that depend on them.
+     * Outbound events emitted in the meantime are queued and follow the
+     * replayed joins.
+     *
+     * If the socket drops again part-way, the run is abandoned without a
+     * `replay_complete`; the next reconnect starts a new one.
+     *
      * Security considerations:
      * - Only replays events stored in memory during this session
      * - Does not replay after page refresh (memory cleared)
      * - Server should validate replayed credentials (may be stale/revoked)
-     *
-     * @param name - Event name to emit ("credentials", "message")
-     * @param asMap - Map of events to replay
      */
-    private replay<K extends keyof ReplayEventMap>(
-        name: K,
-        asMap: Map<string, ReplayEventMap[K]>,
-    ): void {
-        for (const obj of asMap.values()) {
-            const expandedObj = normalizeActivityStream(obj as ActivityStream);
-            let id = expandedObj?.id;
-            if (hasActorId(expandedObj)) {
-                const actor = (expandedObj as ActivityStream).actor;
-                // actor can be a string (JID) or an object with an id field
-                id = typeof actor === "string" ? actor : actor.id;
+    private async replay(reason: ReadyReason): Promise<void> {
+        this.cancelReplay();
+        const { events } = this.replayStore;
+        const run: ReplayRun = {
+            holdOutbound: events.credentials.size > 0,
+            failures: [],
+            timers: new Set(),
+        };
+        this.replayRun = run;
+
+        if (run.holdOutbound) {
+            await Promise.all(
+                [...events.credentials.values()].map((entry) =>
+                    this.replayEntry(run, "credentials", entry),
+                ),
+            );
+            if (this.replayRun !== run) {
+                return;
             }
-            this.log(`replaying ${name} for ${id}`);
-            this._socket.emit(name, expandedObj);
+            run.holdOutbound = false;
         }
+
+        const refused = [...run.failures];
+        const answers: Promise<void>[] = [];
+        for (const kind of ["connect", "join"] as const) {
+            for (const entry of events[kind].values()) {
+                if (!refused.some((scope) => matchesAccount(entry, scope))) {
+                    answers.push(this.replayEntry(run, kind, entry));
+                }
+            }
+        }
+        this.flushOutboundQueue();
+
+        await Promise.all(answers);
+        if (this.replayRun !== run) {
+            return;
+        }
+        this.replayRun = undefined;
+        if (reason !== "initial-connect") {
+            this.socket._emit("replay_complete", {
+                failures: run.failures,
+            } satisfies ClientReplayInfo);
+        }
+    }
+
+    /**
+     * Resends one stored activity. Resolves once it is answered or times out,
+     * after recording and reporting a failure.
+     */
+    private replayEntry(
+        run: ReplayRun,
+        type: ReplayKind,
+        entry: ActivityStream,
+    ): Promise<void> {
+        const account = accountOf(entry);
+        const isCredentials = type === "credentials";
+        const timeoutMs = isCredentials
+            ? REPLAY_CREDENTIALS_TIMEOUT_MS
+            : REPLAY_MESSAGE_TIMEOUT_MS;
+        return new Promise((resolve) => {
+            let settled = false;
+            const settle = (error?: string) => {
+                if (settled || this.replayRun !== run) {
+                    return;
+                }
+                settled = true;
+                clearTimeout(timer);
+                run.timers.delete(timer);
+                if (error === undefined) {
+                    resolve();
+                    return;
+                }
+                const targetId = entry.target?.id;
+                const failure: ClientReplayError = {
+                    type,
+                    ...account,
+                    ...(targetId ? { targetId } : {}),
+                    error,
+                };
+                run.failures.push(failure);
+                // Resolve first: a listener that throws must not leave the
+                // run, and the outbound queue behind it, waiting forever.
+                resolve();
+                this.socket._emit("replay_error", failure);
+            };
+            const timer = setTimeout(
+                () => settle(`no answer from the server after ${timeoutMs}ms`),
+                timeoutMs,
+            );
+            run.timers.add(timer);
+            this.log(`replaying ${type} for ${account.actorId}`);
+            try {
+                this._socket.emit(
+                    isCredentials ? "credentials" : "message",
+                    normalizeActivityStream(entry),
+                    (...args: unknown[]) => settle(ackError(args)),
+                );
+            } catch (err) {
+                settle(err instanceof Error ? err.message : String(err));
+            }
+        });
+    }
+
+    private cancelReplay() {
+        for (const timer of this.replayRun?.timers ?? []) {
+            clearTimeout(timer);
+        }
+        this.replayRun = undefined;
     }
 }
 
