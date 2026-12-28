@@ -24,14 +24,16 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "bun build src/index.ts --outdir dist --target node --format esm --external '@sockethub/*' --sourcemap=external",
+    "build": "bun build src/index.ts --outdir dist --target node --format esm --external '@sockethub/*' --external ajv --external ajv-formats --sourcemap=external",
     "clean": "rm -rf dist",
     "clean:deps": "rm -rf node_modules",
     "test": "bun test src/"
   },
   "dependencies": {
     "@sockethub/dav": "^1.0.0-beta.8",
-    "@sockethub/schemas": "^3.0.0-beta.8"
+    "@sockethub/schemas": "^3.0.0-beta.8",
+    "ajv": "^8.17.1",
+    "ajv-formats": "^2.1.1"
   },
   "devDependencies": {
     "@types/bun": "latest"

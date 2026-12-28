@@ -220,6 +220,37 @@ describe("CardDAV query", () => {
             ["https://contacts.example/books/alice/a.vcf", "alice-1", '"1"'],
         ]);
     });
+
+    it("returns the other contacts when one card is unreadable or invalid", async () => {
+        const keep =
+            "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:keep\r\nFN:Keep\r\nEND:VCARD\r\n";
+        const emptyEmail =
+            "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:mail\r\nFN:Mail\r\nEMAIL:\r\nEND:VCARD\r\n";
+        const broken = "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:broken\r\nEND:VCARD\r\n";
+        const props = (name: string, data: string) =>
+            `<d:response><d:href>/books/alice/${name}</d:href><d:propstat><d:prop><d:getetag>"${name}"</d:getetag><c:address-data>${data}</c:address-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`;
+        const fetch: DavFetch = async () =>
+            new Response(
+                `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:carddav">${props("keep.vcf", keep)}${props("mail.vcf", emptyEmail)}${props("broken.vcf", broken)}</d:multistatus>`,
+                { status: 207 },
+            );
+        const client = new CardDavClient(
+            "https://contacts.example/",
+            { token: "t" },
+            15_000,
+            { fetch },
+        );
+        const contacts = await client.query({
+            id: "https://contacts.example/books/alice/",
+            type: "addressBook",
+            name: "Contacts",
+        });
+        await client.close();
+        expect(contacts.map((item) => [item.uid, item.emails])).toEqual([
+            ["keep", undefined],
+            ["mail", undefined],
+        ]);
+    });
 });
 
 describe("CardDAV sync", () => {
@@ -250,6 +281,30 @@ describe("CardDAV sync", () => {
             ["https://contacts.example/books/alice/a.vcf", "alice-1", '"1"'],
         ]);
         expect(result.removed).toEqual(["https://contacts.example/books/alice/b.vcf"]);
+        expect(result.syncToken).toBe("t2");
+    });
+
+    it("keeps a sync going when one changed card cannot be parsed", async () => {
+        const keep =
+            "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:keep\r\nFN:Keep\r\nEND:VCARD\r\n";
+        const fetch: DavFetch = async () =>
+            new Response(
+                `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:carddav"><d:response><d:href>/books/alice/a.vcf</d:href><d:propstat><d:prop><d:getetag>"1"</d:getetag><c:address-data>${keep}</c:address-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/books/alice/bad.vcf</d:href><d:propstat><d:prop><d:getetag>"2"</d:getetag><c:address-data>NOT A CARD</c:address-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:sync-token>t2</d:sync-token></d:multistatus>`,
+                { status: 207 },
+            );
+        const client = new CardDavClient(
+            "https://contacts.example/",
+            { token: "t" },
+            15_000,
+            { fetch },
+        );
+        const result = await client.sync({
+            id: "https://contacts.example/books/alice/",
+            type: "addressBook",
+            name: "Contacts",
+        });
+        await client.close();
+        expect(result.items.map((item) => item.uid)).toEqual(["keep"]);
         expect(result.syncToken).toBe("t2");
     });
 });

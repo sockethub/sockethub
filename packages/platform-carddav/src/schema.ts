@@ -104,6 +104,76 @@ const shared = {
     vcardVersion: { enum: ["3.0", "4.0"] },
     updateSupported: { type: "boolean" },
 };
+// Reads copy stored vCard text as-is. Input limits on those fields would
+// drop the whole query or sync collection over one long FN, NOTE, or UID.
+const responseTypedValue = {
+    ...typedValue,
+    properties: {
+        ...typedValue.properties,
+        value: { type: "string", minLength: 1 },
+        types: {
+            type: "array",
+            uniqueItems: true,
+            items: typedValue.properties.types.items,
+        },
+    },
+};
+const responseAddress = {
+    ...address,
+    properties: {
+        types: responseTypedValue.properties.types,
+        preferred: { type: "boolean" },
+        postOfficeBox: { type: "string" },
+        extendedAddress: { type: "string" },
+        street: { type: "string" },
+        locality: { type: "string" },
+        region: { type: "string" },
+        postalCode: { type: "string" },
+        country: { type: "string" },
+    },
+};
+export const responseContactProperties = {
+    ...shared,
+    etag: { type: "string", minLength: 1 },
+    uid: { type: "string", minLength: 1 },
+    name: { type: "string", minLength: 1 },
+    givenName: { type: "string" },
+    additionalNames: {
+        type: "array",
+        items: { type: "string" },
+    },
+    familyName: { type: "string" },
+    honorificPrefixes: {
+        type: "array",
+        items: { type: "string" },
+    },
+    honorificSuffixes: {
+        type: "array",
+        items: { type: "string" },
+    },
+    nickname: { type: "string" },
+    emails: { type: "array", items: responseTypedValue },
+    telephones: { type: "array", items: responseTypedValue },
+    addresses: { type: "array", items: responseAddress },
+    organization: { type: "string" },
+    title: { type: "string" },
+    role: { type: "string" },
+    urls: { type: "array", items: responseTypedValue },
+    photoUrls: {
+        type: "array",
+        items: {
+            type: "string",
+            format: "uri",
+            pattern: "^https?://[^\\r\\n]+$",
+        },
+    },
+    note: { type: "string" },
+    birthday: {
+        type: "string",
+        minLength: 4,
+        pattern: "^[^\\r\\n]+$",
+    },
+};
 const contact = {
     type: "object",
     required: ["type", "name"],
@@ -145,6 +215,7 @@ const updateContact = {
 };
 const responseContact = {
     ...contact,
+    properties: responseContactProperties,
     required: ["id", "type", "uid", "name", "vcardVersion", "updateSupported"],
 };
 const mutation = {

@@ -9,6 +9,7 @@ import {
     rejectDavResponse,
     successfulProps,
 } from "@sockethub/dav";
+import { omitInvalidFields } from "./readable.js";
 import type {
     AddressBookDescription,
     Contact,
@@ -58,15 +59,21 @@ function queryBody(query: ContactQuery): string {
 
 export { DavFailure as CardDavFailure };
 
-function contact(data: string, id: string, etag: unknown): Contact {
+function contact(data: string, id: string, etag: unknown): Contact | undefined {
     try {
-        return parseVCard(
+        const parsed = parseVCard(
             data,
             id,
             typeof etag === "string" ? etag : undefined,
         );
+        const readable = omitInvalidFields(parsed);
+        // Response schema requires uid and name. Returning a card that lost
+        // either would drop the whole collection.
+        if (!readable.uid || !readable.name) return undefined;
+        return readable;
     } catch {
-        throw new DavFailure("carddav:invalid-response");
+        // One unreadable card must not hide every other contact.
+        return undefined;
     }
 }
 
@@ -165,9 +172,13 @@ export class CardDavClient extends DavClient {
             const itemHref = davHref(item.href);
             const data = propertyText(props["address-data"]);
             if (!itemHref || data === undefined) continue;
-            contacts.push(
-                contact(data, new URL(itemHref, book.id).href, props.getetag),
+            const parsed = contact(
+                data,
+                new URL(itemHref, book.id).href,
+                props.getetag,
             );
+            if (!parsed) continue;
+            contacts.push(parsed);
             if (query.limit && contacts.length >= query.limit) break;
         }
         return contacts;
@@ -192,9 +203,11 @@ export class CardDavClient extends DavClient {
         );
         return {
             ...result,
-            items: resources.map((resource) =>
-                contact(resource.data, resource.id, resource.etag),
-            ),
+            items: resources
+                .map((resource) =>
+                    contact(resource.data, resource.id, resource.etag),
+                )
+                .filter((item): item is Contact => item !== undefined),
         };
     }
 
