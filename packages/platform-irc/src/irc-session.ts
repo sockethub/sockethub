@@ -217,6 +217,8 @@ export class IrcSession {
     private reconnectAttempts = 0;
     private reconnectTimer?: ReturnType<typeof setTimeout>;
     private connectedAt = 0;
+    /** Abandon the latest connection attempt. No-op once it has settled. */
+    private cancelAttempt?: () => void;
     /** Callers waiting for the connection attempt in progress. */
     private readonly waiting: Array<GetClientCallback> = [];
     private readonly log: Logger;
@@ -261,6 +263,12 @@ export class IrcSession {
             return cb(null, this.client);
         }
 
+        // Fail now rather than wait: jobs run one at a time, so a waiting
+        // command would hold up a disconnect queued behind it.
+        if (this.reconnecting && !credentials) {
+            return cb("IRC connection lost, reconnecting");
+        }
+
         if (this.clientConnecting) {
             this.waiting.push(cb);
             return;
@@ -268,9 +276,7 @@ export class IrcSession {
 
         if (!credentials) {
             return cb(
-                this.reconnecting
-                    ? "IRC connection lost, reconnecting"
-                    : "no client found, and no credentials specified. you must connect first",
+                "no client found, and no credentials specified. you must connect first",
             );
         }
 
@@ -402,6 +408,9 @@ export class IrcSession {
             cb(err, undefined, authFailed);
         };
 
+        this.cancelAttempt = () =>
+            failAttempt("force disconnect active, aborting connect.");
+
         // A server that accepts the socket but never answers would otherwise
         // hold up every later attempt until the library's own ping timeout.
         if (this.reconnecting) {
@@ -491,6 +500,7 @@ export class IrcSession {
         this.reconnecting = false;
         this.forceDisconnect = true;
         clearTimeout(this.reconnectTimer);
+        this.cancelAttempt?.();
         if (typeof this.client === "object") {
             if (typeof this.client.end === "function") {
                 this.client.end();

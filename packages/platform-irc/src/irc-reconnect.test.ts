@@ -28,6 +28,10 @@ interface FakeIrcServer {
     registrations: string[];
     /** Answer registration with 464 instead of 001. */
     rejectPassword: boolean;
+    /** Accept sockets but never answer registration. */
+    silent: boolean;
+    /** Sockets currently open. */
+    readonly open: number;
     /** Answer JOIN for these channels with 474. */
     banned: Set<string>;
     dropAll: () => void;
@@ -41,7 +45,7 @@ function startFakeIrcServer(
     const joins: string[] = [];
     const registrations: string[] = [];
     const banned = new Set<string>();
-    const state = { rejectPassword: false };
+    const state = { rejectPassword: false, silent: false };
     const answerPing = options.answerPing !== false;
     const server = net.createServer((socket) => {
         sockets.add(socket);
@@ -58,11 +62,13 @@ function startFakeIrcServer(
                 if (line.startsWith("NICK ")) {
                     nick = line.slice(5).trim();
                     registrations.push(nick);
-                    socket.write(
-                        state.rejectPassword
-                            ? `:fake 464 ${nick} :Password incorrect\r\n`
-                            : `:fake 001 ${nick} :Welcome\r\n`,
-                    );
+                    if (!state.silent) {
+                        socket.write(
+                            state.rejectPassword
+                                ? `:fake 464 ${nick} :Password incorrect\r\n`
+                                : `:fake 001 ${nick} :Welcome\r\n`,
+                        );
+                    }
                 } else if (line.startsWith("JOIN ")) {
                     const channel = line.slice(5).trim();
                     joins.push(channel);
@@ -94,6 +100,15 @@ function startFakeIrcServer(
                 },
                 set rejectPassword(value: boolean) {
                     state.rejectPassword = value;
+                },
+                get silent() {
+                    return state.silent;
+                },
+                set silent(value: boolean) {
+                    state.silent = value;
+                },
+                get open() {
+                    return sockets.size;
                 },
                 dropAll: () => {
                     for (const socket of sockets) {
@@ -337,6 +352,28 @@ describe("IRC reconnect after a socket drop", () => {
         await new Promise((resolve) => setTimeout(resolve, 600));
         expect(server.registrations.length).toBe(1);
         expect(statuses(received)).toEqual(["reconnecting"]);
+    });
+
+    it("refuses commands, and closes the socket on disconnect, while an attempt is open", async () => {
+        const { server, platform, creds } = await connected();
+        server.silent = true;
+        server.dropAll();
+        await waitUntil(() => server.registrations.length === 2);
+        expect(server.open).toBe(1);
+
+        // Well under the 2s attempt timeout for both.
+        const started = Date.now();
+        expect(await sendToRoom(platform, "#room", "hello")).toEqual(
+            "IRC connection lost, reconnecting",
+        );
+        await new Promise<void>((resolve) => {
+            platform.disconnect(
+                { "@context": [], type: "disconnect", actor: creds.actor },
+                () => resolve(),
+            );
+        });
+        await waitUntil(() => server.open === 0);
+        expect(Date.now() - started).toBeLessThan(500);
     });
 
     it("reconnects at once when a client sends connect", async () => {
