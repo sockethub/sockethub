@@ -149,6 +149,7 @@ describe("email platform", () => {
         expect(s.platform.config.shareConnections).toBeFalse();
         expect(s.platform.config.retryStalledJobs).toBeFalse();
         expect(s.imapOptions?.logger).toBeFalse();
+        expect(s.imapOptions?.autoIdleDelay).toBe(500);
         expect(s.imapOptions?.tls?.rejectUnauthorized).toBeTrue();
         await call(done => s.platform.disconnect(job("disconnect"), done));
         expect(s.client.close).toHaveBeenCalledTimes(1);
