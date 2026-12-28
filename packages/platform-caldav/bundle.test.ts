@@ -11,6 +11,11 @@ describe("standalone CalDAV validators", () => {
             "DTSTART:20260101T100000Z",
             "URL:https://example.test/event",
             "END:VEVENT",
+            "BEGIN:VEVENT",
+            "UID:b",
+            "DTSTART:20260102T100000Z",
+            "URL:https://example.test/straße",
+            "END:VEVENT",
             "END:VCALENDAR",
             "",
         ].join("\r\n");
@@ -18,7 +23,7 @@ describe("standalone CalDAV validators", () => {
             { log: console } as unknown as PlatformSession,
             async () => new Response(feed),
         );
-        const result = await new Promise((resolve, reject) =>
+        const result = await new Promise<{ items: Array<object> }>((resolve, reject) =>
             platform.read(
                 {
                     type: "read",
@@ -28,7 +33,7 @@ describe("standalone CalDAV validators", () => {
                         id: "https://example.test/cal.ics",
                     },
                 } as never,
-                (error, result) => (error ? reject(error) : resolve(result)),
+                (error, result) => (error ? reject(error) : resolve(result as never)),
             ),
         );
         expect(result).toMatchObject({
@@ -37,7 +42,10 @@ describe("standalone CalDAV validators", () => {
                     startTime: "2026-01-01T10:00:00Z",
                     url: "https://example.test/event",
                 },
+                { startTime: "2026-01-02T10:00:00Z" },
             ],
         });
+        // Not a valid URI, so the built validator must drop it.
+        expect(result.items[1]).not.toHaveProperty("url");
     });
 });
