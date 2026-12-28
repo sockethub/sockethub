@@ -124,7 +124,7 @@ describe("platform process bundle", () => {
             });
             expect(output).toContain("initialized sentry observability");
         });
-        expect(reports).toContain("@sockethub/platform-no-such");
+        expect(reports).toContain('"value":"ERR_MODULE_NOT_FOUND"');
         expect(reports).toContain('"environment":"bundle-test"');
     }, 15_000);
 

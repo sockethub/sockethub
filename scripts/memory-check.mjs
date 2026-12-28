@@ -222,13 +222,6 @@ async function measureServer(platforms) {
 
 async function measureAll(names, platforms) {
     const samples = new Map(names.map((name) => [name, []]));
-    // One server at a time: servers that start together on one Redis can take
-    // each other's job when they test the queue, and then never get ready.
-    let server = Promise.resolve();
-    const nextServer = () => {
-        server = server.then(() => measureServer(platforms));
-        return server;
-    };
     const queue = [];
     for (let run = 0; run < RUNS; run++) {
         for (const name of names) queue.push([name, run]);
@@ -240,7 +233,7 @@ async function measureAll(names, platforms) {
                 .get(name)
                 .push(
                     name === "main"
-                        ? await nextServer()
+                        ? await measureServer(platforms)
                         : await measurePlatform(name, run),
                 );
         }
