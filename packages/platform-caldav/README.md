@@ -139,6 +139,19 @@ only and ignored on create and update. Keep the ETag for later update or
 delete requests. Use date
 ranges for large calendars; responses larger than 10 MiB are rejected.
 
+`query`, `sync`, and feed `read` share these read rules. An event or task
+with no `SUMMARY` uses its UID as `name`. An event with no start is left
+out. A stored value the response schema rejects is left out of that item,
+so one odd resource does not hide the rest of the calendar. In
+`attendees`, `reminders`, and `attachments`, only the rejected entries are
+left out. Reads accept `name`, `content`, `location`, and `timeZone` longer
+than the create and update limits. A completed task with no `COMPLETED`
+stamp is returned with `status` `completed` and no `completedTime`. A task
+whose `STATUS` is not completed keeps that status and drops a leftover
+`COMPLETED` stamp. A resource the parser cannot read still fails the whole
+`query` or `sync` with `caldav:invalid-response`. Feed reads skip that
+component instead; see [Read a published iCalendar feed](#read-a-published-icalendar-feed).
+
 ### Sync changes
 
 `sync` reports changes without downloading the whole calendar each time. Send
@@ -269,8 +282,9 @@ with daylight saving time. Floating additions stay floating.
 In published feeds,
 rescheduled occurrences appear as additional items. An event or task with no
 `SUMMARY` is returned with its UID as `name`. Components the platform cannot
-represent are skipped and logged rather than failing the whole feed. An
-all-day event without an end
+represent are skipped and logged rather than failing the whole feed. Stored
+fields the response schema rejects are left out of the item, the same as
+`query` and `sync`. An all-day event without an end
 lasts one day when matching a range. Feeds larger than 10 MiB are rejected,
 and the same HTTPS and private-address policies apply as for CalDAV servers,
 including on every redirect.

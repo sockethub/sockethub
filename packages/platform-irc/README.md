@@ -310,6 +310,32 @@ One message is sent once the server finishes the list.
 }
 ```
 
+### Unexpected socket drops
+
+The platform does not reopen the IRC socket on its own. A close, error, or
+timeout after registration releases the dead socket. A command still waiting
+for the server fails with `IRC connection closed`. The platform does not send
+a disconnect activity for that drop.
+
+Until `connect` succeeds again, `join`, `leave`, `send`, `query`, and
+`disconnect` fail with `<type> called on uninitialized platform`, for example
+`send called on uninitialized platform`. `update` fails with
+`no client found, and no credentials specified. you must connect first`.
+Send `connect` with the stored credentials to open a new socket.
+
+That new socket is not in any channel. The joined-channel list from the
+previous socket is cleared. Join each channel again before sending to it.
+A channel `send` before that join fails with
+`cannot send message to a channel of which you've not first joined.`
+
+This is separate from a browser Socket.IO reconnect. `@sockethub/client`
+replays credentials, `connect`, and `join` only when that browser socket
+reconnects. An IRC drop while the browser socket stays up does not trigger
+that replay.
+
+An intentional `disconnect` ends the session. A later `connect` on that same
+worker fails with `force disconnect active, aborting connect.`
+
 ### Disconnect Example
 
 ```json
