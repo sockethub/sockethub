@@ -100,7 +100,9 @@ export interface IrcActionsOptions {
  * this connection has joined.
  */
 export class IrcActions {
-    readonly channels = new Set<string>();
+    private readonly channels = new Set<string>();
+    /** Channels joined when the socket dropped, not yet joined again. */
+    private readonly lostChannels = new Set<string>();
     private readonly log: Logger;
     private readonly session: IrcSession;
     private readonly jobs: IrcJobTracker;
@@ -111,6 +113,49 @@ export class IrcActions {
         this.session = options.session;
         this.jobs = options.jobs;
         this.options = options;
+    }
+
+    /** The socket dropped, and the server's record of our channels with it. */
+    connectionLost() {
+        for (const channel of this.channels) {
+            this.lostChannels.add(channel);
+        }
+        this.channels.clear();
+    }
+
+    /** No reconnect is coming, so there is nothing to join again. */
+    forgetLostChannels() {
+        this.lostChannels.clear();
+    }
+
+    /**
+     * Join the channels a dropped socket was in. One at a time, so a long
+     * list does not trip the server's flood protection. `done` is not called
+     * if the new socket drops too; the next reconnect picks up what is left.
+     */
+    rejoin(
+        onRefused: (channel: string, err: string) => void,
+        done: () => void,
+    ) {
+        const client = this.session.client;
+        const [channel] = this.lostChannels;
+        if (!client || channel === undefined) {
+            return done();
+        }
+        this.jobs.awaitPong((err) => {
+            if (this.session.client !== client) return;
+            // Not there any more when the client left it in the meantime.
+            if (this.lostChannels.delete(channel)) {
+                if (err) {
+                    onRefused(channel, err);
+                } else {
+                    this.channels.add(channel);
+                }
+            }
+            this.rejoin(onRefused, done);
+        });
+        client.raw(["JOIN", channel]);
+        client.raw("PING rejoin");
     }
 
     join(job: ActivityStream, done: PlatformCallback) {
@@ -164,6 +209,7 @@ export class IrcActions {
             }
             this.log.debug(`left ${channel}`);
             this.channels.delete(channel);
+            this.lostChannels.delete(channel);
             client.raw(["PART", channel]);
             // leave() does not wait for the server, but a rejected PART (442)
             // must not fail the command that runs next.
