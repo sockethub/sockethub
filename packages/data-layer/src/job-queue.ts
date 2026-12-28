@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import {
     createLogger,
     getLoggerNamespace,
@@ -13,10 +13,13 @@ import type { JobDataEncrypted, JobDecrypted, RedisConfig } from "./types.js";
 
 export async function verifyJobQueue(config: RedisConfig): Promise<void> {
     const log = createLogger("data-layer:verify-job-queue");
+    // Unique, because servers that start together on one Redis would otherwise
+    // take each other's test job, and one of them would wait forever.
+    const name = `connectiontest-${randomUUID()}`;
 
     return new Promise((resolve, reject) => {
         const worker = new Worker(
-            "connectiontest",
+            name,
             async (job) => {
                 if (job.name !== "foo" || job.data?.foo !== "bar") {
                     reject(
@@ -36,8 +39,10 @@ export async function verifyJobQueue(config: RedisConfig): Promise<void> {
                 );
             }
             log.info("job queue connection verified");
-            await queue.close();
             await worker.close();
+            // Leave no keys behind under a name that is never used again.
+            await queue.obliterate({ force: true });
+            await queue.close();
             resolve();
         });
         worker.on("error", (err) => {
@@ -46,7 +51,7 @@ export async function verifyJobQueue(config: RedisConfig): Promise<void> {
             );
             reject(err);
         });
-        const queue = new Queue("connectiontest", {
+        const queue = new Queue(name, {
             connection: config,
         });
         queue.on("error", (err) => {

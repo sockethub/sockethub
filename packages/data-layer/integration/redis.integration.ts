@@ -585,3 +585,17 @@ describe("sweepOrphanedQueues", () => {
         expect((await client.keys(`${prefix(crashed)}:*`)).length).toBe(2);
     });
 });
+
+describe("redisCheck by servers that start together", () => {
+    it("completes for every server and leaves no keys", async () => {
+        const client = new Redis(REDIS_URL);
+        try {
+            await Promise.all(
+                Array.from({ length: 8 }, () => redisCheck({ url: REDIS_URL })),
+            );
+            expect(await client.keys("bull:connectiontest-*")).toEqual([]);
+        } finally {
+            await client.quit();
+        }
+    }, 10_000);
+});
