@@ -6,6 +6,8 @@ import { createSandbox, restore } from "sinon";
 
 import SockethubClient, {
     type ClientReadyInfo,
+    type ClientReplayError,
+    type ClientReplayInfo,
     type PlatformRegistryPayload,
     type SockethubClientOptions,
 } from "./sockethub-client";
@@ -836,11 +838,17 @@ describe("SockethubClient", () => {
     });
 
     describe("replay results", () => {
-        let wire: any;
-        let client: any;
-        let sent: Array<{ activity: any; ack: (...args: any[]) => void }>;
-        let errors: any[];
-        let completed: any[];
+        type Ack = (...args: unknown[]) => void;
+        type Wire = EventEmitter & {
+            connected: boolean;
+            receive: (event: string, payload?: unknown) => void;
+            disconnect: () => void;
+        };
+        let wire: Wire;
+        let client: SockethubClient;
+        let sent: Array<{ activity: ActivityStream; ack: Ack }>;
+        let errors: ClientReplayError[];
+        let completed: ClientReplayInfo[];
 
         const activity = (type: string, name: string) => ({
             "@context": client.contextFor("test-xmpp"),
@@ -867,19 +875,27 @@ describe("SockethubClient", () => {
         beforeEach(() => {
             // Outgoing emits are captured with their ack instead of looping
             // back into the client's own listeners.
-            wire = new EventEmitter();
-            wire.connected = true;
-            wire.receive = wire.emit;
+            const emitter = new EventEmitter();
+            const receive = emitter.emit.bind(emitter);
+            wire = Object.assign(emitter, {
+                connected: true,
+                receive,
+                disconnect: () => receive("disconnect"),
+                emit: (_event: string, content: ActivityStream, ack: Ack) => {
+                    sent.push({ activity: content, ack });
+                    return true;
+                },
+            });
             sent = [];
-            wire.emit = (_event: string, content: any, ack: any) => {
-                sent.push({ activity: content, ack });
-            };
-            client = new SockethubClient(wire, { validation: "off" });
+            client = new SockethubClient(
+                wire as unknown as ConstructorParameters<typeof SockethubClient>[0],
+                { validation: "off" },
+            );
             client.debug = false;
             errors = [];
             completed = [];
-            client.socket.on("replay_error", (e: any) => errors.push(e));
-            client.socket.on("replay_complete", (i: any) => completed.push(i));
+            client.socket.on("replay_error", (e: ClientReplayError) => errors.push(e));
+            client.socket.on("replay_complete", (i: ClientReplayInfo) => completed.push(i));
             wire.receive("schemas", TEST_REGISTRY);
             for (const name of ["alice", "bob"]) {
                 client.socket.emit("credentials", activity("credentials", name));
@@ -962,6 +978,35 @@ describe("SockethubClient", () => {
             for (const { ack } of sent.slice(2)) ack({});
             await settle();
             expect(completed).to.deep.equal([{ failures: [] }]);
+        });
+
+        it("does not replay when a ready listener disconnects", async () => {
+            client.socket.once("ready", () => client.socket.disconnect());
+            reconnect();
+            await settle();
+            expect(sent).to.deep.equal([]);
+            expect(errors).to.deep.equal([]);
+            expect(completed).to.deep.equal([]);
+        });
+
+        it("keeps messages queued when a callback disconnects during the flush", async () => {
+            reconnect();
+            // Has no actor, so it fails locally and its callback runs mid-flush.
+            client.socket.emit("message", { type: "send" }, () =>
+                client.socket.disconnect(),
+            );
+            client.socket.emit("message", activity("send", "alice"));
+            for (const { ack } of [...sent]) ack({});
+            await settle();
+            expect(summary()).to.not.include("send alice");
+
+            reconnect();
+            for (const { ack } of [...sent]) ack({});
+            await settle();
+            expect(summary()).to.deep.equal([
+                "credentials alice", "credentials bob",
+                "connect alice", "connect bob", "join alice", "join bob", "send alice",
+            ]);
         });
 
         it("reports activities the server never answers", async () => {

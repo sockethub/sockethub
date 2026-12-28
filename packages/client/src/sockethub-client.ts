@@ -857,7 +857,8 @@ export default class SockethubClient {
         this.latestReadyInfo = info;
         this.resolveReadyWaiters(info);
 
-        if (replayOnReady) {
+        // A `ready` listener may have disconnected; the next reconnect replays.
+        if (replayOnReady && this.isReady()) {
             // Replay previously sent state before flushing newly queued outbound events.
             void this.replay(reason);
             return;
@@ -939,7 +940,7 @@ export default class SockethubClient {
             sequence: this.outboundSequence++,
         };
 
-        if (!this.isReady() || this.replayRun?.holdOutbound) {
+        if (!this.canSend()) {
             // Hold outbound until schemas/context metadata is loaded and
             // replayed credentials are answered.
             this.enqueueOutbound(queuedEvent);
@@ -964,25 +965,25 @@ export default class SockethubClient {
         );
     }
 
+    private canSend(): boolean {
+        return this.isReady() && !this.replayRun?.holdOutbound;
+    }
+
     private flushOutboundQueue() {
-        if (
-            !this.isReady() ||
-            this.replayRun?.holdOutbound ||
-            this.outboundQueue.length === 0
-        ) {
+        if (!this.canSend() || this.outboundQueue.length === 0) {
             return;
         }
         const now = Date.now();
         this.outboundQueue.sort((a, b) => a.sequence - b.sequence);
-        const clears = this.pendingScopedClears;
-        this.pendingScopedClears = [];
         // Drain in place so clearCredentials() called from a callback during
-        // the flush still sees, and can cancel, the entries not yet sent.
-        while (this.outboundQueue.length > 0) {
+        // the flush still sees, and can cancel, the entries not yet sent. A
+        // callback can also disconnect: what is left then waits, along with
+        // the clears that apply to it, for the next flush.
+        while (this.canSend() && this.outboundQueue.length > 0) {
             const entry = this.outboundQueue.shift() as QueuedOutboundEvent;
             if (
                 entry.event === "credentials" &&
-                clears.some(
+                this.pendingScopedClears.some(
                     (clear) =>
                         entry.sequence < clear.before &&
                         matchesAccount(entry.content, clear.scope),
@@ -1000,6 +1001,9 @@ export default class SockethubClient {
                 continue;
             }
             this.sendOutbound(entry);
+        }
+        if (this.outboundQueue.length === 0) {
+            this.pendingScopedClears = [];
         }
     }
 
