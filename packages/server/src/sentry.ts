@@ -16,7 +16,7 @@ type MetricAttributes = Record<string, string | number | boolean>;
 export const SENTRY_FLUSH_TIMEOUT_MS = 2000;
 
 const logger = createLogger("sentry");
-const sentryConfig = resolveSentryConfig();
+const sentryConfig = await resolveSentryConfig();
 
 if (!sentryConfig.dsn) {
     throw new Error("Sentry attempted initialization with no DSN provided");
@@ -105,7 +105,12 @@ Sentry.init({
     tracePropagationTargets: [],
     // Do not continue arbitrary trace headers received by the public server.
     strictTraceContinuation: true,
-    integrations,
+    integrations: (defaults) => [
+        // Records Redis commands with their arguments. Sockethub's hold the
+        // job queue: message contents, results and actor IDs.
+        ...defaults.filter(({ name }) => name !== "Redis"),
+        ...integrations,
+    ],
 });
 
 if (sentryConfig.enableLogs) {

@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
     type Logger,
@@ -61,6 +63,28 @@ describe("Logger Package", () => {
                 file: "/tmp/test.log",
             });
             expect(log.transports.length).toBe(3); // console + file + sink
+        });
+
+        it("keeps running when the log file cannot be written", () => {
+            // In its own process: an unhandled stream error ends it.
+            const entry = new URL("./index.ts", import.meta.url).href;
+            const script = `
+                const { createLogger } = await import(${JSON.stringify(entry)});
+                const log = createLogger("test", { file: ${JSON.stringify(tmpdir())} });
+                log.info("first");
+                await new Promise((resolve) => setTimeout(resolve, 100));
+                log.info("second");
+                await new Promise((resolve) => setTimeout(resolve, 100));
+                log.info("third");
+            `;
+            const { status, stdout, stderr } = spawnSync(
+                process.execPath,
+                ["-e", script],
+                { encoding: "utf8", timeout: 10_000 },
+            );
+            expect(status, stderr).toBe(0);
+            expect(stdout).toContain("third");
+            expect(stderr.match(/cannot write log file/g)).toHaveLength(1);
         });
 
         it("does not create file transport when file is empty string", () => {

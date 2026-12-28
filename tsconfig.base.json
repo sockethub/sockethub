@@ -26,12 +26,17 @@
     "downlevelIteration": true,
     "paths": {
       "@sockethub/data-layer": ["./packages/data-layer/src/index.ts"],
+      "@sockethub/data-layer/credentials": [
+        "./packages/data-layer/src/credentials.ts"
+      ],
+      "@sockethub/data-layer/worker": ["./packages/data-layer/src/worker.ts"],
       "@sockethub/irc2as": ["./packages/irc2as/src/index.js"],
       "@sockethub/logger": ["./packages/logger/src/index.ts"],
       "@sockethub/platform-feeds": ["./packages/platform-feeds/src/index.ts"],
       "@sockethub/platform-irc": ["./packages/platform-irc/src/index.ts"],
       "@sockethub/platform-xmpp": ["./packages/platform-xmpp/src/index.ts"],
       "@sockethub/schemas": ["./packages/schemas/src/index.ts"],
+      "@sockethub/schemas/context": ["./packages/schemas/src/context.ts"],
       "@sockethub/schemas/object-types": [
         "./packages/schemas/src/object-types.ts"
       ],

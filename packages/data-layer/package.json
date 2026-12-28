@@ -15,6 +15,16 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./credentials": {
+      "types": "./dist/credentials.d.ts",
+      "import": "./dist/credentials.js",
+      "default": "./dist/credentials.js"
+    },
+    "./worker": {
+      "types": "./dist/worker.d.ts",
+      "import": "./dist/worker.js",
+      "default": "./dist/worker.js"
     }
   },
   "files": [
@@ -38,7 +48,7 @@
   },
   "homepage": "https://github.com/sockethub/sockethub/tree/master/packages/data-layer",
   "scripts": {
-    "build": "bun build src/index.ts --outdir dist --target node --format esm --external '@sockethub/*' --sourcemap=external",
+    "build": "bun run clean && bun scripts/build.ts",
     "clean": "rm -rf dist",
     "clean:deps": "rm -rf node_modules",
     "doc": "typedoc --options typedoc.json",

@@ -4,8 +4,12 @@
  */
 
 import { toError } from "@sockethub/util/error";
-import type { createGuardedDispatcher } from "@sockethub/util/net";
-import { fetch as undiciFetch } from "undici";
+import {
+    type createGuardedDispatcher,
+    getHttpTransport,
+} from "@sockethub/util/net";
+
+const { fetch: undiciFetch } = getHttpTransport();
 
 export type FailureCode =
     | "invalid-url"

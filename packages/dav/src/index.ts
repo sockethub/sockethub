@@ -1,7 +1,9 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { createGuardedDispatcher } from "@sockethub/util/net";
+import { getHttpTransport } from "@sockethub/util/net";
 import { XMLParser } from "fast-xml-parser";
-import { type Agent, fetch as undiciFetch } from "undici";
+import type { Agent } from "undici";
+
+const { createGuardedDispatcher, fetch: undiciFetch } = getHttpTransport();
 
 const MAX_REDIRECTS = 5;
 const MAX_AUTH_ATTEMPTS = 2;

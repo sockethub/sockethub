@@ -1,6 +1,6 @@
 {
   "name": "@sockethub/logger",
-  "description": "Winston-based logger for Sockethub packages",
+  "description": "Logger for Sockethub packages",
   "version": "1.0.0-beta.8",
   "type": "module",
   "private": false,
@@ -25,8 +25,7 @@
   },
   "keywords": [
     "sockethub",
-    "logging",
-    "winston"
+    "logging"
   ],
   "repository": {
     "type": "git",
@@ -35,16 +34,17 @@
   },
   "homepage": "https://github.com/sockethub/sockethub/tree/master/packages/logger",
   "scripts": {
-    "build": "bun build src/index.ts --outdir dist --target node --format esm --external '@sockethub/*' --sourcemap=external",
+    "build": "bun build src/index.ts --outdir dist --target node --format esm --external '@sockethub/*' --minify-whitespace --minify-syntax --sourcemap=external",
     "clean": "rm -rf dist",
     "clean:deps": "rm -rf node_modules",
     "test": "bun test src/"
   },
   "dependencies": {
-    "winston": "^3.19.0"
+    "safe-stable-stringify": "^2.5.0"
   },
   "devDependencies": {
-    "@types/bun": "latest"
+    "@types/bun": "latest",
+    "winston": "^3.19.0"
   },
   "gitHead": "b9b10ad8af0bd69a5ce9ec7e316200dfc21f92d8",
   "types": "./dist/index.d.ts"

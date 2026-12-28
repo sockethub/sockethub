@@ -10,7 +10,7 @@ import type { ActivityStream, CredentialsObject } from "@sockethub/schemas";
 import {
     buildCanonicalContext,
     INTERNAL_PLATFORM_CONTEXT_URL,
-} from "@sockethub/schemas";
+} from "@sockethub/schemas/context";
 
 /** Child -> parent. */
 export type MessageFromPlatform =

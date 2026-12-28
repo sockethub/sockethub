@@ -8,9 +8,9 @@ import type {
     PlatformSession,
     StatelessPlatformConfig,
 } from "@sockethub/schemas";
-import { buildCanonicalContext } from "@sockethub/schemas";
-import { createGuardedDispatcher } from "@sockethub/util/net";
-import { type Agent, fetch as undiciFetch } from "undici";
+import { buildCanonicalContext } from "@sockethub/schemas/context";
+import { getHttpTransport } from "@sockethub/util/net";
+import type { Agent } from "undici";
 import { CalDavClient, CalDavFailure } from "./dav.js";
 import { buildICalendar } from "./ical.js";
 import { parseICalendarFeed } from "./ics.js";
@@ -25,6 +25,8 @@ import type {
     QueryInput,
     SyncInput,
 } from "./types.js";
+
+const { createGuardedDispatcher, fetch: undiciFetch } = getHttpTransport();
 
 const CONTEXT = buildCanonicalContext(PlatformCalDavSchema.contextUrl);
 const MAX_FEED_BYTES = 10 * 1024 * 1024;

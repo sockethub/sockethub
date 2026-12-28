@@ -957,7 +957,7 @@ disagree about where to connect.
 
 ### Logging
 
-Sockethub uses Winston for logging with separate log levels for console and file output.
+Sockethub has separate log levels for console and file output.
 
 **Log Levels:** `error`, `warn`, `info`, `debug`
 

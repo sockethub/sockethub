@@ -1,21 +1,19 @@
-import Ajv, { type ValidateFunction } from "ajv";
-import addFormats from "ajv-formats";
 import { responseItemProperties } from "./schema.js";
 import type { CalendarItem } from "./types.js";
 
-const ajv = new Ajv({ strictTypes: false });
-addFormats(ajv);
+import validators from "./validators.js";
 
-const compileFields = (properties: Record<string, object>) =>
-    new Map<string, ValidateFunction>(
-        Object.entries(properties).map(([name, schema]) => [
+function fieldValidators(type: keyof typeof responseItemProperties) {
+    return new Map(
+        Object.keys(responseItemProperties[type]).map((name) => [
             name,
-            ajv.compile(schema),
+            validators[`${type}_${name}`],
         ]),
     );
+}
 const FIELDS = {
-    event: compileFields(responseItemProperties.event),
-    task: compileFields(responseItemProperties.task),
+    event: fieldValidators("event"),
+    task: fieldValidators("task"),
 };
 // One bad entry in these lists does not make the others wrong.
 const LISTS = new Set(["attendees", "reminders", "attachments"]);
