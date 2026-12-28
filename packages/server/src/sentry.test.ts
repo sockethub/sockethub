@@ -72,11 +72,18 @@ describe("privacy of error reports", () => {
         const entry = new URL("./sentry.ts", import.meta.url).href;
         const child = Bun.spawn([process.execPath, "-e", `
             const { reportError, flush } = await import(${JSON.stringify(entry)});
+            const os = await import("node:os");
             console.log("private log line");
             const cause = new Error("connect ECONNREFUSED private.host");
             cause.code = "ECONNREFUSED";
             reportError(new TypeError("private message", { cause }));
             reportError(new Error("other private message"));
+            // Sentry copies the fields of a Node.js system error.
+            reportError(Object.assign(new Error("connect ECONNREFUSED"), {
+                errno: -os.constants.errno.ECONNREFUSED,
+                code: "ECONNREFUSED",
+                address: "address-of-peer",
+            }));
             await flush(5000);
         `], {
             env: {
@@ -104,10 +111,13 @@ describe("privacy of error reports", () => {
         const values = [...sent.matchAll(/"(?:value|message)":"([^"]*)"/g)];
         expect(values.map(([, text]) => text).join()).not.toContain("private");
         expect(sent).not.toContain('"breadcrumbs"');
+        expect(sent).not.toContain('"address":"address-of-peer"');
     }, 15_000);
 
     it("sends messages when sendDefaultPii is on", async () => {
-        expect(await report(true)).toContain('"value":"other private message"');
+        const sent = await report(true);
+        expect(sent).toContain('"value":"other private message"');
+        expect(sent).toContain('"address":"address-of-peer"');
     }, 15_000);
 });
 

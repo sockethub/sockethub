@@ -77,6 +77,10 @@ function withholdDetails(
         exception.value = value;
     }
     delete event.request;
+    // The fields of a system error, such as the address it failed to reach,
+    // and of a thrown value that is not an Error.
+    delete event.contexts?.node_system_error;
+    delete event.extra;
     return event;
 }
 
