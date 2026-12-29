@@ -800,7 +800,6 @@ describe("PlatformInstance", () => {
                         unref: sandbox.spy(),
                     });
                     pi.initQueue("a secret");
-                    pi.queue.pause = sandbox.stub().resolves();
                 });
 
                 afterEach(() => clock.restore());
@@ -811,7 +810,6 @@ describe("PlatformInstance", () => {
                     const handled = pi.handleProcessMessage(["error", "boom"]);
 
                     sandbox.assert.calledOnce(pi.sendToClient);
-                    sandbox.assert.calledOnce(queue.pause);
                     await clock.tickAsync(2000);
                     sandbox.assert.notCalled(process.kill);
                     // Its slot stays taken, so nothing replaces it yet.
@@ -823,13 +821,10 @@ describe("PlatformInstance", () => {
                     expect(platformInstances.has(pi.id)).toBe(false);
                 });
 
-                it("kills a process that does not exit, even if its queue cannot be paused", async () => {
-                    const logged = sandbox.spy(pi.log, "error");
-                    pi.queue.pause.rejects(new Error("redis is gone"));
+                it("kills a process that does not exit", async () => {
                     const handled = pi.handleProcessMessage(["error", "boom"]);
                     await clock.tickAsync(2500);
                     await handled;
-                    sandbox.assert.calledWithMatch(logged, "redis is gone");
                     sandbox.assert.calledOnce(pi.process.kill);
                 });
             });

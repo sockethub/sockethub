@@ -104,6 +104,7 @@ async function startPlatformProcess() {
             );
         },
     };
+    let crashed = false;
     // Registered before any awaited startup work: an import that rejects
     // during startup would otherwise never reach the handlers, and the worker
     // would die without notifying the parent or reporting to Sentry.
@@ -318,6 +319,7 @@ async function startPlatformProcess() {
      * must be flushed before `process.exit` discards it.
      */
     async function reportFatal(err: Error): Promise<never> {
+        crashed = true;
         console.log("EXCEPTION IN PLATFORM");
         sentry.reportError(err);
         console.log("error:\n", err.stack);
@@ -387,6 +389,9 @@ async function startPlatformProcess() {
             job: JobDataDecrypted,
         ): Promise<string | undefined | ActivityStream> => {
             return new Promise((resolve, reject) => {
+                // The server has told clients that this job was interrupted,
+                // so it must not run. It is deleted with the queue.
+                if (crashed) return;
                 // Use cached logger to avoid creating a logger per job
                 const logKey = job.sessionId;
                 let jobLog = loggerCache.get(logKey);

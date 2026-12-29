@@ -381,17 +381,11 @@ export default class PlatformInstance {
 
     /**
      * Killing a crashed process at once would lose its Sentry report. Without
-     * Sentry it exits right away. Its queue is paused so that it takes no more
-     * jobs in the meantime.
+     * Sentry it exits right away. It starts no more jobs in the meantime.
      */
     private async waitForCrashReport(): Promise<void> {
         const { process } = this;
         if (process.exitCode !== null || process.signalCode !== null) return;
-        this.queue.pause().catch((err) => {
-            this.log.error(
-                `failed to pause the queue of crashed platform ${this.name}: ${errorMessage(err)}`,
-            );
-        });
         await new Promise<void>((resolve) => {
             const timer = setTimeout(resolve, CRASH_REPORT_TIMEOUT_MS);
             process.once("exit", () => {
