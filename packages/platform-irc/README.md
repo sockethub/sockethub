@@ -192,6 +192,41 @@ one. If Sockethub cannot re-key the worker, that message includes `error`
 and the session stays on the previous actor. Other users' nick changes use
 the same shape and are delivered as ordinary messages.
 
+### Connection loss
+
+When an established connection drops, every session sharing it receives a
+`connect` activity with `error` and `object.status` `reconnecting`. Commands
+sent before the connection is back fail.
+
+```json
+{
+  "type": "connect",
+  "@context": [
+    "https://www.w3.org/ns/activitystreams",
+    "https://sockethub.org/ns/context/v1.jsonld",
+    "https://sockethub.org/ns/context/platform/irc/v1.jsonld"
+  ],
+  "actor": { "id": "mynick@irc.libera.chat", "type": "person" },
+  "target": { "id": "mynick@irc.libera.chat", "type": "person" },
+  "error": "Connection lost. Attempting automatic reconnection...",
+  "object": {
+    "type": "connect",
+    "status": "reconnecting",
+    "condition": "network"
+  }
+}
+```
+
+The platform retries after about a second, then waits longer each time, up to
+a minute. A `connect` from a client tries at once. After reconnecting it joins
+its channels again and sends the same activity with `object.status` `online`
+and no `error`. A channel the server refuses is reported as a `join` with
+`error`. Messages sent while the connection was down are not recovered.
+
+If the server refuses the credentials, `object.status` is `failed` with
+`condition` `not-authorized`, and the platform stops retrying. A requested
+`disconnect` also stops it.
+
 ### Query Attendance Example
 
 ```json
