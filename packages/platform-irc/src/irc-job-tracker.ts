@@ -104,19 +104,11 @@ export class IrcJobTracker {
     }
 
     /**
-     * Whether one more command is safe to send. Always, when no PING is
-     * unanswered: nothing would tell when to go on.
+     * Whether an extra command is safe to send now. Never while a send waits:
+     * a long one needs more room, and extra commands would keep taking it.
      */
-    hasRoom(line = ""): boolean {
-        const unanswered = this.pending.filter(({ pongSeen }) => !pongSeen);
-        const unhandled = unanswered.reduce(
-            (total, { commands }) => total + commands,
-            this.withoutPing,
-        );
-        return (
-            unanswered.length === 0 ||
-            unhandled + commandsIn(line) <= this.maxUnhandled()
-        );
+    hasRoom(): boolean {
+        return this.waiting.length === 0 && this.fits("");
     }
 
     /**
@@ -196,8 +188,21 @@ export class IrcJobTracker {
         this.pending.push({ ack, handler, pongSeen: false, commands });
     }
 
+    /** Always, when no PING is unanswered: nothing would tell when to go on. */
+    private fits(line: string): boolean {
+        const unanswered = this.pending.filter(({ pongSeen }) => !pongSeen);
+        const unhandled = unanswered.reduce(
+            (total, { commands }) => total + commands,
+            this.withoutPing,
+        );
+        return (
+            unanswered.length === 0 ||
+            unhandled + commandsIn(line) <= this.maxUnhandled()
+        );
+    }
+
     private writeWaiting(): void {
-        while (this.waiting.length > 0 && this.hasRoom(this.waiting[0].line)) {
+        while (this.waiting.length > 0 && this.fits(this.waiting[0].line)) {
             this.waiting.shift().write();
         }
     }

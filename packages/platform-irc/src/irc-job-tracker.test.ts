@@ -271,6 +271,15 @@ describe("IrcJobTracker", () => {
             expect(written()).toEqual(["write a", "write b", "write c"]);
         });
 
+        it("keeps free room for a long send that waits", () => {
+            send("a");
+            send("long", "x".repeat(1000));
+            expect(written()).toEqual(["write a"]);
+            expect(jobs.hasRoom()).toEqual(false);
+            jobs.pong();
+            expect(written()).toEqual(["write a", "write long"]);
+        });
+
         it("fails a send that still waits when the socket drops", () => {
             for (const name of ["a", "b", "c"]) send(name);
             jobs.failAll("IRC connection closed");
