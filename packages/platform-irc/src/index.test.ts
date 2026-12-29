@@ -592,6 +592,25 @@ describe("Initialize IRC Platform", () => {
                 );
             });
 
+            it("rejects a list of channels as one room", (done) => {
+                platform.join(
+                    {
+                        "@context": IRC_CONTEXT,
+                        type: "join",
+                        actor: actor,
+                        target: {
+                            type: "room",
+                            id: "&local,+modeless@irc.example.com",
+                        },
+                    },
+                    (err) => {
+                        expect(err).toContain("CHANTYPES");
+                        expect(rawCalls).toEqual([]);
+                        done();
+                    },
+                );
+            });
+
             it("rejects sending to an unsupported channel that is not typed as a room", (done) => {
                 platform.send(
                     {

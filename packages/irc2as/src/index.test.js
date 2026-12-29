@@ -631,6 +631,14 @@ describe("IrcToActivityStreams", () => {
         expect(irc2as.isChannelName("&room")).toEqual(false);
     });
 
+    it("returns to the default when the server withdraws CHANTYPES", () => {
+        irc2as.input(":irc.example.net 005 alice CHANTYPES=+! :are supported");
+        expect(irc2as.isChannelName("#room")).toEqual(false);
+        irc2as.input(":irc.example.net 005 alice -CHANTYPES :are supported");
+        expect(irc2as.isChannelName("#room")).toEqual(true);
+        expect(irc2as.isChannelName("+room")).toEqual(false);
+    });
+
     it("does not read a user mode as a + channel", () => {
         const streams = [];
         irc2as.events.on("incoming", (stream) => streams.push(stream));

@@ -103,7 +103,8 @@ export function isChannelName(channelName, chantypes = DEFAULT_CHANTYPES) {
         return false;
     }
     const body = channelName.slice(1);
-    if (body.length === 0 || /\s/.test(channelName)) {
+    // A comma separates channels in a command, so it is never part of a name.
+    if (body.length === 0 || /[\s,]/.test(channelName)) {
         return false;
     }
     return true;
@@ -116,6 +117,9 @@ function parseIsupportChantypes(pos2, pos3, msg) {
             break;
         }
         const eq = token.indexOf("=");
+        if (token === "-CHANTYPES") {
+            return DEFAULT_CHANTYPES; // the server withdrew its earlier value
+        }
         if (eq === -1) {
             continue;
         }
@@ -281,11 +285,7 @@ export class IrcToActivityStreams {
                 // must not replace a channel that is already positional.
                 const joined =
                     channel ||
-                    (typeof content === "string" &&
-                    this.isChannelName(content) &&
-                    !content.includes(",")
-                        ? content
-                        : undefined);
+                    (this.isChannelName(content) ? content : undefined);
                 ase.joinRoom(joined, getNickFromServer(server));
                 break;
             }

@@ -417,7 +417,7 @@ export class IrcActions {
             !this.options.isChannelName(name)
         ) {
             return {
-                error: `IRC channel '${name}' is not allowed by the server's CHANTYPES`,
+                error: `'${name}' is not a channel name this server supports (CHANTYPES)`,
             };
         }
         return { name };
