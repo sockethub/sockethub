@@ -115,6 +115,13 @@ it without an `object` for the initial sync, which returns every contact and a
 }
 ```
 
+A `query` or `sync` still returns the rest of the address book when one card
+cannot be parsed, or when one stored value is not valid on a read (an empty
+`EMAIL`, a `PHOTO` URL the response schema rejects, or text longer than the
+write limits). Unreadable cards and invalid values are left out, and long text
+is returned in full. Writes keep the original limits. An update keeps values
+that were left out, except that supplying `photoUrls` replaces every photo.
+
 The response is a collection with `items` (contacts in the same shape as
 `query` results), `removed` (ids of contacts deleted since the token),
 `syncToken`, and `truncated`. Store the token as an opaque string per address

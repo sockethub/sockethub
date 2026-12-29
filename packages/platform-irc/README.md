@@ -199,7 +199,8 @@ the same shape and are delivered as ordinary messages.
 
 When an established connection drops, every session sharing it receives a
 `connect` activity with `error` and `object.status` `reconnecting`. Commands
-sent before the connection is back fail.
+sent before the connection is back fail with
+`IRC connection lost, reconnecting`.
 
 ```json
 {
