@@ -6,7 +6,8 @@ cert_dir=integration/prosody/certs
 mkdir -p "$cert_dir"
 
 if [ -f "$cert_dir/test.key" ] &&
-    openssl x509 -in "$cert_dir/test.crt" -checkend 86400 -noout 2>/dev/null; then
+    openssl x509 -in "$cert_dir/test.crt" -checkend 86400 -noout 2>/dev/null &&
+    openssl x509 -in "$cert_dir/test.crt" -noout -text | grep -F 'DNS:mam.test' >/dev/null; then
     exit 0
 fi
 
@@ -21,7 +22,7 @@ prompt = no
 [dn]
 CN = prosody
 [extensions]
-subjectAltName = DNS:localhost,DNS:prosody
+subjectAltName = DNS:localhost,DNS:prosody,DNS:mam.test
 basicConstraints = critical,CA:TRUE
 keyUsage = critical,digitalSignature,keyEncipherment,keyCertSign
 extendedKeyUsage = serverAuth

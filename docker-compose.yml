@@ -28,7 +28,8 @@ services:
         networks:
             - sockethub-net
     prosody:
-        image: prosody/prosody:latest
+        # The old prosody/prosody image stops at 0.11, before bundled mod_smacks.
+        image: prosodyim/prosody:0.12
         user: prosody
         ports:
           - "5222:5222"

@@ -1,193 +1,388 @@
 /**
- * XEP-0313 MAM integration test against a real Prosody (muc_mam enabled).
- *
- * Drives the platform directly (no Sockethub server): connect as the Prosody
- * test user, join the conference room, send a message, then page the room
- * archive and assert the round trip end to end — including the archived marker
- * (`object["xmpp:mam"]`) and the stanza-id the completion's paging refers to.
- *
- * Requires a running Prosody with the fixture TLS certificate, e.g.:
- *   bash scripts/setup-xmpp-test-tls.sh && bun run docker:start:xmpp
- * Run with:
- *   NODE_EXTRA_CA_CERTS=integration/prosody/certs/test.crt \
- *     bun test ./integration/xmpp-mam.integration.ts
+ * Run directly against the Compose fixture with bun run docker:start:xmpp
+ * followed by bun run integration:xmpp-mam. No Sockethub server is needed.
  */
-import { afterAll, describe, expect, it } from "bun:test";
-import type { ActivityStream } from "@sockethub/schemas";
+import { afterEach, describe, expect, it } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import type {
+    ActivityActor,
+    ActivityObject,
+    ActivityStream,
+    PlatformCallback,
+} from "@sockethub/schemas";
+import { type XmppClientInstance, type XmppElement, xml } from "@xmpp/client";
+import XMPP, {
+    type XmppMamQueryObject,
+} from "../packages/platform-xmpp/src/index.js";
 
-import XMPP from "../packages/platform-xmpp/src/index.js";
+const domain = process.env.XMPP_DOMAIN || "mam.test";
+const host = process.env.XMPP_HOST || "localhost";
+const port = Number(process.env.XMPP_PORT || 5222);
+const password = process.env.XMPP_PASS || randomUUID();
+const accounts: string[] = [];
+const platforms: XMPP[] = [];
 
-const XMPP_HOST = process.env.XMPP_HOST || "127.0.0.1";
-const XMPP_DOMAIN = process.env.XMPP_DOMAIN || "localhost";
-const XMPP_PORT = Number(process.env.XMPP_PORT || 5222);
-const USER = process.env.XMPP_USER || "jimmy";
-const PASS = process.env.XMPP_PASS || "passw0rd";
-const RESOURCE = "SockethubMam";
-const ROOM = process.env.XMPP_ROOM || "testroom@conference.prosody";
-
-const actor = {
-    id: `${USER}@${XMPP_DOMAIN}/${RESOURCE}`,
-    type: "person",
-    name: RESOURCE,
+// Only the integration harness needs access to these xmpp.js controls.
+type Client = XmppClientInstance & {
+    socket: { socket: { destroy(): void } };
+    disconnect(): Promise<void>;
+    streamManagement: {
+        enabled: boolean;
+        id: string;
+        on(event: "resumed", listener: () => void): void;
+    };
+    iqCaller: {
+        set(
+            element: XmppElement,
+            to: undefined,
+            timeout: number,
+        ): Promise<void>;
+    };
 };
 
-const received: ActivityStream[] = [];
+function prosodyctl(command: "register" | "unregister", user: string) {
+    execFileSync(
+        "docker",
+        [
+            "compose",
+            "exec",
+            "-T",
+            "prosody",
+            "prosodyctl",
+            command,
+            user,
+            domain,
+        ],
+        {
+            input: command === "register" ? `${password}\n${password}\n` : "",
+            timeout: 10000,
+        },
+    );
+}
 
-function createPlatform(): XMPP {
+function account() {
+    const user = `mam-${randomUUID()}`;
+    prosodyctl("register", user);
+    accounts.push(user);
+    return user;
+}
+
+afterEach(async () => {
+    const closed = await Promise.allSettled(
+        platforms.splice(0).map(async (xp) => {
+            // cleanup() starts stop() without waiting for the stream to close.
+            try {
+                await xp.__client?.stop();
+            } finally {
+                xp.__client = undefined;
+                xp.cleanup(() => {});
+            }
+        }),
+    );
+    const removed = await Promise.allSettled(
+        accounts.splice(0).map(async (user) => prosodyctl("unregister", user)),
+    );
+    for (const result of [...closed, ...removed]) {
+        if (result.status === "rejected") throw result.reason;
+    }
+}, 30000);
+
+function room(): ActivityActor {
+    return {
+        id: process.env.XMPP_ROOM || `mam-${randomUUID()}@conference.prosody`,
+        type: "room",
+    };
+}
+
+function call(run: (done: PlatformCallback) => void) {
+    return new Promise<void>((resolve, reject) =>
+        run((err) => (err ? reject(new Error(String(err))) : resolve())),
+    );
+}
+
+async function waitFor<T>(label: string, read: () => T | undefined) {
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline) {
+        const value = read();
+        if (value !== undefined) return value;
+        await Bun.sleep(20);
+    }
+    throw new Error(`Timed out waiting for ${label}`);
+}
+
+async function connect(user = process.env.XMPP_USER || account()) {
+    const bare = { id: `${user}@${domain}`, type: "person" };
+    const resource = randomUUID();
+    const actor = { ...bare, id: `${bare.id}/${resource}`, name: resource };
+    const received: ActivityStream[] = [];
     const xp = new XMPP({
         id: actor.id,
         log: {
-            debug: () => {},
-            error: () => {},
-            warn: () => {},
-            info: () => {},
+            debug() {},
+            error: console.error,
+            warn: console.warn,
+            info() {},
         },
-        sendToClient: (msg: ActivityStream) => {
-            received.push(msg);
-        },
+        sendToClient: (msg) => received.push(msg),
         updateActor: async () => {},
-    } as never);
-    // Sockethub's CI config enables this; a direct client needs it for loopback.
-    (xp.config as { allowPrivateAddresses?: boolean }).allowPrivateAddresses =
-        true;
-    return xp;
-}
-
-function call(
-    xp: XMPP,
-    method: "connect" | "join" | "send" | "query",
-    job: ActivityStream,
-    credentials?: unknown,
-): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
-        const done = (err?: unknown) =>
-            err ? reject(new Error(String(err))) : resolve();
-        if (method === "connect") {
-            xp.connect(job as never, credentials as never, done as never);
-        } else {
-            (xp[method] as (j: never, d: never) => void)(
-                job as never,
-                done as never,
-            );
-        }
     });
-}
-
-async function waitFor<T>(
-    predicate: () => T | undefined,
-    timeoutMs = 15000,
-): Promise<T> {
-    const start = Date.now();
-    for (;;) {
-        const result = predicate();
-        if (result !== undefined) return result;
-        if (Date.now() - start > timeoutMs) {
-            throw new Error("timed out waiting for the expected activity");
-        }
-        await new Promise((r) => setTimeout(r, 100));
-    }
-}
-
-const xp = createPlatform();
-
-afterAll(() => {
-    xp.cleanup(() => {});
-});
-
-describe("XEP-0313 MAM integration (real Prosody)", () => {
-    it("joins a room, sends a message, and pages it back from the archive", async () => {
-        await call(
-            xp,
-            "connect",
+    platforms.push(xp);
+    xp.config.allowPrivateAddresses = true;
+    const base = { "@context": [] as string[], actor };
+    await call((done) =>
+        xp.connect(
+            { ...base, type: "connect" },
             {
-                "@context": [],
-                type: "connect",
-                actor,
-            } as ActivityStream,
-            {
-                actor,
+                ...base,
+                type: "credentials",
                 object: {
                     type: "credentials",
-                    userAddress: `${USER}@${XMPP_DOMAIN}`,
-                    password: PASS,
-                    resource: RESOURCE,
-                    server: XMPP_HOST,
-                    port: XMPP_PORT,
+                    userAddress: bare.id,
+                    password,
+                    resource,
+                    server: host,
+                    port,
                 },
             },
+            done,
+        ),
+    );
+    const client = xp.__client as Client;
+    const sm = client.streamManagement;
+    // xmpp.js reports online at bind time, before <enabled/> arrives.
+    const negotiated = () =>
+        waitFor(
+            "resumable XEP-0198 stream",
+            () => (sm.enabled && sm.id) || undefined,
         );
+    await negotiated();
 
-        await call(xp, "join", {
-            "@context": [],
-            type: "join",
-            actor,
-            target: { id: ROOM, type: "room" },
-            object: { type: "join", history: false },
-        } as ActivityStream);
-
-        // Let the room finish the presence handshake before speaking.
-        await new Promise((r) => setTimeout(r, 1000));
-
-        const content = `mam-itest-${Date.now()}`;
-        await call(xp, "send", {
-            "@context": [],
-            type: "send",
-            actor,
-            target: { id: ROOM, type: "room" },
-            object: { type: "message", id: `itest-${Date.now()}`, content },
-        } as ActivityStream);
-
-        // Give Prosody a moment to archive the message.
-        await new Promise((r) => setTimeout(r, 1000));
-
-        received.length = 0;
-        const queryId = `itest-${Date.now()}`;
-        await call(xp, "query", {
-            "@context": [],
-            type: "query",
-            actor,
-            target: { id: ROOM, type: "room" },
-            object: { type: "mam", max: 20, before: true, queryId },
-        } as ActivityStream);
-
-        const completion = await waitFor(() =>
-            received.find(
-                (m) =>
-                    m.type === "query" &&
-                    (m.object as { type?: string })?.type === "mam" &&
-                    (m.object as { queryId?: string })?.queryId === queryId,
+    const joins: string[] = [];
+    client.on("send", (element: unknown) => {
+        const stanza = element as XmppElement;
+        if (
+            stanza.is("presence") &&
+            stanza.getChild("x", "http://jabber.org/protocol/muc")
+        ) {
+            joins.push(stanza.attrs.to);
+        }
+    });
+    const online = () =>
+        received.filter(
+            (m) => m.type === "connect" && m.object?.status === "online",
+        );
+    const messages = () => received.filter((m) => m.type === "send");
+    const live = (content: string) =>
+        waitFor(`live message ${content}`, () =>
+            messages().find(
+                (m) => m.object?.content === content && !m.object["xmpp:mam"],
             ),
         );
-
-        expect(completion.error).toBeUndefined();
-        const object = completion.object as {
-            complete?: boolean;
-            first?: string;
-        };
-        // A bounded `max` page need not exhaust the archive (the room may hold
-        // more than `max` messages), so accept either completion state and rely
-        // on the message assertions below.
-        expect(typeof object.complete).toBe("boolean");
-        expect(typeof object.first).toBe("string");
-
-        const archived = received.find(
-            (m) =>
-                m.type === "send" &&
-                (m.object as { content?: string })?.content === content,
+    function action(
+        type: "join" | "send" | "update" | "query",
+        object: ActivityObject,
+        target?: ActivityActor,
+    ) {
+        return call((done) =>
+            xp[type]({ ...base, type, object, target }, done),
         );
-        expect(archived).toBeDefined();
-        // The result is marked as archived and tied to the client query.
-        expect(
-            (archived?.object as { "xmpp:mam"?: { queryId?: string } })?.[
-                "xmpp:mam"
-            ],
-        ).toEqual({ queryId });
-        // The stanza-id the completion's `first` refers to is present.
-        expect(
-            (archived?.object as { "xmpp:stanza-id"?: string })?.[
-                "xmpp:stanza-id"
-            ],
-        ).toBeDefined();
-        expect(archived?.target).toEqual({ id: ROOM, type: "room" });
+    }
+    async function page(
+        target: ActivityActor,
+        options: Partial<XmppMamQueryObject>,
+    ) {
+        const queryId = randomUUID();
+        const start = received.length;
+        await action("query", { type: "mam", queryId, ...options }, target);
+        const fin = await waitFor("MAM completion", () =>
+            received
+                .slice(start)
+                .find(
+                    (m) =>
+                        m.type === "query" &&
+                        m.object?.type === "mam" &&
+                        m.object.queryId === queryId,
+                ),
+        );
+        expect(fin.error).toBeUndefined();
+        expect(fin.object?.stable).toBe(true);
+        const items = received.slice(start).filter((m) => m.type === "send");
+        for (const item of items) {
+            expect(item.object?.["xmpp:mam"]).toEqual({ queryId });
+            expect(item.target).toEqual(target);
+        }
+        return { items, fin: fin.object };
+    }
+    async function freshSession(whileAway?: () => Promise<void>) {
+        const previous = sm.id;
+        // Close the XML stream cleanly, invalidating the token on Prosody.
+        // Unlike stop(), disconnect() leaves automatic reconnect armed.
+        await client.disconnect();
+        await whileAway?.();
+        await waitFor("fresh-session notification", () => online()[0]);
+        expect(await negotiated()).not.toBe(previous);
+        expect(online()).toHaveLength(1);
+    }
+    return {
+        bare,
+        actor,
+        user,
+        client,
+        messages,
+        online,
+        joins,
+        live,
+        page,
+        freshSession,
+        join: (target: ActivityActor) =>
+            action("join", { type: "join", history: false }, target),
+        send: (target: ActivityActor, content: string) =>
+            action(
+                "send",
+                { type: "message", id: randomUUID(), content },
+                target,
+            ),
+        available: () =>
+            action("update", { type: "presence", presence: "online" }),
+    };
+}
+
+function stanzaId(m: ActivityStream) {
+    const id = m.object?.["xmpp:stanza-id"];
+    expect(id).toBeString();
+    expect(id).toBeTruthy();
+    return id as string;
+}
+
+describe("Prosody XEP-0313 archives", () => {
+    for (const kind of ["room", "direct"]) {
+        it(`pages ${kind} messages with the same IDs as live delivery`, async () => {
+            const reader = await connect();
+            const sender = kind === "room" ? reader : await connect(account());
+            const target = kind === "room" ? room() : sender.bare;
+            if (kind === "room") await reader.join(target);
+            else await reader.available();
+            const ids: string[] = [];
+            for (const content of ["first", "second"]) {
+                await sender.send(
+                    kind === "room" ? target : reader.actor,
+                    content,
+                );
+                ids.push(stanzaId(await reader.live(content)));
+            }
+            expect(ids[0]).not.toBe(ids[1]);
+            const latest = await reader.page(target, { max: 1, before: true });
+            expect(latest.fin).toMatchObject({
+                complete: false,
+                first: ids[1],
+                last: ids[1],
+            });
+            expect(latest.items.map(stanzaId)).toEqual([ids[1]]);
+            expect(latest.items[0].object?.content).toBe("second");
+            const older = await reader.page(target, { max: 1, before: ids[1] });
+            expect(older.fin).toMatchObject({
+                complete: true,
+                first: ids[0],
+                last: ids[0],
+            });
+            expect(older.items.map(stanzaId)).toEqual([ids[0]]);
+            expect(older.items[0].object?.content).toBe("first");
+        }, 30000);
+    }
+});
+
+describe("Prosody XEP-0198 recovery", () => {
+    it("resumes a broken transport without a fresh session or another join", async () => {
+        const reader = await connect();
+        const target = room();
+        await reader.join(target);
+        const sm = reader.client.streamManagement;
+        const previous = sm.id;
+        let resumed = 0;
+        sm.on("resumed", () => resumed++);
+        reader.client.socket.socket.destroy();
+        await waitFor("XEP-0198 resumed", () => resumed || undefined);
+        expect(sm.enabled).toBe(true);
+        expect(sm.id).toBe(previous);
+        await reader.send(target, "still joined");
+        await reader.live("still joined");
+        expect(reader.online()).toHaveLength(0);
+        expect(reader.joins).toEqual([`${target.id}/${reader.actor.name}`]);
+        expect(reader.messages()).toHaveLength(1);
+    }, 30000);
+
+    it("announces a fresh session once and lets the app rejoin and catch up once", async () => {
+        const reader = await connect();
+        const peer = await connect(account());
+        const target = room();
+        await peer.join(target);
+        await reader.join(target);
+        await peer.send(target, "before");
+        const cursor = stanzaId(await reader.live("before"));
+        await reader.freshSession(() => peer.send(target, "missed"));
+        expect(reader.joins).toHaveLength(1);
+        const missed = stanzaId(await peer.live("missed"));
+        await reader.join(target);
+        const page = await reader.page(target, { after: cursor });
+        expect(page.items.map(stanzaId)).toEqual([missed]);
+        await peer.send(target, "after");
+        await reader.live("after");
+        expect(reader.messages().map((m) => m.object?.content)).toEqual([
+            "before",
+            "missed",
+            "after",
+        ]);
+        expect(reader.online()).toHaveLength(1);
+        expect(reader.joins).toHaveLength(2);
     }, 30000);
 });
+
+// #1460 should switch this single scenario to the platform's update action,
+// xmpp:carbon activities and automatic re-enable when that API lands.
+it("Prosody XEP-0280 (wire only until #1460): opt in, disable and re-enable on a fresh session", async () => {
+    const observer = await connect();
+    const device = await connect(observer.user);
+    const peer = await connect(account());
+    const ns = "urn:xmpp:carbons:2";
+    const toggle = (name: "enable" | "disable") =>
+        observer.client.iqCaller.set(xml(name, { xmlns: ns }), undefined, 5000);
+    const copies: string[] = [];
+    observer.client.on("stanza", (element: unknown) => {
+        const stanza = element as XmppElement;
+        for (const direction of ["sent", "received"]) {
+            const copy = stanza.getChild(direction, ns);
+            if (!copy) continue;
+            const inner = copy
+                .getChild("forwarded", "urn:xmpp:forward:0")
+                ?.getChild("message");
+            copies.push(`${direction}:${inner?.getChildText("body")}`);
+        }
+    });
+
+    async function exchange(phase: string, enabled: boolean) {
+        await device.send(peer.actor, `out-${phase}`);
+        await peer.live(`out-${phase}`);
+        await peer.send(device.actor, `in-${phase}`);
+        await device.live(`in-${phase}`);
+        // Wait for a later message on the same stream before asserting
+        // which copies arrived, including when we expect none.
+        await peer.send(observer.actor, phase);
+        await observer.live(phase);
+        expect(copies.splice(0)).toEqual(
+            enabled ? [`sent:out-${phase}`, `received:in-${phase}`] : [],
+        );
+    }
+
+    await exchange("default", false);
+    await toggle("enable");
+    await exchange("enabled", true);
+    await toggle("disable");
+    await exchange("disabled", false);
+    await toggle("enable");
+    await exchange("before-reconnect", true);
+    await observer.freshSession();
+    await exchange("reset", false);
+    await toggle("enable");
+    await exchange("re-enabled", true);
+}, 30000);
