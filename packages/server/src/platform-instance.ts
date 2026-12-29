@@ -117,6 +117,10 @@ type EnvFormat = {
 // the queue's removeOnComplete/removeOnFail age (300s) plus slack.
 const JOB_HANDLER_TTL_MS = 6 * 60 * 1000;
 
+// How long a crashing process may take to send its Sentry report. A little
+// longer than SENTRY_FLUSH_TIMEOUT_MS in sentry.ts, after which it exits.
+const CRASH_REPORT_TIMEOUT_MS = 2500;
+
 const HEARTBEAT_INTERVAL_MS = Number(
     config.get("platformHeartbeat:intervalMs") ?? 5000,
 );
@@ -132,6 +136,8 @@ export default class PlatformInstance {
      */
     readonly queueId: string;
     flaggedForTermination = false;
+    /** The process reported a fatal error and exits once Sentry has it. */
+    crashed = false;
     queue: JobQueue;
     JobQueue: typeof JobQueue;
     getSocket: typeof getSocket;
@@ -331,6 +337,7 @@ export default class PlatformInstance {
             }
             this.process.removeAllListeners("close");
             this.process.unref();
+            if (this.crashed) await this.waitForCrashReport();
             this.process.kill();
         } catch (_e) {
             // needs to happen
@@ -370,6 +377,24 @@ export default class PlatformInstance {
         } catch (_e) {
             // this needs to happen
         }
+    }
+
+    /**
+     * Killing a crashed process at once would lose its Sentry report. Without
+     * Sentry it exits right away. Its queue is paused so that it takes no more
+     * jobs in the meantime.
+     */
+    private async waitForCrashReport(): Promise<void> {
+        const { process } = this;
+        if (process.exitCode !== null || process.signalCode !== null) return;
+        this.queue.pause().catch(() => undefined);
+        await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, CRASH_REPORT_TIMEOUT_MS);
+            process.once("exit", () => {
+                clearTimeout(timer);
+                resolve();
+            });
+        });
     }
 
     /**
@@ -1007,6 +1032,7 @@ export default class PlatformInstance {
                     normalizedError = String(second);
                 }
             }
+            this.crashed = true;
             await this.broadcastFatalError(normalizedError);
         } else if (first === "heartbeat") {
             // Internal heartbeat signals are handled by the monitor listener only.

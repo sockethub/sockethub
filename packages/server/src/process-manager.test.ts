@@ -287,6 +287,32 @@ describe("ProcessManager", () => {
         expect(platformInstances.get(replacement.id)).toBe(replacement);
     });
 
+    it("waits for a crashed process to go before starting afresh", async () => {
+        const first = await manager.get("fakeplatform", "actor-a", "session-a");
+        // Still running, to send its crash report.
+        first.crashed = true;
+        let exit: () => void;
+        sandbox.stub(first, "shutdown").callsFake(async () => {
+            await new Promise<void>((resolve) => {
+                exit = resolve;
+            });
+            platformInstances.delete(first.id);
+        });
+        let second: PlatformInstance | undefined;
+        const pending = manager
+            .get("fakeplatform", "actor-a", "session-a")
+            .then((pi) => {
+                second = pi;
+            });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(second).toBeUndefined();
+        exit();
+        await pending;
+        expect(second).not.toBe(first);
+        // The crashed process's jobs were answered; they must not run again.
+        expect(second.queueId).not.toEqual(first.queueId);
+    });
+
     it("concurrent requests for the same dead instance produce a single replacement", async () => {
         const first = await manager.get("fakeplatform", "actor-a", "session-a");
         setAlive(first, false);

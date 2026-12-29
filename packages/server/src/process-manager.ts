@@ -169,7 +169,13 @@ class ProcessManager {
         connectionScope?: ConnectionScope,
     ): Promise<PlatformInstance> {
         const platformConfig = this.init.platforms.get(platform).config;
-        const existing = platformInstances.get(identifier);
+        let existing = platformInstances.get(identifier);
+        if (existing?.crashed) {
+            // Still sending its crash report, and its connection may still be
+            // open. Start afresh once it is gone.
+            await existing.shutdown();
+            existing = platformInstances.get(identifier);
+        }
         // Check (without charging) before replacing credentials tears down
         // the old worker, so a rejected start leaves that connection in place.
         if (actor !== undefined && !(existing && this.isProcessAlive(existing)))

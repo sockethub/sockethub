@@ -30,7 +30,7 @@ export type MessageFromPlatform =
       ]
     /** A session failed credential validation on a running connection. */
     | ["sessionUnauthorized", null | undefined, sessionId: string]
-    /** Fatal error; the child exits right after sending this. */
+    /** Fatal error; the child exits once Sentry has the report. */
     | ["error", string]
     | ["heartbeat", ActivityStream]
     /** Anything else (`message`, `close`) is delivered to every session. */
