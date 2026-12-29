@@ -67,6 +67,10 @@ jobs:
       - name: Verify IRC is listening
         run: nc -zv localhost 6667
 
+      # The platform runs on the runner and trusts the fixture CA via the package script.
+      - name: XMPP archives, stream recovery and Carbons (Prosody)
+        run: XMPP_HOST=localhost bun run integration:xmpp-mam
+
       - name: Verifying Child Process Termination
         run: VERBOSE=true bun run integration:process
         env:

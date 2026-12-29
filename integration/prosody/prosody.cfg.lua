@@ -1,4 +1,3 @@
-daemonize = false;
 -- Prosody XMPP Server Configuration
 --
 -- Information on configuring Prosody can be found on our
@@ -59,7 +58,6 @@ modules_enabled = {
 		"time"; -- Let others know the time here on this server
 		"ping"; -- Replies to XMPP pings with pongs
 		"register"; -- Allow users to register on this server using a client and change passwords
-		--"mam"; -- Store messages in an archive and allow users to access it
 		--"csi_simple"; -- Simple Mobile optimizations
 
 	-- Admin interfaces
@@ -197,6 +195,11 @@ ssl = {
 
 VirtualHost "localhost"
 VirtualHost "prosody"
+
+-- The recovery suite waits for XEP-0198 negotiation before sending stanzas.
+-- Keep the browser and process fixtures on their original stream features.
+VirtualHost "mam.test"
+modules_enabled = { "mam", "smacks" }
 
 --VirtualHost "example.com"
 --	certificate = "/path/to/example.crt"

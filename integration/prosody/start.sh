@@ -2,7 +2,7 @@
 set -e
 
 # Start prosody in background
-prosody &
+prosody -F &
 PROSODY_PID=$!
 
 sleep 3
