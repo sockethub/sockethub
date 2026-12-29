@@ -1,3 +1,4 @@
+import { isReadable } from "./readable.js";
 import type {
     Contact,
     ContactAddress,
@@ -127,13 +128,31 @@ function typedValue(
 }
 
 /**
- * Lines whose structured value loses information the client did not edit.
+ * Lines whose structured value loses information the client did not edit, and
+ * the line behind each value a read may withhold, in the order of the values.
  * Kept off the contact so a query response cannot echo them back.
  */
 const originalLines = new WeakMap<
     Contact,
-    { organization?: string; nickname?: string; photoLines?: string[] }
+    {
+        organization?: string;
+        nickname?: string;
+        values: Record<WithheldField, string[]>;
+    }
 >();
+type WithheldField =
+    | "emails"
+    | "telephones"
+    | "addresses"
+    | "urls"
+    | "photoUrls"
+    | "birthday";
+interface RetainedLines {
+    organization?: string;
+    nickname?: string;
+    /** Lines a read left out because the response schema rejects them. */
+    withheld?: string[];
+}
 
 export function parseVCard(body: string, id: string, etag?: string): Contact {
     const all = unfold(body);
@@ -148,7 +167,14 @@ export function parseVCard(body: string, id: string, etag?: string): Contact {
         throw new Error("unterminated vCard");
     const contact: Partial<Contact> & { type: "person" } = { type: "person" };
     const preserved: PreservedVCardProperty[] = [];
-    const photoLines: string[] = [];
+    const values: Record<WithheldField, string[]> = {
+        emails: [],
+        telephones: [],
+        addresses: [],
+        urls: [],
+        photoUrls: [],
+        birthday: [],
+    };
     let organizationLine: string | undefined;
     let nicknameLine: string | undefined;
     let version: "3.0" | "4.0" | undefined;
@@ -189,6 +215,7 @@ export function parseVCard(body: string, id: string, etag?: string): Contact {
                     ...(contact.emails ?? []),
                     typedValue(line.value, line.parameters),
                 ];
+                values.emails.push(raw);
                 break;
             case "TEL":
                 contact.telephones = [
@@ -198,6 +225,7 @@ export function parseVCard(body: string, id: string, etag?: string): Contact {
                         line.parameters,
                     ),
                 ];
+                values.telephones.push(raw);
                 break;
             case "ADR": {
                 const parts = splitEscaped(line.value, ";").map(unescapeText);
@@ -214,6 +242,7 @@ export function parseVCard(body: string, id: string, etag?: string): Contact {
                     country: parts[6] || undefined,
                 };
                 contact.addresses = [...(contact.addresses ?? []), address];
+                values.addresses.push(raw);
                 break;
             }
             case "ORG":
@@ -233,6 +262,7 @@ export function parseVCard(body: string, id: string, etag?: string): Contact {
                     ...(contact.urls ?? []),
                     typedValue(line.value, line.parameters),
                 ];
+                values.urls.push(raw);
                 break;
             case "PHOTO":
                 if (
@@ -243,7 +273,7 @@ export function parseVCard(body: string, id: string, etag?: string): Contact {
                         ...(contact.photoUrls ?? []),
                         line.value,
                     ];
-                    photoLines.push(raw);
+                    values.photoUrls.push(raw);
                 } else preserved.push({ raw });
                 break;
             case "NOTE":
@@ -251,6 +281,7 @@ export function parseVCard(body: string, id: string, etag?: string): Contact {
                 break;
             case "BDAY":
                 contact.birthday = line.value;
+                values.birthday = [raw];
                 break;
             case "PRODID":
                 break;
@@ -274,12 +305,11 @@ export function parseVCard(body: string, id: string, etag?: string): Contact {
             value: preserved,
             enumerable: false,
         });
-    if (organizationLine || nicknameLine || photoLines.length)
-        originalLines.set(result, {
-            ...(organizationLine ? { organization: organizationLine } : {}),
-            ...(nicknameLine ? { nickname: nicknameLine } : {}),
-            ...(photoLines.length ? { photoLines } : {}),
-        });
+    originalLines.set(result, {
+        ...(organizationLine ? { organization: organizationLine } : {}),
+        ...(nicknameLine ? { nickname: nicknameLine } : {}),
+        values,
+    });
     return result;
 }
 
@@ -307,6 +337,9 @@ function replaceOrganizationName(line: string, name: string): string {
  * lists, and drop inline photos. Replay the server's line when the client
  * sent the same parsed value back, and keep the rest of ORG when only the
  * organization name changed. An empty organization removes ORG entirely.
+ *
+ * Values a read withheld are also kept: the client never saw them, so their
+ * absence from the update does not mean it removed them.
  */
 export function prepareVCardUpdate(
     input: ContactInput,
@@ -314,10 +347,10 @@ export function prepareVCardUpdate(
 ): {
     input: ContactInput;
     preserved: PreservedVCardProperty[];
-    retainedLines?: { organization?: string; nickname?: string };
+    retainedLines?: RetainedLines;
 } {
     const record = originalLines.get(stored);
-    const retainedLines: { organization?: string; nickname?: string } = {};
+    const retainedLines: RetainedLines = {};
     if (record?.organization && input.organization) {
         retainedLines.organization =
             input.organization === stored.organization
@@ -334,10 +367,35 @@ export function prepareVCardUpdate(
     )
         retainedLines.nickname = assertRetained(record.nickname, "NICKNAME");
 
-    const storedPhotos = stored.photoUrls ?? [];
+    const withheld = (field: WithheldField) =>
+        (record?.values[field] ?? []).filter((_line, index) => {
+            const value = stored[field];
+            return !isReadable(
+                field,
+                Array.isArray(value) ? [value[index]] : value,
+            );
+        });
+    const lines = [
+        ...withheld("emails"),
+        ...withheld("telephones"),
+        ...withheld("addresses"),
+        ...withheld("urls"),
+        ...(input.birthday ? [] : withheld("birthday")),
+    ];
+    if (lines.length) retainedLines.withheld = lines;
+
+    const hiddenPhotos = withheld("photoUrls");
+    const photoLines = record?.values.photoUrls.filter(
+        (line) => !hiddenPhotos.includes(line),
+    );
+    const storedPhotos = (stored.photoUrls ?? []).filter((url) =>
+        isReadable("photoUrls", [url]),
+    );
     const inputPhotos = input.photoUrls;
-    const photoLines = record?.photoLines;
-    const preserved = stored.preservedProperties ?? [];
+    const preserved = [
+        ...(stored.preservedProperties ?? []),
+        ...hiddenPhotos.map((raw) => ({ raw })),
+    ];
     const echoedPhotos =
         photoLines !== undefined &&
         inputPhotos !== undefined &&
@@ -351,9 +409,7 @@ export function prepareVCardUpdate(
             echoedPhotos && photoLines
                 ? [...preserved, ...photoLines.map((raw) => ({ raw }))]
                 : preserved,
-        ...(retainedLines.organization || retainedLines.nickname
-            ? { retainedLines }
-            : {}),
+        ...(Object.keys(retainedLines).length ? { retainedLines } : {}),
     };
 }
 
@@ -393,7 +449,7 @@ function fold(line: string): string {
 export function buildVCard(
     input: ContactInput,
     preserved: PreservedVCardProperty[] = [],
-    retainedLines?: { organization?: string; nickname?: string },
+    retainedLines?: RetainedLines,
 ): { uid: string; body: string } {
     const uid = input.uid ?? crypto.randomUUID();
     if (/[\r\n/%\\]/.test(uid)) throw new Error("unsafe vCard UID");
@@ -455,6 +511,10 @@ export function buildVCard(
     if (input.note) lines.push(`NOTE:${escapeText(input.note)}`);
     if (input.birthday)
         lines.push(`BDAY:${assertRawValue(input.birthday, "birthday")}`);
+    for (const line of retainedLines?.withheld ?? []) {
+        if (/[\r\n]/.test(line)) throw new Error("invalid retained vCard line");
+        lines.push(line);
+    }
     const replacePhotos = input.photoUrls !== undefined;
     for (const property of preserved) {
         if (/[\r\n]/.test(property.raw))
