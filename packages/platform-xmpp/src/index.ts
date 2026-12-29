@@ -29,7 +29,7 @@ import type {
     PlatformSchemaStruct,
     PlatformSendToClient,
 } from "@sockethub/schemas";
-import { buildCanonicalContext } from "@sockethub/schemas";
+import { buildCanonicalContext } from "@sockethub/schemas/context";
 import { toError } from "@sockethub/util/error";
 import {
     client,

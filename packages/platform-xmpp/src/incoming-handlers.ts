@@ -3,7 +3,7 @@ import type {
     ActivityObject,
     ActivityStream,
 } from "@sockethub/schemas";
-import { buildCanonicalContext } from "@sockethub/schemas";
+import { buildCanonicalContext } from "@sockethub/schemas/context";
 import type { XmppElement } from "@xmpp/client";
 import { accountCompletion } from "./account-completion.js";
 import {

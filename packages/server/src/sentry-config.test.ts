@@ -90,26 +90,41 @@ describe("mergeForwardedSentryConfig", () => {
 describe("resolveSentryConfig", () => {
     afterEach(() => {
         delete process.env[SENTRY_CONFIG_ENV];
+        delete process.env.SOCKETHUB_PLATFORM_CHILD;
     });
 
-    it("uses this process's own configuration when nothing was forwarded", () => {
+    it("uses this process's own configuration when nothing was forwarded", async () => {
         delete process.env[SENTRY_CONFIG_ENV];
         // No config file is loaded under test, so this is the schema default:
         // Sentry off.
-        expect(resolveSentryConfig().dsn).toBe("");
+        expect((await resolveSentryConfig()).dsn).toBe("");
     });
 
-    it("applies the parent's forwarded settings", () => {
+    it("applies the parent's forwarded settings", async () => {
         process.env[SENTRY_CONFIG_ENV] = JSON.stringify(FORWARDED);
-        const resolved = resolveSentryConfig();
+        const resolved = await resolveSentryConfig();
         expect(resolved.dsn).toBe(FORWARDED.dsn);
         expect(resolved.environment).toBe("staging");
         expect(resolved.tracesSampleRate).toBe(1);
     });
 
-    it("falls back to local settings on malformed forwarded input", () => {
+    it("falls back to local settings on malformed forwarded input", async () => {
         process.env[SENTRY_CONFIG_ENV] = "{not json";
         // Logged and ignored rather than crashing the worker at startup.
-        expect(resolveSentryConfig().dsn).toBe("");
+        expect((await resolveSentryConfig()).dsn).toBe("");
+    });
+
+    it("is off in a platform worker the parent sent nothing to", async () => {
+        process.env.SOCKETHUB_PLATFORM_CHILD = "1";
+        expect((await resolveSentryConfig()).dsn).toBe("");
+
+        process.env[SENTRY_CONFIG_ENV] = "{not json";
+        expect((await resolveSentryConfig()).dsn).toBe("");
+    });
+
+    it("gives a platform worker the parent's whole block", async () => {
+        process.env.SOCKETHUB_PLATFORM_CHILD = "1";
+        process.env[SENTRY_CONFIG_ENV] = JSON.stringify(FORWARDED);
+        expect(await resolveSentryConfig()).toEqual(FORWARDED);
     });
 });

@@ -1,10 +1,4 @@
-/**
- * bootstrap/platforms.ts
- *
- * A Singleton responsible for finding and loading all valid Sockethub
- * platforms, and whitelisting or blacklisting (or neither) based on the
- * config.
- */
+import { fork } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,11 +7,11 @@ import { createLogger } from "@sockethub/logger";
 import {
     type PlatformConfig,
     type PlatformInterface,
-    type PlatformSession,
     validatePlatformSchema,
 } from "@sockethub/schemas";
 import { errorMessage } from "@sockethub/util/error";
 import type { Schema } from "ajv";
+import type { DiscoveryReply } from "../platform-discovery.js";
 import { apiVersionFromSemver } from "../version.js";
 
 const log = createLogger("server:bootstrap:platforms");
@@ -51,15 +45,9 @@ export type PlatformSchemaRegistry = {
     responses?: Schema | boolean;
 };
 
-const dummySession: PlatformSession = {
-    log: createLogger("platform:dummy"),
-    sendToClient: () => {},
-    updateActor: async () => {},
-};
-
 // if the platform schema lists valid types it implements (essentially methods/verbs for
 // Sockethub to call) then add it to the supported types list.
-function platformListsSupportedTypes(p: PlatformInterface): boolean {
+function platformListsSupportedTypes(p: PlatformMetadata): boolean {
     return (
         p.schema.messages.properties?.type?.enum &&
         p.schema.messages.properties.type.enum.length > 0
@@ -102,19 +90,78 @@ type InjectRequire = (
     moduleName: string,
 ) => Promise<PlatformConstructor> | PlatformConstructor;
 
-async function loadPlatform(
-    platformName: string,
-    injectRequire?: InjectRequire,
+export type PlatformMetadata = Pick<PlatformInterface, "schema" | "config">;
+
+/** Per platform, so a slow machine is not failed for having many of them. */
+const DISCOVERY_TIMEOUT_MS = 15_000;
+
+// Use one short-lived process for the entire list. Importing even once here
+// would keep every protocol implementation in Node's module cache for life.
+async function discoverPlatforms(
+    names: string[],
+    register: (name: string, metadata: PlatformMetadata) => void,
 ) {
-    log.debug(`loading ${platformName}`);
-    let p: PlatformInterface;
-    if (injectRequire) {
-        const P = await injectRequire(platformName);
-        p = new P();
-    } else {
-        const P = await import(platformName);
-        p = new P.default(dummySession);
+    const entry = new URL(
+        import.meta.url.endsWith(".ts")
+            ? "../platform-discovery.ts"
+            : "./platform-discovery.js",
+        import.meta.url,
+    );
+    const child = fork(entry, [], {
+        env: {},
+        execArgv: [],
+        serialization: "json",
+    });
+    let index = 0;
+    let url: string;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+        await new Promise<void>((resolve, reject) => {
+            const next = () => {
+                const name = names[index];
+                log.debug(`loading ${name}`);
+                clearTimeout(timer);
+                timer = setTimeout(
+                    () =>
+                        reject(
+                            new Error(
+                                `Platform discovery timed out loading ${name}`,
+                            ),
+                        ),
+                    DISCOVERY_TIMEOUT_MS,
+                );
+                // Resolve here to preserve the server's package search path and diagnostics.
+                url = import.meta.resolve(name);
+                child.send(url);
+            };
+            child.once("error", reject);
+            child.once("exit", (code, signal) =>
+                reject(
+                    new Error(
+                        `Platform discovery exited unexpectedly (${signal ?? code}) loading ${names[index]}`,
+                    ),
+                ),
+            );
+            child.on("message", (result: DiscoveryReply | null) => {
+                if (result?.discovered !== url) return;
+                try {
+                    if ("error" in result) throw new Error(result.error);
+                    register(names[index], result);
+                    if (++index === names.length) resolve();
+                    else next();
+                } catch (err) {
+                    reject(err);
+                }
+            });
+            next();
+        });
+    } finally {
+        clearTimeout(timer);
+        child.kill("SIGKILL");
     }
+}
+
+function validatePlatform(platformName: string, p: PlatformMetadata) {
     const err = validatePlatformSchema(p.schema);
 
     if (err) {
@@ -125,7 +172,6 @@ async function loadPlatform(
             `${platformName} platform must have a config property that is an object.`,
         );
     }
-    return p;
 }
 
 export default async function loadPlatforms(
@@ -142,8 +188,8 @@ export default async function loadPlatforms(
         );
     }
 
-    for (const platformName of platformsList) {
-        const p = await loadPlatform(platformName, injectRequire);
+    function register(platformName: string, p: PlatformMetadata) {
+        validatePlatform(platformName, p);
         let types: Array<string> = [];
 
         if (p.schema.credentials) {
@@ -195,5 +241,13 @@ export default async function loadPlatforms(
         log.info(`loaded platform ${p.schema.name} v${p.schema.version}`);
     }
 
+    if (injectRequire) {
+        for (const name of platformsList) {
+            const P = await injectRequire(name);
+            register(name, new P());
+        }
+    } else {
+        await discoverPlatforms(platformsList, register);
+    }
     return platforms;
 }

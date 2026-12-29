@@ -1,6 +1,6 @@
 # @sockethub/logger
 
-Winston-based logging system for Sockethub with singleton configuration and namespace support.
+Logging system for Sockethub with singleton configuration and namespace support.
 
 ## About
 

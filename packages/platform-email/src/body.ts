@@ -1,6 +1,15 @@
 import type { MessageStructureObject } from "imapflow";
 import { simpleParser } from "mailparser";
 
+// The bundle omits the renderers. Sockethub returns decoded parts as-is.
+export function parseMail(source: Buffer) {
+    return simpleParser(source, {
+        skipHtmlToText: true,
+        skipTextToHtml: true,
+        skipImageLinks: true,
+    });
+}
+
 /** Largest range requested from the server in one FETCH. */
 export const MAX_CHUNK_BYTES = 256 * 1024;
 /** Decoded UTF-8 bytes returned per message, shared by plain text and HTML. */
@@ -160,14 +169,13 @@ async function decode(
         const cut = raw.lastIndexOf("=");
         if (cut >= 0 && cut >= raw.length - 2) source = raw.subarray(0, cut);
     }
-    const parsed = await simpleParser(
+    const parsed = await parseMail(
         Buffer.concat([
             Buffer.from(
                 `Content-Type: ${isHtml ? "text/html" : "text/plain"}${parameters}\r\n${encoding}\r\n`,
             ),
             source,
         ]),
-        { skipHtmlToText: true, skipTextToHtml: true, skipImageLinks: true },
     );
     const text = (isHtml ? parsed.html : parsed.text) || "";
     // The last character of a cut range may be incomplete.

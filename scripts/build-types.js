@@ -20,7 +20,7 @@ const packages = [
     },
     {
         dir: "packages/data-layer",
-        entries: ["src/index.ts"],
+        entries: ["src/index.ts", "src/credentials.ts", "src/worker.ts"],
     },
     {
         dir: "packages/dav",

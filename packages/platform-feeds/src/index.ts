@@ -25,13 +25,9 @@ import type {
     PlatformSchemaStruct,
     PlatformSession,
 } from "@sockethub/schemas";
-import { buildCanonicalContext } from "@sockethub/schemas";
+import { buildCanonicalContext } from "@sockethub/schemas/context";
 import { errorMessage } from "@sockethub/util/error";
-import {
-    createGuardedDispatcher,
-    redactUrl,
-    safeFetch,
-} from "@sockethub/util/net";
+import { getHttpTransport, redactUrl } from "@sockethub/util/net";
 import htmlTags from "html-tags";
 import getPodcastFromFeed, { type Episode, type Meta } from "podparse";
 
@@ -43,6 +39,8 @@ import {
     type PlatformFeedsActivityObject,
     type PlatformFeedsActivityStream,
 } from "./types.js";
+
+const { createGuardedDispatcher, safeFetch } = getHttpTransport();
 
 const MAX_NOTE_LENGTH = 256;
 const FEEDS_CONTEXT = buildCanonicalContext(PlatformSchema.contextUrl);

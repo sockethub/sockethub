@@ -1,5 +1,5 @@
 import type { ActivityObject, ActivityStream } from "@sockethub/schemas";
-import { buildCanonicalContext } from "@sockethub/schemas";
+import { buildCanonicalContext } from "@sockethub/schemas/context";
 
 import { PlatformSchema } from "./schema.js";
 

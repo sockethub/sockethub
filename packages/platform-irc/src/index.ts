@@ -28,7 +28,7 @@ import type {
     PlatformSession,
     PlatformUpdateActor,
 } from "@sockethub/schemas";
-import { buildCanonicalContext } from "@sockethub/schemas";
+import { buildCanonicalContext } from "@sockethub/schemas/context";
 import { IrcActions } from "./irc-actions.js";
 import { IrcIncoming } from "./irc-incoming.js";
 import { IrcJobTracker } from "./irc-job-tracker.js";

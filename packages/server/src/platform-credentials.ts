@@ -8,7 +8,7 @@
 import {
     buildCredentialsKey,
     CredentialsMismatchError,
-} from "@sockethub/data-layer";
+} from "@sockethub/data-layer/credentials";
 import type { CredentialsObject } from "@sockethub/schemas";
 import { crypto } from "@sockethub/util/crypto";
 import { errorMessage } from "@sockethub/util/error";

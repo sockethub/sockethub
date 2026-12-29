@@ -185,7 +185,7 @@ For debugging and configuration options, see the [Server package documentation](
 ### Libraries
 
 * **[@sockethub/irc2as](packages/irc2as)** - IRC to ActivityStreams translation
-* **[@sockethub/logger](packages/logger)** - Winston-based logger with global configuration
+* **[@sockethub/logger](packages/logger)** - Logger with global configuration
 * **[@sockethub/util](packages/util)** - Shared utilities (crypto, networking/SSRF, error helpers)
 
 ### Platform Implementations

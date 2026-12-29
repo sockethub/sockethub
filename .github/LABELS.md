@@ -111,15 +111,22 @@ You can also manually add/remove labels:
 - Add `ignore-for-release` to exclude from release notes
 - Remove auto-applied labels if they're incorrect
 
+## Memory Increases
+
+`memory-increase-approved` lets a PR raise a value in `memory-budget.json`. Only a maintainer should
+add it. The [Memory approval workflow](workflows/memory-approval.yml) sets a `Memory approval` commit
+status, which branch protection must require together with the `memory` check. See
+[Memory Budget](../docs/CONTRIBUTING.md#7-memory-budget).
+
 ## Kredits
 
 For a ready PR, add `kredits-1`, `kredits-2`, or `kredits-3` for a small, medium,
 or large contribution. The [Kredits workflow](workflows/kredits.yml) posts a
 pending status until one of these labels is present. Drafts pass automatically.
 
-Both labeling workflows need a path-specific Actions policy allowing
+The labeling and memory approval workflows need a path-specific Actions policy allowing
 `pull_request_target` so they can write labels and statuses for fork PRs.
-Neither workflow should check out PR code. Keep the organization allowlist
+None of them should check out PR code. Keep the organization allowlist
 in sync with the pinned revision of `67P/actions/required-labels`.
 
 Branch protection must require the `Kredits` commit status from GitHub Actions.

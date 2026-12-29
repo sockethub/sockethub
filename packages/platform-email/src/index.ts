@@ -6,7 +6,7 @@ import type {
     PlatformCallback,
     PlatformSession,
 } from "@sockethub/schemas";
-import { buildCanonicalContext } from "@sockethub/schemas";
+import { buildCanonicalContext } from "@sockethub/schemas/context";
 import {
     ImapFlow,
     type ImapFlowOptions,
@@ -14,12 +14,12 @@ import {
     type MessageStructureObject,
     type SearchObject,
 } from "imapflow";
-import { simpleParser } from "mailparser";
-import { createTransport, type Transporter } from "nodemailer";
+import type { Transporter } from "nodemailer";
 import type SMTPTransport from "nodemailer/lib/smtp-transport/index.js";
 import {
     bodyParts,
     MAX_CHUNK_BYTES,
+    parseMail,
     readBody,
     transferEstimate,
 } from "./body.js";
@@ -69,7 +69,9 @@ interface Dependencies {
     imap(options: ImapFlowOptions): ImapFlow;
     smtp(
         options: SMTPTransport.Options,
-    ): Transporter<SMTPTransport.SentMessageInfo>;
+    ):
+        | Transporter<SMTPTransport.SentMessageInfo>
+        | Promise<Transporter<SMTPTransport.SentMessageInfo>>;
 }
 
 export function matchesAddresses(
@@ -144,7 +146,10 @@ export default class Email implements PersistentPlatformInterface {
         session: PlatformSession,
         private readonly dependencies: Dependencies = {
             imap: (options) => new ImapFlow(options),
-            smtp: (options) => createTransport(options),
+            smtp: async (options) => {
+                const { createTransport } = await import("nodemailer");
+                return createTransport(options);
+            },
         },
     ) {
         this.log = session.log;
@@ -478,7 +483,7 @@ export default class Email implements PersistentPlatformInterface {
                 continue;
             }
             const parsed = metadata.headers
-                ? await simpleParser(metadata.headers)
+                ? await parseMail(metadata.headers)
                 : undefined;
             const references = parsed?.references;
             const envelope = metadata.envelope;
@@ -657,7 +662,7 @@ export default class Email implements PersistentPlatformInterface {
             const secure =
                 server.secure === true ||
                 (server.secure === undefined && server.port === 465);
-            const transport = this.dependencies.smtp({
+            const transport = await this.dependencies.smtp({
                 host,
                 port: server.port ?? (secure ? 465 : 587),
                 secure,

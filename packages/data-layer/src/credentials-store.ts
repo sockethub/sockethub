@@ -8,8 +8,11 @@ import { crypto } from "@sockethub/util/crypto";
 import IORedis, { type Redis } from "ioredis";
 import SecureStore from "secure-store-redis";
 
+import { CredentialsMismatchError } from "./credentials.js";
 import { buildCredentialsStoreId } from "./queue-id.js";
 import type { RedisConfig } from "./types.js";
+
+export { CredentialsMismatchError };
 
 let sharedCredentialsRedisConnection: Redis | null = null;
 let sharedIdempotencyRedisConnection: Redis | null = null;
@@ -140,14 +143,6 @@ export interface CredentialsStoreOptions {
      * it). Omit or 0 to disable expiry.
      */
     ttlMs?: number;
-}
-
-export class CredentialsMismatchError extends Error {
-    constructor(message: string) {
-        super(message);
-        // Keep the legacy "Error: ..." string shape in existing callers/tests.
-        this.name = "Error";
-    }
 }
 
 export async function verifySecureStore(config: RedisConfig): Promise<void> {

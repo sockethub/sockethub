@@ -1,0 +1,32 @@
+name: Memory
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+
+  memory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - name: Use Bun latest
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: latest
+      # Same major version as the release image. Budgets depend on it.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: bun run docker:start:redis
+      - run: sleep 5
+      - name: Compare memory use with memory-budget.json
+        run: node scripts/memory-check.mjs --check

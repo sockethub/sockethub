@@ -100,7 +100,7 @@ packages/
   schemas/           - TypeScript types and AJV validators
   util/              - Shared helpers, including the URL guard and crypto
   dav/               - WebDAV transport shared by CalDAV and CardDAV
-  logger/            - Winston logger used by the other packages
+  logger/            - Logger used by the other packages
   irc2as/            - IRC to ActivityStreams conversion library
   platform-irc/      - IRC protocol platform
   platform-xmpp/     - XMPP protocol platform

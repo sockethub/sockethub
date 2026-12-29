@@ -29,8 +29,6 @@ interface PrintSettingsInfoOptions {
     exit?: (code?: number) => unknown;
 }
 
-let init: IInitObject;
-
 function getExecutablePath(): string {
     // Primary: use the actual invoked script path
     if (process.argv[1]) {
@@ -85,68 +83,20 @@ export function printSettingsInfo(
     exitFn();
 }
 
-let initCalled = false;
-let initWaitCount = 0;
-let cancelWait: NodeJS.Timeout | undefined;
-const resolveQueue: Array<{
-    resolve: (init: IInitObject) => void;
-    reject: (reason?: unknown) => void;
-}> = [];
+// All callers await the same initialization, including any discovery failure.
+let initialization: Promise<IInitObject> | undefined;
 
-export default async function getInitObject(
+export default function getInitObject(
     initFunc: () => Promise<IInitObject> = __loadInit,
 ): Promise<IInitObject> {
-    return new Promise((resolve, reject) => {
-        if (initCalled) {
-            if (init) {
-                resolve(init);
-            } else if (!cancelWait) {
-                cancelWait = setInterval(() => {
-                    if (!init) {
-                        if (initWaitCount > 10) {
-                            clearInterval(cancelWait);
-                            cancelWait = undefined;
-                            const err = new Error("failed to initialize");
-                            reject(err);
-                            for (const queued of resolveQueue) {
-                                queued.reject(err);
-                            }
-                            resolveQueue.length = 0;
-                            return;
-                        }
-                        initWaitCount++;
-                    } else {
-                        clearInterval(cancelWait);
-                        cancelWait = undefined;
-                        resolve(init);
-                        for (const queued of resolveQueue) {
-                            queued.resolve(init);
-                        }
-                        resolveQueue.length = 0;
-                    }
-                }, 1000);
-            } else {
-                resolveQueue.push({ resolve, reject });
-            }
-        } else {
-            initCalled = true;
-            if (init) {
-                resolve(init);
-            } else {
-                setValidationErrorOptions({
-                    excludeTypes: InternalObjectTypesList,
-                });
-                initFunc()
-                    .then((_init) => {
-                        init = _init;
-                        return registerPlatforms(_init);
-                    })
-                    .then(() => {
-                        resolve(init);
-                    });
-            }
-        }
-    });
+    if (!initialization) {
+        setValidationErrorOptions({ excludeTypes: InternalObjectTypesList });
+        initialization = initFunc().then(async (init) => {
+            await registerPlatforms(init);
+            return init;
+        });
+    }
+    return initialization;
 }
 
 export async function registerPlatforms(initObj: IInitObject): Promise<void> {
@@ -190,6 +140,5 @@ async function __loadInit(): Promise<IInitObject> {
 }
 
 export function __clearInit() {
-    init = undefined;
-    initCalled = false;
+    initialization = undefined;
 }

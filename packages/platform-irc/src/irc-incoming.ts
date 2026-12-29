@@ -5,7 +5,7 @@ import type {
     PlatformSendToClient,
     PlatformUpdateActor,
 } from "@sockethub/schemas";
-import { buildCanonicalContext } from "@sockethub/schemas";
+import { buildCanonicalContext } from "@sockethub/schemas/context";
 import type { IrcSocketInstance } from "irc-socket-sasl";
 import type { IrcJobTracker } from "./irc-job-tracker.js";
 import type { IrcSession } from "./irc-session.js";

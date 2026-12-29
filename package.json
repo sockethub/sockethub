@@ -38,6 +38,7 @@
   },
   "private": true,
   "resolutions": {
+    "ioredis": "5.11.1",
     "node-fetch": "3.3.2",
     "engine.io": "6.6.8",
     "socket.io": "4.8.3"

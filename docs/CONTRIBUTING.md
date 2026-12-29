@@ -207,7 +207,30 @@ gh pr create --base master --title "feat(client): add automatic reconnection"
 - Reviewers check code quality
 - All checks must pass before merge
 
-### 7. Merge
+### 7. Memory Budget
+
+[`memory-budget.json`](../memory-budget.json) caps how much private memory, in MiB, the idle server
+(`main`) and each idle platform process may use. The `memory` check measures them and fails when one
+is over its budget.
+
+Try to use less memory first. Common causes are a dependency that every process now loads, an import
+from a package's index when a smaller entry point exists, and a library bundled twice.
+
+```bash
+bun run build
+node scripts/memory-check.mjs            # everything, needs Redis
+node scripts/memory-check.mjs irc main   # only these
+```
+
+If the increase is worth it, raise the value in `memory-budget.json` and explain why in the PR. The
+`Memory approval` check then fails until a maintainer adds the `memory-increase-approved` label. A new
+platform needs a budget, and so the label too, as does a change to the check itself. The label covers
+the whole PR, so check the final values before merging.
+
+Budgets are for Linux and the Node.js version set in the workflow. Take the numbers from the check's
+log, because other systems give different ones.
+
+### 8. Merge
 
 Use **squash and merge** to maintain clean commit history. The PR title becomes the commit message.
 
