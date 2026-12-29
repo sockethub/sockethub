@@ -96,9 +96,12 @@ export class Janitor {
         // (e.g. a stateful platform where credentials are supplied)
         if (!platformInstance.global) {
             // HTTP requests may not have socket sessions; treat in-flight HTTP as active.
+            // A session that sent `disconnect` is no longer attached, and
+            // its caller still waits for the answer.
             const hasSessions =
                 platformInstance.sessions.size > 0 ||
-                hasHttpSessions(platformInstance.id);
+                hasHttpSessions(platformInstance.id) ||
+                platformInstance.hasPendingJobs();
             if (
                 (platformInstance.config.persist &&
                     !platformInstance.isInitialized()) ||

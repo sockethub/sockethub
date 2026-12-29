@@ -683,6 +683,46 @@ describe("PlatformInstance", () => {
             expect(emitted.error).toEqual("boom");
         });
 
+        describe("sessions sharing a connection", () => {
+            it("counts another session only while its socket is open", () => {
+                pi.registerSession("mine");
+                expect(pi.hasOtherSessions("mine")).toEqual(false);
+
+                pi.registerSession("peer");
+                expect(pi.hasOtherSessions("mine")).toEqual(true);
+
+                pi.getSocket = (sessionId: string) =>
+                    sessionId === "peer" ? undefined : socketMock;
+                expect(pi.hasOtherSessions("mine")).toEqual(false);
+            });
+
+            it("has a pending job until its caller is answered", async () => {
+                pi.sendToClient = sandbox.fake();
+                pi.broadcastToSharedPeers = sandbox.fake();
+                pi.config = { persist: false };
+                expect(pi.hasPendingJobs()).toEqual(false);
+
+                pi.registerCompletedJobHandler("a job", sandbox.fake());
+                expect(pi.hasPendingJobs()).toEqual(true);
+
+                await pi.handleJobResult(
+                    "completed",
+                    { title: "a job", msg: { type: "disconnect" } },
+                    undefined,
+                );
+                expect(pi.hasPendingJobs()).toEqual(false);
+            });
+
+            it("stops counting a job that never produced a result", () => {
+                const clock = sandbox.useFakeTimers({ now: Date.now() });
+                pi.registerCompletedJobHandler("a job", sandbox.fake());
+                clock.tick(6 * 60 * 1000 + 1);
+                const pending = pi.hasPendingJobs();
+                clock.restore();
+                expect(pending).toEqual(false);
+            });
+        });
+
         describe("handleJobResult", () => {
             beforeEach(() => {
                 pi.sendToClient = sandbox.fake();

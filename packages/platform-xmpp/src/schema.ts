@@ -38,6 +38,7 @@ export const PlatformSchema: PlatformSchemaStruct = {
                     { $ref: "#/definitions/objectTypes/join" },
                     { $ref: "#/definitions/objectTypes/displayed" },
                     { $ref: "#/definitions/objectTypes/serverInfo" },
+                    { $ref: "#/definitions/objectTypes/disconnect" },
                 ],
             },
         },
@@ -170,6 +171,17 @@ export const PlatformSchema: PlatformSchemaStruct = {
                     additionalProperties: false,
                     properties: { type: { enum: ["server-info"] } },
                 },
+                // `allSessions` closes the connection for every session
+                // sharing it, not only for the one that asks.
+                disconnect: {
+                    type: "object",
+                    required: ["type"],
+                    additionalProperties: false,
+                    properties: {
+                        type: { enum: ["disconnect"] },
+                        allSessions: { type: "boolean" },
+                    },
+                },
             },
         },
     },
@@ -194,6 +206,7 @@ export const PlatformSchema: PlatformSchemaStruct = {
                     "request-friend",
                     "join",
                     "leave",
+                    "disconnect",
                 ],
             },
             actor: { $ref: "#/definitions/responses/jid" },
@@ -211,6 +224,7 @@ export const PlatformSchema: PlatformSchemaStruct = {
                     { $ref: "#/definitions/responses/mam" },
                     { $ref: "#/definitions/responses/displayed" },
                     { $ref: "#/definitions/responses/serverInfo" },
+                    { $ref: "#/definitions/responses/disconnect" },
                 ],
             },
         },
@@ -318,6 +332,16 @@ export const PlatformSchema: PlatformSchemaStruct = {
                         type: { enum: ["connect"] },
                         status: { type: "string" },
                         condition: { type: "string" },
+                    },
+                },
+                // Another session closed the connection for every session.
+                disconnect: {
+                    type: "object",
+                    required: ["type"],
+                    additionalProperties: false,
+                    properties: {
+                        type: { enum: ["disconnect"] },
+                        allSessions: { type: "boolean" },
                     },
                 },
                 // Completion of a XEP-0313 MAM history query (paging data from

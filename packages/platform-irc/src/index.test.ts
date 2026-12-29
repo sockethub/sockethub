@@ -2186,6 +2186,13 @@ describe("Initialize IRC Platform", () => {
                     done();
                 });
             });
+
+            it("cleanup() forgets the joined channels", (done) => {
+                platform.cleanup(() => {
+                    expect(platform.actions.channels.size).toEqual(0);
+                    done();
+                });
+            });
         });
     });
 });

@@ -287,6 +287,8 @@ export class IrcSession {
             );
         }
 
+        // A requested connect starts over after a requested disconnect.
+        this.forceDisconnect = false;
         this.open(key, credentials, cb);
     }
 
@@ -515,11 +517,15 @@ export class IrcSession {
         });
     }
 
-    /** Close the socket. Later connects on this session are refused. */
+    /**
+     * Close the socket and stop replacing it. An attempt in progress is
+     * abandoned. The next requested connect opens a new socket.
+     */
     end(): void {
         this.initialized = false;
         this.reconnecting = false;
         this.forceDisconnect = true;
+        this.handledActors.clear();
         clearTimeout(this.reconnectTimer);
         this.cancelAttempt?.();
         if (typeof this.client === "object") {

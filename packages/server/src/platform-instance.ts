@@ -535,6 +535,12 @@ export default class PlatformInstance {
         return handler;
     }
 
+    /** True while a caller still waits for the result of a job. */
+    public hasPendingJobs(): boolean {
+        this.pruneExpiredJobHandlers();
+        return this.completedJobHandlers.size > 0;
+    }
+
     private pruneExpiredJobHandlers() {
         const cutoff = Date.now() - JOB_HANDLER_TTL_MS;
         for (const [title, registeredAt] of this
@@ -585,6 +591,19 @@ export default class PlatformInstance {
         this.sessionIps.delete(sessionId);
         this.sessionSecrets.delete(sessionId);
         this.log.debug(`deregistered session ${sessionId}`);
+    }
+
+    /**
+     * Whether a session other than `sessionId` is attached with an open
+     * socket. One the janitor has yet to drop does not count.
+     */
+    public hasOtherSessions(sessionId: string): boolean {
+        for (const sid of this.sessions) {
+            if (sid !== sessionId && this.getSocket(sid)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -651,7 +670,7 @@ export default class PlatformInstance {
      * `@context` as the routing signal, regardless of what an internal platform
      * emits.
      */
-    private toExternalPayload(payload: ActivityStream): ActivityStream {
+    public toExternalPayload(payload: ActivityStream): ActivityStream {
         const external = payload as InternalActivityStream & {
             context?: unknown;
         };

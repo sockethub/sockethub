@@ -106,6 +106,18 @@ describe("irc responses schema", () => {
         ).not.toEqual("");
     });
 
+    it("accepts a disconnect that closed the connection for all sessions", () => {
+        expect(
+            validateActivityStreamResponse({
+                "@context": CTX,
+                type: "disconnect",
+                actor: { id: "a@b", type: "person", name: "a" },
+                object: { type: "disconnect", allSessions: true },
+                // biome-ignore lint/suspicious/noExplicitAny: test
+            } as any),
+        ).toEqual("");
+    });
+
     it("rejects an unknown field on a message object", () => {
         expect(
             validateActivityStreamResponse({
@@ -145,6 +157,30 @@ describe("irc messages (inbound) object validation", () => {
                 // biome-ignore lint/suspicious/noExplicitAny: test
             } as any),
         ).toEqual("");
+    });
+
+    it("accepts an inbound disconnect for all sessions", () => {
+        expect(
+            validateActivityStream({
+                "@context": FULL_CTX,
+                type: "disconnect",
+                actor: { id: "u@localhost", type: "person" },
+                object: { type: "disconnect", allSessions: true },
+                // biome-ignore lint/suspicious/noExplicitAny: test
+            } as any),
+        ).toEqual("");
+    });
+
+    it("rejects an inbound disconnect whose allSessions is not a boolean", () => {
+        expect(
+            validateActivityStream({
+                "@context": FULL_CTX,
+                type: "disconnect",
+                actor: { id: "u@localhost", type: "person" },
+                object: { type: "disconnect", allSessions: "yes" },
+                // biome-ignore lint/suspicious/noExplicitAny: test
+            } as any),
+        ).not.toEqual("");
     });
 
     it("rejects an inbound object with an unknown field", () => {

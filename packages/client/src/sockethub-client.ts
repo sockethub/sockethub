@@ -27,6 +27,7 @@ import {
 import {
     accountOf,
     ackError,
+    hasActorId,
     isActorRename,
     isErrorResult,
     matchesAccount,
@@ -1100,8 +1101,28 @@ export default class SockethubClient {
         this._socket.on("message", (obj) => {
             const incoming = normalizeActivityStream(obj);
             this.followActorRename(incoming);
+            this.followDisconnect(incoming);
             this.socket._emit("message", incoming);
         });
+    }
+
+    /**
+     * Stops replaying `connect` for an account another session closed for
+     * every session. The server reports that as an incoming `disconnect`.
+     * Left alone, this client's next reconnect would open the connection
+     * again.
+     *
+     * A `disconnect` with `error` is not a request to close: it is another
+     * session's failed job, or a platform reporting a lost connection.
+     */
+    private followDisconnect(incoming: ActivityStream): void {
+        if (
+            incoming?.type === "disconnect" &&
+            !isErrorResult(incoming) &&
+            hasActorId(incoming)
+        ) {
+            this.replayStore.forgetConnect(accountOf(incoming));
+        }
     }
 
     /**

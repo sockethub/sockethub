@@ -12,6 +12,7 @@ function getPlatformInstanceFake() {
         },
         global: false,
         isInitialized: sinon.stub().returns(false),
+        hasPendingJobs: sinon.stub().returns(false),
         shutdown: sinon.stub(),
         sessions: new Set(["session foo", "session bar"]),
         sessionIps: new Map([
@@ -152,6 +153,20 @@ describe("Janitor", () => {
             janitor.removeStalePlatformInstance = sandbox.stub();
             await janitor.performStaleCheck(pi);
             sinon.assert.calledOnce(janitor.removeStaleSocketSessions);
+            sinon.assert.calledOnce(janitor.removeStalePlatformInstance);
+        });
+
+        it("keeps an instance with no sessions while a caller waits for a job", async () => {
+            const pi = getPlatformInstanceFake();
+            pi.sessions = new Set();
+            pi.isInitialized.returns(true);
+            pi.hasPendingJobs.returns(true);
+            janitor.removeStalePlatformInstance = sandbox.stub();
+            await janitor.performStaleCheck(pi);
+            sinon.assert.notCalled(janitor.removeStalePlatformInstance);
+
+            pi.hasPendingJobs.returns(false);
+            await janitor.performStaleCheck(pi);
             sinon.assert.calledOnce(janitor.removeStalePlatformInstance);
         });
     });

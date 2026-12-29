@@ -11,7 +11,7 @@ updates through ActivityStreams messages.
 ## Implemented Verbs (`type`)
 
 * **connect** - Establish a connection to the XMPP server
-* **disconnect** - Close the XMPP connection
+* **disconnect** - Stop using the XMPP connection, which closes once no session uses it
 * **join** - Wait for an XMPP chat room (MUC) to confirm membership
 * **leave** - Leave an XMPP chat room
 * **send** - Send messages to contacts or chat rooms
@@ -612,6 +612,33 @@ bare JID and returns normalized capabilities:
   }
 }
 ```
+
+Sessions share one XMPP connection when they use the same actor and submitted
+identical credentials that carry a password or token. A `disconnect` ends it
+for the session that sent it: that session receives no more messages, and the
+connection closes once the last session has disconnected. A session uses the
+connection again as soon as it sends another activity for that actor, such as
+`connect`.
+
+To close the connection for every session, set `allSessions`:
+
+```javascript
+{
+  type: "disconnect",
+  "@context": sc.contextFor("xmpp"),
+  actor: {
+    id: "user@example.org/web",
+    type: "person"
+  },
+  object: {
+    type: "disconnect",
+    allSessions: true
+  }
+}
+```
+
+The other sessions receive this activity as a message. Any of them can send
+`connect` to open a new connection.
 
 ### Join Chat Room Example
 

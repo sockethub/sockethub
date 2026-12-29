@@ -79,6 +79,36 @@ export function attachError<T extends ActivityStream>(err: unknown, msg?: T) {
     } as unknown as T;
 }
 
+/**
+ * Ends a session's use of a connection when it sends `disconnect`: it stops
+ * receiving that connection's messages, whatever becomes of the connection.
+ * It stays attached when `followedUp`: it sent another message for the same
+ * account behind the `disconnect`, such as a `connect`, and that message
+ * has already attached it again.
+ *
+ * While other sessions still use the connection, the platform is not told
+ * and the acknowledgement is returned. Returns undefined when the message
+ * has to reach the platform to close the connection: the session is the last
+ * one, or `object.allSessions` asks to close it for every session.
+ */
+export function detachOnDisconnect(
+    platformInstance: PlatformInstance,
+    sessionId: string,
+    msg: InternalActivityStream,
+    followedUp = false,
+): ActivityStream | undefined {
+    if (msg.type !== "disconnect" || !platformInstance.config.persist) {
+        return undefined;
+    }
+    const closes =
+        msg.object?.allSessions === true ||
+        !platformInstance.hasOtherSessions(sessionId);
+    if (!followedUp) {
+        platformInstance.deregisterSession(sessionId);
+    }
+    return closes ? undefined : platformInstance.toExternalPayload(msg);
+}
+
 export function createMessageHandlers(
     options: MessageHandlersOptions,
 ): MessageHandlers {
@@ -134,6 +164,13 @@ export function createMessageHandlers(
             },
         )
         .done();
+
+    // The newest message this session has sent for each account and that is
+    // still looking up its platform instance. That lookup is asynchronous,
+    // so this is what tells a `disconnect` that another message was sent
+    // behind it.
+    let received = 0;
+    const newestForAccount = new Map<string, number>();
 
     // Shared handler chain for message processing across socket + HTTP paths.
     const message = middleware<InternalActivityStream>("message")
@@ -208,9 +245,13 @@ export function createMessageHandlers(
                     }
                     return;
                 }
+                const account = `${platformId}:${msg.actor.id}`;
+                const arrival = ++received;
+                newestForAccount.set(account, arrival);
                 let platformInstance: Awaited<
                     ReturnType<ProcessManager["get"]>
                 >;
+                let followedUp = false;
                 try {
                     platformInstance = await processManager.get(
                         platformId,
@@ -226,6 +267,11 @@ export function createMessageHandlers(
                     finish(true);
                     next(attachError(err, msg));
                     return;
+                } finally {
+                    followedUp = newestForAccount.get(account) !== arrival;
+                    if (!followedUp) {
+                        newestForAccount.delete(account);
+                    }
                 }
                 if (onPlatformInstance) {
                     onPlatformInstance(platformInstance);
@@ -234,6 +280,17 @@ export function createMessageHandlers(
                     sessionId,
                     sessionSecret,
                 );
+                const detached = detachOnDisconnect(
+                    platformInstance,
+                    sessionId,
+                    msg,
+                    followedUp,
+                );
+                if (detached) {
+                    finish(false);
+                    next(detached);
+                    return;
+                }
                 // job validated and queued, stores the callback for when the job completes
                 try {
                     const job = await platformInstance.queue.add(
