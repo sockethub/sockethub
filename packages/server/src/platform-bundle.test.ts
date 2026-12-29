@@ -55,6 +55,26 @@ const runPlatform = (env: Record<string, string>) =>
         ...env,
     });
 
+/** Like the server: kill the platform process as soon as it reports an error. */
+async function runPlatformKilledOnError(env: Record<string, string>) {
+    const script = `
+        import { fork } from "node:child_process";
+        const child = fork(${JSON.stringify(PLATFORM)}, ["parent", "no-such", "id"], {
+            env: { ...process.env, SOCKETHUB_PLATFORM_CHILD: "1" },
+            execArgv: [],
+            stdio: ["ignore", "ignore", "ignore", "ipc"],
+        });
+        child.on("message", (message) => {
+            if (Array.isArray(message) && message[0] === "error") {
+                child.kill("SIGKILL");
+            }
+        });
+        child.on("exit", () => process.exit(0));
+        setTimeout(() => { child.kill("SIGKILL"); process.exit(2); }, 30_000);
+    `;
+    await runNode(["--input-type=module", "-e", script], env);
+}
+
 /** Everything `run` sends to the Sentry server at the DSN it is given. */
 async function sentryReports(run: (dsn: string) => Promise<void>) {
     const bodies: Array<string> = [];
@@ -127,6 +147,19 @@ describe("platform process bundle", () => {
         expect(reports).toContain('"value":"ERR_MODULE_NOT_FOUND"');
         expect(reports).toContain('"environment":"bundle-test"');
     }, 15_000);
+
+    it("flushes a fatal crash report before the server can kill the platform process", async () => {
+        const reports = await sentryReports(async (dsn) => {
+            await runPlatformKilledOnError({
+                SOCKETHUB_SENTRY_CONFIG: JSON.stringify({
+                    dsn,
+                    environment: "bundle-test",
+                }),
+            });
+        });
+        expect(reports).toContain('"value":"ERR_MODULE_NOT_FOUND"');
+        expect(reports).toContain('"environment":"bundle-test"');
+    }, 30_000);
 
     it("keeps Redis commands, and so messages, out of Sentry traces", async () => {
         const redis = createTcpServer((socket) => {

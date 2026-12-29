@@ -313,15 +313,15 @@ async function startPlatformProcess() {
     }
 
     /**
-     * Handle any uncaught errors from the platform by alerting the worker and
+     * Handle any uncaught errors from the platform by reporting them and
      * shutting down. Sentry sends events asynchronously, so the queued event
-     * must be flushed before `process.exit` discards it.
+     * must be flushed before notifying the worker: the worker kills this
+     * process as soon as it receives the error message.
      */
     async function reportFatal(err: Error): Promise<never> {
         console.log("EXCEPTION IN PLATFORM");
         sentry.reportError(err);
         console.log("error:\n", err.stack);
-        safeProcessSend(["error", err.toString()]);
         try {
             // A false result means the timeout elapsed with the event still
             // queued. Report it rather than exiting as though it had been
@@ -337,6 +337,7 @@ async function startPlatformProcess() {
                 `fatal-error-flush failed for ${platformName} ${identifier}: ${errorMessage(flushErr)}`,
             );
         }
+        safeProcessSend(["error", err.toString()]);
         process.exit(1);
     }
 
