@@ -16,6 +16,10 @@
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
  */
 
+import {
+    setImmediate as nextTurn,
+    setTimeout as sleep,
+} from "node:timers/promises";
 import type {
     ActivityStream,
     Logger,
@@ -43,6 +47,18 @@ import {
 const { createGuardedDispatcher, safeFetch } = getHttpTransport();
 
 const MAX_NOTE_LENGTH = 256;
+/**
+ * Feeds fetched at once across all clients. Also the most requests one host
+ * can get at once. {@link ParseQueue} keeps the memory this takes in check.
+ */
+const DEFAULT_CONCURRENCY = 25;
+/**
+ * Largest feed read, counted after decompression. The dispatcher's own cap
+ * counts bytes on the wire, and 5 MiB of gzip can expand to gigabytes.
+ */
+export const MAX_FEED_BYTES = 20 * 1024 * 1024;
+/** One feed that is very slow to parse must not hold up the others much longer. */
+const MAX_PARSE_REST_MS = 500;
 const FEEDS_CONTEXT = buildCanonicalContext(PlatformSchema.contextUrl);
 
 const basic = /\s?<!doctype html>|(<html\b[^>]*>|<body\b[^>]*>|<x-[^>]+>)+/i;
@@ -55,6 +71,51 @@ function isHtml(s: string): boolean {
     // Bound all classification work, including trimming, on untrusted descriptions.
     const limitedString = s.slice(0, 1000).trim();
     return basic.test(limitedString) || full.test(limitedString);
+}
+
+/** Read a body as raw chunks, giving up once it exceeds `maxBytes`. */
+export async function readBody(
+    body: Iterable<Uint8Array> | AsyncIterable<Uint8Array> | null,
+    maxBytes: number,
+): Promise<Array<Uint8Array>> {
+    const chunks: Array<Uint8Array> = [];
+    let total = 0;
+    for await (const chunk of body ?? []) {
+        total += chunk.byteLength;
+        if (total > maxBytes) {
+            throw new Error(`feed is larger than ${maxBytes} bytes`);
+        }
+        chunks.push(chunk);
+    }
+    return chunks;
+}
+
+/**
+ * Runs one parse at a time. Parsing and encoding a feed takes many times the
+ * memory of its body, so it is limited apart from the waiting on the network.
+ *
+ * After each parse the event loop gets half as much time as the parse took.
+ * Without that, the next parse starts before the last result has been written to
+ * Redis, and finished results pile up in memory.
+ */
+export class ParseQueue {
+    private idle: Promise<void> = Promise.resolve();
+
+    run<T>(parse: () => T): Promise<T> {
+        let start = 0;
+        const result = this.idle.then(() => {
+            start = performance.now();
+            return parse();
+        });
+        const pause = async () => {
+            // The result is encoded before the next turn, so this counts it.
+            await nextTurn();
+            const rest = (performance.now() - start) / 2;
+            await sleep(Math.min(rest, MAX_PARSE_REST_MS));
+        };
+        this.idle = result.then(pause, pause);
+        return result;
+    }
 }
 
 /**
@@ -77,8 +138,10 @@ export default class Feeds implements PlatformInterface {
     id: string;
     private readonly log: Logger;
     private dispatcher?: ReturnType<typeof createGuardedDispatcher>;
+    private readonly parseQueue = new ParseQueue();
     config: PlatformConfig = {
         persist: false,
+        concurrency: DEFAULT_CONCURRENCY,
         connectTimeoutMs: 5000,
     };
 
@@ -162,15 +225,15 @@ export default class Feeds implements PlatformInterface {
         return this.dispatcher;
     }
 
-    private async makeRequest(url: string): Promise<string> {
+    private async makeRequest(url: string): Promise<Array<Uint8Array>> {
         // safeFetch validates the scheme, routes through the guarded dispatcher
         // (blocks private/loopback destinations at the connection layer on every
-        // redirect hop, caps the body), and throws on a non-2xx response.
+        // redirect hop, caps the bytes received), and throws on a non-2xx response.
         const res = await safeFetch(url, {
             dispatcher: this.getDispatcher(),
             timeoutMs: this.config.connectTimeoutMs,
         });
-        return await res.text();
+        return await readBody(res.body, MAX_FEED_BYTES);
     }
 
     // fetches the articles from a feed, adding them to an array
@@ -181,8 +244,21 @@ export default class Feeds implements PlatformInterface {
         params: FeedFetchParams = {},
     ): Promise<Array<PlatformFeedsActivityStream>> {
         this.log.debug(`fetching ${url}`);
-        const res = await this.makeRequest(url);
-        const feed = getPodcastFromFeed(res);
+        const chunks = await this.makeRequest(url);
+        return this.parseQueue.run(() =>
+            this.parseFeed(chunks, url, id, params),
+        );
+    }
+
+    private parseFeed(
+        chunks: Array<Uint8Array>,
+        url: string,
+        id: string,
+        params: FeedFetchParams,
+    ): Array<PlatformFeedsActivityStream> {
+        const feed = getPodcastFromFeed(
+            new TextDecoder().decode(Buffer.concat(chunks)),
+        );
         const actor = buildFeedChannel(url, feed.meta);
         const articles = [];
 

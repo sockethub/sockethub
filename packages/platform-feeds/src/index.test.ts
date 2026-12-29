@@ -17,6 +17,8 @@ import Feeds, {
     buildFeedItem,
     extractFetchParams,
     type FeedFetchParams,
+    ParseQueue,
+    readBody,
 } from "./index";
 
 addPlatformSchema(feedsSchema.messages, "feeds/messages");
@@ -312,8 +314,58 @@ describe("buildFeedItem fuzz", () => {
     });
 });
 
+/** A response body, split so that it does not arrive in one chunk. */
+async function respond(body: string): Promise<Array<Uint8Array>> {
+    const bytes = new TextEncoder().encode(body);
+    const middle = Math.floor(bytes.length / 2);
+    return [bytes.subarray(0, middle), bytes.subarray(middle)];
+}
+
+describe("readBody", () => {
+    it("reads a body up to the limit", async () => {
+        const chunks = await readBody([new Uint8Array(6), new Uint8Array(4)], 10);
+        expect(chunks.map((chunk) => chunk.length)).toEqual([6, 4]);
+    });
+
+    it("stops reading a body that decompresses past the limit", async () => {
+        // Same position as fetch's: the bytes on the wire are few.
+        const wire = Bun.gzipSync(new Uint8Array(10_000_000));
+        expect(wire.length).toBeLessThan(100_000);
+        const body = new Blob([wire])
+            .stream()
+            .pipeThrough(new DecompressionStream("gzip"));
+        await expect(readBody(body, 100_000)).rejects.toThrow(
+            "feed is larger than 100000 bytes",
+        );
+    });
+});
+
+describe("ParseQueue", () => {
+    it("parses in order and lets the event loop run in between", async () => {
+        const queue = new ParseQueue();
+        const events: Array<string> = [];
+        const first = queue.run(() => {
+            events.push("first");
+            setImmediate(() => events.push("io"));
+        });
+        const second = queue.run(() => events.push("second"));
+        await Promise.all([first, second]);
+        expect(events).toEqual(["first", "io", "second"]);
+    });
+
+    it("carries on after a parse fails", async () => {
+        const queue = new ParseQueue();
+        const failed = queue.run(() => {
+            throw new Error("not a feed");
+        });
+        const next = queue.run(() => "parsed");
+        await expect(failed).rejects.toThrow("not a feed");
+        expect(await next).toEqual("parsed");
+    });
+});
+
 describe("platform-feeds", () => {
-    let platform: Feeds & { makeRequest: (url: string) => Promise<string> };
+    let platform: Feeds & { makeRequest: (url: string) => Promise<Array<Uint8Array>> };
 
     beforeEach(() => {
         platform = new Feeds({
@@ -324,11 +376,11 @@ describe("platform-feeds", () => {
                 debug: () => {},
             },
         } as unknown as PlatformSession) as Feeds & {
-            makeRequest: (url: string) => Promise<string>;
+            makeRequest: (url: string) => Promise<Array<Uint8Array>>;
         };
 
-        platform.makeRequest = (): Promise<string> => {
-            return Promise.resolve(RSSFeed);
+        platform.makeRequest = (): Promise<Array<Uint8Array>> => {
+            return respond(RSSFeed);
         };
     });
 
@@ -373,8 +425,8 @@ describe("platform-feeds", () => {
     });
 
     it("handles empty feed gracefully", async () => {
-        platform.makeRequest = (): Promise<string> => {
-            return Promise.resolve(
+        platform.makeRequest = (): Promise<Array<Uint8Array>> => {
+            return respond(
                 '<rss><channel><title>Empty Feed</title></channel></rss>',
             );
         };
@@ -392,8 +444,8 @@ describe("platform-feeds", () => {
     });
 
     it("handles feed items without per-entry link", async () => {
-        platform.makeRequest = (): Promise<string> => {
-            return Promise.resolve(loadFixture("no-link-rss.xml"));
+        platform.makeRequest = (): Promise<Array<Uint8Array>> => {
+            return respond(loadFixture("no-link-rss.xml"));
         };
 
         const results = await fetchCollection({
@@ -409,8 +461,8 @@ describe("platform-feeds", () => {
     });
 
     it("handles regression podcast feed without per-entry link or meta", async () => {
-        platform.makeRequest = (): Promise<string> => {
-            return Promise.resolve(loadFixture("no-link-no-meta-rss.xml"));
+        platform.makeRequest = (): Promise<Array<Uint8Array>> => {
+            return respond(loadFixture("no-link-no-meta-rss.xml"));
         };
 
         const results = await fetchCollection({
@@ -427,8 +479,8 @@ describe("platform-feeds", () => {
     });
 
     it("handles feed with no actor name", async () => {
-        platform.makeRequest = (): Promise<string> => {
-            return Promise.resolve(`
+        platform.makeRequest = (): Promise<Array<Uint8Array>> => {
+            return respond(`
                 <rss>
                     <channel>
                         <item>
@@ -452,7 +504,7 @@ describe("platform-feeds", () => {
     });
 
     it("handles network errors properly", async () => {
-        platform.makeRequest = (): Promise<string> => {
+        platform.makeRequest = (): Promise<Array<Uint8Array>> => {
             return Promise.reject(new Error("Network timeout"));
         };
 
@@ -467,8 +519,8 @@ describe("platform-feeds", () => {
     });
 
     it("emits a schema-valid collection from a real channel image/author feed", async () => {
-        platform.makeRequest = (): Promise<string> => {
-            return Promise.resolve(loadFixture("channel-image-author-rss.xml"));
+        platform.makeRequest = (): Promise<Array<Uint8Array>> => {
+            return respond(loadFixture("channel-image-author-rss.xml"));
         };
 
         const results = await fetchCollection({
@@ -492,8 +544,8 @@ describe("platform-feeds", () => {
     });
 
     it("emits a schema-valid collection from a feed without channel image/author", async () => {
-        platform.makeRequest = (): Promise<string> => {
-            return Promise.resolve(loadFixture("bare-channel-rss.xml"));
+        platform.makeRequest = (): Promise<Array<Uint8Array>> => {
+            return respond(loadFixture("bare-channel-rss.xml"));
         };
 
         const results = await fetchCollection({
