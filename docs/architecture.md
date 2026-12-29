@@ -200,7 +200,7 @@ The client keeps three in-memory maps, updated as you emit:
 | Map | Filled by | Cleared by |
 |---|---|---|
 | `credentials` | `credentials` activity (by actor id) | newer `credentials`; `clearCredentials()` |
-| `connect` | a `connect` message | a `disconnect` message |
+| `connect` | a `connect` message | a `disconnect` message, sent or received |
 | `join` | a `join` message | a `leave` message |
 
 `leave`/`disconnect` are treated as the inverse of `join`/`connect`, so the

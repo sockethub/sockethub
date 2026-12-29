@@ -683,6 +683,20 @@ describe("PlatformInstance", () => {
             expect(emitted.error).toEqual("boom");
         });
 
+        describe("sessions sharing a connection", () => {
+            it("counts another session only while its socket is open", () => {
+                pi.registerSession("mine");
+                expect(pi.hasOtherSessions("mine")).toEqual(false);
+
+                pi.registerSession("peer");
+                expect(pi.hasOtherSessions("mine")).toEqual(true);
+
+                pi.getSocket = (sessionId: string) =>
+                    sessionId === "peer" ? undefined : socketMock;
+                expect(pi.hasOtherSessions("mine")).toEqual(false);
+            });
+        });
+
         describe("handleJobResult", () => {
             beforeEach(() => {
                 pi.sendToClient = sandbox.fake();

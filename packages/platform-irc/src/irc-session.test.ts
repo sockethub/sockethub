@@ -185,7 +185,7 @@ describe("IrcSession", () => {
         expect(live.connections).toBe(1);
     });
 
-    it("refuses a later connect after an intentional session end", async () => {
+    it("opens a new connection after an intentional session end", async () => {
         const server = await listen();
         const session = makeSession();
         const creds = credentials(server.port);
@@ -194,8 +194,26 @@ describe("IrcSession", () => {
         expect(first.err).toBeNull();
 
         session.end();
+        expect(session.initialized).toBe(false);
+        expect(session.handledActors.size).toBe(0);
+
         const second = await connectSession(session, creds);
-        expect(second.err).toBe("force disconnect active, aborting connect.");
+        expect(second.err).toBeNull();
+        expect(second.client).not.toBe(first.client);
+        expect(session.initialized).toBe(true);
+        expect(server.connections).toBe(2);
+    });
+
+    it("abandons a connect in progress when the session ends", async () => {
+        const server = await listen();
+        const session = makeSession();
+
+        const pending = connectSession(session, credentials(server.port));
+        session.end();
+
+        expect((await pending).err).toBe(
+            "force disconnect active, aborting connect.",
+        );
         expect(session.initialized).toBe(false);
     });
 });

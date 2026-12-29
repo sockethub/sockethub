@@ -279,6 +279,7 @@ export class IRC implements PersistentPlatformInterface {
         this.log.debug("cleanup() called");
         this.jobs.reset();
         this.session.end();
+        this.actions.connectionClosed();
         return done();
     }
 }

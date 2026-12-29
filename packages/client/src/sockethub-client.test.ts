@@ -1382,6 +1382,61 @@ describe("SockethubClient", () => {
         });
     });
 
+    describe("replay state follows a disconnect from another session", () => {
+        const alice = {
+            id: "alice@irc.example.org",
+            type: "person",
+            name: "alice",
+        };
+
+        beforeEach(() => {
+            sc.socket.connected = true;
+            sc._socket.connected = true;
+            socket.emit("schemas", TEST_REGISTRY);
+            sandbox.stub(sc, "validateActivity").returns("");
+            for (const platform of ["test-xmpp", "dummy"]) {
+                sc.socket.emit("message", {
+                    "@context": sc.contextFor(platform),
+                    type: "connect",
+                    actor: { ...alice },
+                });
+            }
+        });
+
+        function disconnected(extra: Record<string, unknown> = {}) {
+            socket.emit("message", {
+                "@context": sc.contextFor("test-xmpp"),
+                type: "disconnect",
+                actor: { ...alice },
+                object: { type: "disconnect", allSessions: true },
+                ...extra,
+            });
+        }
+
+        it("stops replaying connect for that account only", () => {
+            disconnected();
+
+            const stored = [...sc.replayStore.events.connect.values()];
+            expect(stored).to.have.length(1);
+            expect(stored[0]["@context"]).to.deep.equal(
+                sc.contextFor("dummy"),
+            );
+        });
+
+        it("delivers the disconnect to the application", () => {
+            const received = sandbox.spy();
+            sc.socket.on("message", received);
+            disconnected();
+            expect(received.calledOnce).to.equal(true);
+            expect(received.firstCall.args[0].type).to.equal("disconnect");
+        });
+
+        it("keeps replaying connect after a disconnect that failed", () => {
+            disconnected({ error: "disconnect called on uninitialized platform" });
+            expect(sc.replayStore.events.connect.size).to.equal(2);
+        });
+    });
+
     describe("clearCredentials", () => {
         beforeEach(() => {
             sc.socket.connected = true;

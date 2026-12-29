@@ -16,7 +16,7 @@ messages.
 * **leave** - Leave IRC channels
 * **update** - Change a nick (`address`) or a channel topic (`topic`)
 * **query** - List who is in a channel, or list channels on the server
-* **disconnect** - Close the IRC connection
+* **disconnect** - Stop using the IRC connection, which closes once no session uses it
 
 Incoming chat, joins, presence, and nick changes arrive as messages. There is
 no separate observe command. `/me` is a `send` whose `object.content` starts
@@ -228,8 +228,8 @@ and no `error`. A channel the server refuses is reported as a `join` with
 `error`. Messages sent while the connection was down are not recovered.
 
 If the server refuses the credentials, `object.status` is `failed` with
-`condition` `not-authorized`, and the platform stops retrying. A requested
-`disconnect` also stops it.
+`condition` `not-authorized`, and the platform stops retrying. A `disconnect`
+that closes the connection also stops it.
 
 ### Query Attendance Example
 
@@ -365,6 +365,35 @@ One message is sent once the server finishes the list.
   }
 }
 ```
+
+Sessions that submitted the same credentials share one IRC connection. A
+`disconnect` ends it for the session that sent it: that session receives no
+more messages, and the connection closes once the last session has
+disconnected. A session that sends `connect` uses the connection again.
+
+To close the connection for every session, set `allSessions`:
+
+```json
+{
+  "type": "disconnect",
+  "@context": [
+    "https://www.w3.org/ns/activitystreams",
+    "https://sockethub.org/ns/context/v1.jsonld",
+    "https://sockethub.org/ns/context/platform/irc/v1.jsonld"
+  ],
+  "actor": {
+    "id": "mynick@irc.libera.chat",
+    "type": "person"
+  },
+  "object": {
+    "type": "disconnect",
+    "allSessions": true
+  }
+}
+```
+
+The other sessions receive this activity as a message. Any of them can send
+`connect` to open a new connection.
 
 ## Authentication
 

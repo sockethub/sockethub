@@ -588,6 +588,19 @@ export default class PlatformInstance {
     }
 
     /**
+     * Whether a session other than `sessionId` is attached with an open
+     * socket. One the janitor has yet to drop does not count.
+     */
+    public hasOtherSessions(sessionId: string): boolean {
+        for (const sid of this.sessions) {
+            if (sid !== sessionId && this.getSocket(sid)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Sends a message to client (user), can be registered with an event emitted from the platform
      * process.
      * @param sessionId ID of the socket connection to send the message to
@@ -651,7 +664,7 @@ export default class PlatformInstance {
      * `@context` as the routing signal, regardless of what an internal platform
      * emits.
      */
-    private toExternalPayload(payload: ActivityStream): ActivityStream {
+    public toExternalPayload(payload: ActivityStream): ActivityStream {
         const external = payload as InternalActivityStream & {
             context?: unknown;
         };

@@ -34,6 +34,7 @@ export const PlatformIrcSchema = {
                     { $ref: "#/definitions/objectTypes/address" },
                     { $ref: "#/definitions/objectTypes/attendance" },
                     { $ref: "#/definitions/objectTypes/channels" },
+                    { $ref: "#/definitions/objectTypes/disconnect" },
                 ],
             },
             // Room targets must be server-qualified as `<prefix>channel@server`,
@@ -105,6 +106,17 @@ export const PlatformIrcSchema = {
                         },
                     },
                 },
+                // `allSessions` closes the connection for every session
+                // sharing it, not only for the one that asks.
+                disconnect: {
+                    type: "object",
+                    required: ["type"],
+                    additionalProperties: false,
+                    properties: {
+                        type: { enum: ["disconnect"] },
+                        allSessions: { type: "boolean" },
+                    },
+                },
             },
         },
     },
@@ -129,6 +141,7 @@ export const PlatformIrcSchema = {
                     "add",
                     "remove",
                     "query",
+                    "disconnect",
                 ],
             },
             actor: {
@@ -157,6 +170,7 @@ export const PlatformIrcSchema = {
                     { $ref: "#/definitions/responses/relationship" },
                     { $ref: "#/definitions/responses/channels" },
                     { $ref: "#/definitions/responses/attendance" },
+                    { $ref: "#/definitions/responses/disconnect" },
                 ],
             },
         },
@@ -202,6 +216,16 @@ export const PlatformIrcSchema = {
                         type: { enum: ["connect"] },
                         status: { type: "string" },
                         condition: { type: "string" },
+                    },
+                },
+                // Another session closed the connection for every session.
+                disconnect: {
+                    type: "object",
+                    required: ["type"],
+                    additionalProperties: false,
+                    properties: {
+                        type: { enum: ["disconnect"] },
+                        allSessions: { type: "boolean" },
                     },
                 },
                 message: {

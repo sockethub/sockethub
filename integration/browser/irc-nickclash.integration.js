@@ -2,10 +2,15 @@ import { expect } from "@esm-bundle/chai";
 import createTestUtils from "../utils.js";
 import {
     connectIRC,
+    ctx,
+    emitWithAck,
     getConfig,
+    joinIRCChannel,
     platformIdFromContext,
+    sendIRCMessage,
     setIRCCredentials,
     validateGlobals,
+    waitFor,
 } from "./shared-setup.js";
 
 const config = getConfig();
@@ -146,6 +151,129 @@ describe(`IRC Nick Clash Integration Tests at ${config.sockethub.url}`, () => {
                     "irc",
                 );
             }
+        });
+
+        // The tests below run in order on the connection the two clients
+        // now share.
+        function disconnectIRC(client, object) {
+            return emitWithAck(
+                client.socket,
+                "message",
+                {
+                    type: "disconnect",
+                    actor: { id: actorId, type: "person", name: nick },
+                    "@context": ctx("irc"),
+                    ...(object && { object }),
+                },
+                { label: "irc disconnect" },
+            );
+        }
+
+        async function joinError(client) {
+            try {
+                await joinIRCChannel(client, actorId, nick);
+            } catch (err) {
+                return err.message;
+            }
+            return undefined;
+        }
+
+        it("one session's disconnect leaves the connection open for the other", async () => {
+            const toA = [];
+            const toB = [];
+            const logA = (msg) => toA.push(msg);
+            const logB = (msg) => toB.push(msg);
+            clientB.socket.on("message", logB);
+
+            const ack = await disconnectIRC(clientA);
+            expect(ack?.error).to.equal(undefined);
+            expect(ack.type).to.equal("disconnect");
+            clientA.socket.on("message", logA);
+
+            // B still has the connection, and A no longer hears from it.
+            await joinIRCChannel(clientB, actorId, nick);
+            const content = `still here ${Date.now()}`;
+            const sent = await sendIRCMessage(
+                clientB,
+                actorId,
+                nick,
+                config.irc.channel,
+                content,
+            );
+            expect(sent.object?.content).to.equal(content);
+            expect(
+                toB.filter((msg) => msg.type === "disconnect"),
+            ).to.deep.equal([]);
+            expect(toA).to.deep.equal([]);
+
+            clientA.socket.off("message", logA);
+            clientB.socket.off("message", logB);
+        });
+
+        it("a session that disconnects and connects back-to-back stays attached", async () => {
+            await connectIRC(clientA, actorId, nick);
+            const [left, back] = await Promise.all([
+                disconnectIRC(clientA),
+                connectIRC(clientA, actorId, nick),
+            ]);
+            expect(left?.error).to.equal(undefined);
+            expect(back.type).to.equal("connect");
+
+            const toA = [];
+            const logA = (msg) => toA.push(msg);
+            clientA.socket.on("message", logA);
+            const content = `are you there ${Date.now()}`;
+            await sendIRCMessage(
+                clientB,
+                actorId,
+                nick,
+                config.irc.channel,
+                content,
+            );
+            await waitFor(
+                () => toA.some((msg) => msg.object?.content === content),
+                config.timeouts.message,
+            );
+            clientA.socket.off("message", logA);
+        });
+
+        it("a disconnect for all sessions closes the connection and tells the others", async () => {
+            // A attaches to the shared connection again.
+            await connectIRC(clientA, actorId, nick);
+            const toA = [];
+            const logA = (msg) => toA.push(msg);
+            clientA.socket.on("message", logA);
+
+            const ack = await disconnectIRC(clientB, {
+                type: "disconnect",
+                allSessions: true,
+            });
+            expect(ack?.error).to.equal(undefined);
+
+            await waitFor(
+                () => toA.some((msg) => msg.type === "disconnect"),
+                config.timeouts.message,
+            );
+            clientA.socket.off("message", logA);
+            const notice = toA.find((msg) => msg.type === "disconnect");
+            expect(notice.error).to.equal(undefined);
+            expect(notice.actor?.id).to.equal(actorId);
+            expect(notice.object).to.deep.equal({
+                type: "disconnect",
+                allSessions: true,
+            });
+            expect(await joinError(clientA)).to.match(/uninitialized/);
+        });
+
+        it("a session connects again after the connection was closed", async () => {
+            const msg = await connectIRC(clientA, actorId, nick);
+            expect(msg.type).to.equal("connect");
+            await joinIRCChannel(clientA, actorId, nick);
+
+            // The only session left closes the connection by disconnecting.
+            const ack = await disconnectIRC(clientA);
+            expect(ack?.error).to.equal(undefined);
+            expect(await joinError(clientA)).to.match(/uninitialized/);
         });
     });
 });

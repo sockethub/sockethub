@@ -130,6 +130,12 @@ export class IrcActions {
         this.lostChannels.clear();
     }
 
+    /** The connection was closed on request. A later one starts in no channel. */
+    connectionClosed() {
+        this.channels.clear();
+        this.lostChannels.clear();
+    }
+
     /**
      * Join the channels a dropped socket was in. One at a time, so a long
      * list does not trip the server's flood protection. `done` is not called
