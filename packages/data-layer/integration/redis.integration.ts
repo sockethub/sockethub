@@ -532,6 +532,54 @@ describe.skip("Redis connection failure", () => {
     }, 15000);
 });
 
+describe("JobWorker with inOrder", () => {
+    it("starts overlapping jobs in queue order", async () => {
+        const total = 300;
+        const id = randomUUID();
+        const orderedQueue = new JobQueue("order", id, testSecret, {
+            url: REDIS_URL,
+        });
+        const orderedWorker = new JobWorker(
+            "order",
+            id,
+            testSecret,
+            { url: REDIS_URL },
+            { concurrency: 20, inOrder: true },
+        );
+        const started: Array<number> = [];
+        let running = 0;
+        let mostRunning = 0;
+        const finished = new Promise<void>((resolve) => {
+            let left = total;
+            orderedWorker.onJob(async (job) => {
+                started.push(Number(job.msg.object.content));
+                mostRunning = Math.max(mostRunning, ++running);
+                // Uneven, so that jobs finish while others are fetched.
+                await Bun.sleep((started.length * 7) % 5);
+                running--;
+                if (--left === 0) resolve();
+                return undefined;
+            });
+        });
+        try {
+            for (let i = 0; i < total; i++) {
+                void orderedQueue.add("socket", {
+                    type: "send",
+                    "@context": creds["@context"],
+                    actor: { type: "person", id: "sender" },
+                    object: { type: "message", content: String(i) },
+                });
+            }
+            await finished;
+            expect(started).toEqual(Array.from({ length: total }, (_, i) => i));
+            expect(mostRunning).toBeGreaterThan(1);
+        } finally {
+            await orderedWorker.shutdown();
+            await orderedQueue.shutdown();
+        }
+    }, 20_000);
+});
+
 describe("sweepOrphanedQueues", () => {
     // Unique ids so a shared Redis (or a parallel run) is never touched.
     const tag = crypto.randId(8);

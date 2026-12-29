@@ -3,11 +3,25 @@ import {
     getLoggerNamespace,
     type Logger,
 } from "@sockethub/logger";
-import { Worker } from "bullmq";
+import { type Job, Worker } from "bullmq";
 
 import { JobBase } from "./job-base.js";
 import { buildQueueId } from "./queue-id.js";
 import type { JobEncrypted, JobHandler, RedisConfig } from "./types.js";
+
+/**
+ * Starts jobs in queue order when it runs several at once.
+ *
+ * BullMQ fetches a job in two places: in its main loop, and together with
+ * completing another job. At a concurrency above 1 those two race, so two
+ * jobs can start in the wrong order. This leaves only the main loop, which
+ * fetches one job at a time. It costs one more Redis call per job.
+ */
+class InOrderWorker extends Worker {
+    override processJob(job: Job, token: string) {
+        return super.processJob(job, token, () => false);
+    }
+}
 
 /**
  * Worker for processing jobs from a Redis queue within platform child processes.
@@ -28,10 +42,12 @@ import type { JobEncrypted, JobHandler, RedisConfig } from "./types.js";
 export interface JobWorkerOptions {
     /**
      * Number of jobs this worker will process in parallel. Defaults to 1
-     * (serial processing). Only safe to raise for stateless platforms whose
-     * job handlers are independent of one another (e.g. feeds, metadata).
+     * (serial processing). Only safe to raise when the handler copes with
+     * overlapping jobs, such as the independent ones of feeds or metadata.
      */
     concurrency?: number;
+    /** Call the handler in queue order at any `concurrency`. */
+    inOrder?: boolean;
     maxStalledCount?: number;
 }
 
@@ -43,6 +59,7 @@ export class JobWorker extends JobBase {
     private readonly redisConfig: RedisConfig;
     protected readonly queueId: string;
     private readonly concurrency: number;
+    private readonly inOrder: boolean;
     private readonly maxStalledCount: number;
     private initialized = false;
 
@@ -69,6 +86,8 @@ export class JobWorker extends JobBase {
             );
         }
         this.concurrency = concurrency;
+        // One job at a time is always in order.
+        this.inOrder = options.inOrder === true && concurrency > 1;
         this.maxStalledCount = options.maxStalledCount ?? 3;
         // Create logger with full namespace (context will be prepended automatically)
         this.log = createLogger(`data-layer:worker:${parentId}:${instanceId}`);
@@ -93,7 +112,8 @@ export class JobWorker extends JobBase {
         // from the canonical queue id by replacing ':' with '-'.
         const queueName = this.queueId.replace(/:/g, "-");
         // Let BullMQ create its own connection (it duplicates them internally anyway)
-        this.worker = new Worker(queueName, this.jobHandler.bind(this), {
+        const WorkerClass = this.inOrder ? InOrderWorker : Worker;
+        this.worker = new WorkerClass(queueName, this.jobHandler.bind(this), {
             connection: this.redisConfig,
             // Number of jobs processed in parallel; > 1 for stateless platforms
             // shared by every session (feeds, metadata), so one slow network

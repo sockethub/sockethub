@@ -199,6 +199,7 @@ function sendToRoom(
     platform: IRC,
     room: string,
     content: string,
+    type: "room" | "person" = "room",
 ): Promise<string | null> {
     return new Promise((resolve) => {
         platform.send(
@@ -209,7 +210,7 @@ function sendToRoom(
                 target: {
                     id: `${room}@127.0.0.1`,
                     name: room,
-                    type: "room",
+                    type,
                 },
                 object: { type: "message", content },
             },
@@ -259,8 +260,9 @@ describe("IRC reconnect after a socket drop", () => {
     async function connected(
         received: ActivityStream[] = [],
         chantypes?: string,
+        answerPing = true,
     ) {
-        const server = await startFakeIrcServer({ chantypes });
+        const server = await startFakeIrcServer({ chantypes, answerPing });
         servers.push(server);
         const platform = makePlatform(received);
         platforms.push(platform);
@@ -268,6 +270,34 @@ describe("IRC reconnect after a socket drop", () => {
         expect(await connectPlatform(platform, creds)).toBeNull();
         return { server, platform, creds };
     }
+
+    it("fails every overlapping send when the socket drops, written or not", async () => {
+        const { server, platform } = await connected([], undefined, false);
+        const sends = Array.from({ length: 7 }, (_, i) =>
+            sendToRoom(platform, "someone", `message ${i}`, "person"),
+        );
+        server.dropAll();
+        expect(await Promise.all(sends)).toEqual(
+            Array(7).fill("IRC connection closed"),
+        );
+    });
+
+    it("does not take the PONG to the socket library's own PING for a send's", async () => {
+        const { platform } = await connected([], undefined, false);
+        const first = sendToRoom(platform, "someone", "one", "person");
+        const second = sendToRoom(platform, "someone", "two", "person");
+        for (const line of [
+            ":fake PONG fake :ignored",
+            ":fake 401 nick someone :No such nick",
+            ":fake PONG fake :sockethub",
+            ":fake PONG fake :sockethub",
+        ]) {
+            // biome-ignore lint/suspicious/noExplicitAny: private in the class
+            (platform as any).session.client.emit("data", line);
+        }
+        expect(await first).toContain("No such nick");
+        expect(await second).toBeNull();
+    });
 
     it("reports the loss, reconnects, rejoins its channels, then reports online", async () => {
         const received: ActivityStream[] = [];

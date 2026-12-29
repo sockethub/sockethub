@@ -29,6 +29,7 @@ import type {
 } from "@sockethub/schemas";
 import { crypto, getPlatformId } from "@sockethub/util/crypto";
 import { errorMessage, isExpectedError, toError } from "@sockethub/util/error";
+import { JobGate } from "./job-gate.js";
 import {
     assertAcceptedCredentials,
     derivePlatformCredentialsSecret,
@@ -138,7 +139,7 @@ async function startPlatformProcess() {
     let parentSecret2: string;
     // Set for the duration of a credentialed job so updateActor can persist
     // a renamed actor before the job callback returns. Persistent platforms
-    // run one job at a time, so a single slot is unambiguous.
+    // run a credentialed job alone, so a single slot is unambiguous.
     let credentialsStoreForActorUpdate: CredentialsStore | undefined;
     // Session that owns the in-flight credentialed job. Forwarded with the
     // actor-change IPC so the parent can migrate credentials for every other
@@ -286,22 +287,37 @@ async function startPlatformProcess() {
 
     /**
      * Persistent platforms hold per-actor connection state, so their jobs
-     * must be processed serially. Stateless platforms (feeds, metadata) are
-     * shared by every session on the server and their jobs are independent
-     * network fetches, so they process in parallel — otherwise one slow
-     * fetch stalls the queue for all clients. Overridable per-platform via
-     * `packageConfig.concurrency`.
+     * must be processed serially, except for the types they list as
+     * concurrent (see `getConcurrentTypes`). Stateless platforms (feeds,
+     * metadata) are shared by every session on the server and their jobs are
+     * independent network fetches, so they process in parallel — otherwise
+     * one slow fetch stalls the queue for all clients. Overridable
+     * per-platform via `packageConfig.concurrency`.
      */
     const DEFAULT_STATELESS_CONCURRENCY = 10;
     function getWorkerConcurrency(): number {
         if (platform.config.persist) {
-            return 1;
+            const limit = Math.floor(Number(platform.config.concurrency));
+            return getConcurrentTypes().length > 0 && limit >= 1 ? limit : 1;
         }
         const configured = Number(platform.config.concurrency);
         if (Number.isFinite(configured) && configured >= 1) {
             return Math.floor(configured);
         }
         return DEFAULT_STATELESS_CONCURRENCY;
+    }
+
+    /**
+     * Message types of a persistent platform that may overlap. Never one that
+     * needs credentials: those jobs use the single-slot actor update context.
+     */
+    function getConcurrentTypes(): Array<string> {
+        const { config } = platform;
+        return config.persist
+            ? (config.concurrentTypes ?? []).filter(
+                  (type) => !config.requireCredentials.includes(type),
+              )
+            : [];
     }
 
     /**
@@ -841,6 +857,7 @@ async function startPlatformProcess() {
             { url: redisUrl },
             {
                 concurrency,
+                inOrder: getConcurrentTypes().length > 0,
                 maxStalledCount:
                     platform.config.persist &&
                     platform.config.retryStalledJobs === false
@@ -851,7 +868,20 @@ async function startPlatformProcess() {
         logger.info(
             `listening on the queue for incoming jobs (concurrency: ${concurrency})`,
         );
-        jobWorker.onJob(memoryRelease.track(getJobHandler()));
+        let handler = memoryRelease.track(getJobHandler());
+        const concurrentTypes = getConcurrentTypes();
+        if (concurrentTypes.length > 0) {
+            const gate = new JobGate(
+                concurrency,
+                ({ msg }) =>
+                    concurrentTypes.includes(msg.type) &&
+                    // Without a pause, overlapping jobs could keep the
+                    // process busy forever and it would never release memory.
+                    !memoryRelease.overdue,
+            );
+            handler = gate.wrap(handler);
+        }
+        jobWorker.onJob(handler);
         jobWorkerStarted = true;
         memoryRelease.start();
     }

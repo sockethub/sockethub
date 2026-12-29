@@ -144,6 +144,18 @@ export interface PersistentPlatformConfig extends BasePlatformConfig {
     shareConnections?: boolean;
     /** Disable replay after a worker crash for actions such as SMTP submission. */
     retryStalledJobs?: boolean;
+    /**
+     * Message types that may run at the same time as each other. They still
+     * start in the order they were queued. Every other type runs alone: after
+     * all earlier jobs finished and before any later one starts. So does a type
+     * in `requireCredentials`, listed here or not. Default: none.
+     */
+    concurrentTypes?: string[];
+    /**
+     * How many jobs of `concurrentTypes` run at once. Defaults to 1. A crash
+     * can interrupt this many. Override per-platform via `packageConfig`.
+     */
+    concurrency?: number;
     persist: true;
     /** Message types requiring credentials (must be non-empty for persistent platforms) */
     requireCredentials: string[];

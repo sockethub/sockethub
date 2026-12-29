@@ -40,8 +40,8 @@ encryption/decryption and session-based isolation.
 - **Delivered results are deleted** from Redis once the server emits them.
   Failed jobs remain for at least five minutes. See
   [Queue system](QUEUE.md).
-- **Stalled jobs** may be recovered up to three times. Email does not rerun
-  a job whose worker disappeared.
+- **Stalled jobs** may be recovered up to three times. Email and IRC do not
+  rerun a job whose worker disappeared.
 - **Connection pooling** with Redis for efficiency
 - **Graceful error handling** and recovery
 

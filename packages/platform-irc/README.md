@@ -57,6 +57,21 @@ as it appears on IRC (for example `#general` or `&local`).
 }
 ```
 
+Up to five messages can wait for the server's reply at once, so a burst does
+not take a network round trip per message. They reach the server in the order
+they were sent, and each `send` still gets its own result. Every other action
+waits for earlier messages to finish, and later messages wait for it.
+
+A server that limits how fast a client may send still sets the pace of a long
+run of messages. Set `packageConfig["@sockethub/platform-irc"].concurrency` to
+`1` to send each message only after the last was accepted. A higher value suits
+only servers that do not limit clients: others close the connection when too
+many lines wait.
+
+If the connection or the platform process is lost, every message still waiting
+fails, though the server may have received it. Do not resend those
+automatically.
+
 ### Join Channel Example
 
 ```json
@@ -538,7 +553,8 @@ server name.
 
 Other incoming CTCP is not delivered to the application. The platform answers
 `VERSION` with `Sockethub <platform version>` and `PING` by echoing the
-argument. Other requests, and every CTCP reply, are ignored. A CTCP frame
+argument, unless the server is already behind on this connection's commands.
+Other requests, and every CTCP reply, are ignored. A CTCP frame
 carried in a `NOTICE` is one of those replies, not a chat message. Sending
 CTCP other than `me` is not supported.
 
