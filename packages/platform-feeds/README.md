@@ -173,9 +173,16 @@ exhaustion, using the shared guarded fetch dispatcher from `@sockethub/util`:
   `64:ff9b:1::/48` is refused entirely. The same address rules apply to
   metadata, CalDAV, and CardDAV; see
   [Outbound URL guard](../../docs/configuration.md#outbound-url-guard).
-* Response bodies are capped (a missing or lying `Content-Length` does not
-  bypass the cap).
+* Response bodies are capped at 5 MiB received and 20 MiB after decompression
+  (a missing or lying `Content-Length` does not bypass the cap).
 * Non-2xx responses fail the job with a descriptive error.
+
+### `concurrency`
+
+Feeds fetched at once across all clients (default 25), and so the most requests
+one host can get at once. Set it under `packageConfig`, as below. A higher value
+helps when many feeds are slow to answer. Feeds are still parsed one at a time,
+but the process can hold up to `concurrency` × 20 MiB of unparsed feeds.
 
 ### `allowPrivateAddresses`
 
