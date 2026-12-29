@@ -94,9 +94,10 @@ export async function readBody(
  * Runs one parse at a time. Parsing and encoding a feed takes many times the
  * memory of its body, so it is limited apart from the waiting on the network.
  *
- * After each parse the event loop gets half as much time as the parse took.
- * Without that, the next parse starts before the last result has been written to
- * Redis, and finished results pile up in memory.
+ * After each parse the event loop gets half as much time as the parse took, to
+ * send the result on to Redis. Back-to-back parses leave little time for that,
+ * and results pile up in memory. This is only a delay: it does not wait for the
+ * write. `concurrency` is what bounds how many results can be held.
  */
 export class ParseQueue {
     private idle: Promise<void> = Promise.resolve();
