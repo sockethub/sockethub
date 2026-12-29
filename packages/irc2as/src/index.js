@@ -37,7 +37,7 @@ const LIST_START = "321";
 const LIST = "322";
 const LIST_END = "323";
 const RPL_ISUPPORT = "005";
-const DEFAULT_CHANTYPES = "#&";
+export const DEFAULT_CHANTYPES = "#&";
 /** Cap LIST rows buffered and delivered in one channels response. */
 export const LIST_MAX_ITEMS = 5000;
 const MODE = "MODE";
@@ -94,7 +94,7 @@ function trailingParam(content, positional) {
     return content !== undefined ? content : positional;
 }
 
-function isChannelName(channelName, chantypes) {
+export function isChannelName(channelName, chantypes = DEFAULT_CHANTYPES) {
     if (typeof channelName !== "string" || channelName.length < 2) {
         return false;
     }
@@ -103,7 +103,8 @@ function isChannelName(channelName, chantypes) {
         return false;
     }
     const body = channelName.slice(1);
-    if (body.length === 0 || /\s/.test(channelName)) {
+    // A comma separates channels in a command, so it is never part of a name.
+    if (body.length === 0 || /[\s,]/.test(channelName)) {
         return false;
     }
     return true;
@@ -116,13 +117,17 @@ function parseIsupportChantypes(pos2, pos3, msg) {
             break;
         }
         const eq = token.indexOf("=");
+        if (token === "-CHANTYPES") {
+            return DEFAULT_CHANTYPES; // the server withdrew its earlier value
+        }
         if (eq === -1) {
             continue;
         }
         const key = token.slice(0, eq);
         const value = token.slice(eq + 1);
         if (key === "CHANTYPES") {
-            return value.length > 0 ? value : DEFAULT_CHANTYPES;
+            // Empty means the server has no channels at all.
+            return value;
         }
     }
     return undefined;
@@ -145,6 +150,10 @@ export class IrcToActivityStreams {
         this.__listTruncated = false;
     }
 
+    isChannelName(channelName) {
+        return isChannelName(channelName, this.chantypes);
+    }
+
     input(payload) {
         if (typeof payload !== "string") {
             return false;
@@ -162,11 +171,11 @@ export class IrcToActivityStreams {
             colonAt === -1 ? undefined : incoming.slice(colonAt + 2);
         const [server, code, pos1, pos2, pos3, ...msg] = metadata.split(" ");
         const channel =
-            typeof pos1 === "string" && pos1.startsWith("#")
+            typeof pos1 === "string" && this.isChannelName(pos1)
                 ? pos1
-                : typeof pos2 === "string" && pos2.startsWith("#")
+                : typeof pos2 === "string" && this.isChannelName(pos2)
                   ? pos2
-                  : typeof pos3 === "string" && pos3.startsWith("#")
+                  : typeof pos3 === "string" && this.isChannelName(pos3)
                     ? pos3
                     : undefined;
         if (metadata === PING) {
@@ -197,7 +206,12 @@ export class IrcToActivityStreams {
         msg,
         incoming,
     ) {
-        const ase = new ASEmitter(this.events, this.server, this.contexts);
+        const ase = new ASEmitter(
+            this.events,
+            this.server,
+            this.contexts,
+            (name) => this.isChannelName(name),
+        );
         let nick;
         let type;
         let role;
@@ -271,9 +285,7 @@ export class IrcToActivityStreams {
                 // must not replace a channel that is already positional.
                 const joined =
                     channel ||
-                    (typeof content === "string" && /^#[^\s,]+$/.test(content)
-                        ? content
-                        : undefined);
+                    (this.isChannelName(content) ? content : undefined);
                 ase.joinRoom(joined, getNickFromServer(server));
                 break;
             }
@@ -300,7 +312,7 @@ export class IrcToActivityStreams {
                 if (!this.__buffer[LIST]) {
                     this.__buffer[LIST] = [];
                 }
-                if (!isChannelName(pos2, this.chantypes)) {
+                if (!this.isChannelName(pos2)) {
                     break;
                 }
                 const id = `${pos2}@${this.server}`;
@@ -346,7 +358,9 @@ export class IrcToActivityStreams {
             // custom event indicating a channel mode has been updated, used to re-query user or channel
             case MODE: {
                 const user_mode = pos2 || content;
-                if (!channel) {
+                // A user mode such as `+i` is not a channel, even on a server
+                // where `+` is a channel prefix.
+                if (!channel || channel !== pos1) {
                     break;
                 } // don't handle cases with no channel defined
                 if (!pos3) {
@@ -398,7 +412,7 @@ export class IrcToActivityStreams {
                 // Buffered per channel; one attendance message is emitted on
                 // NAMES_END (see sockethub/sockethub#277).
                 if (!channel) {
-                    break; // `channel` only recognises `#` rooms; skip others
+                    break; // channel prefixes outside CHANTYPES are not routed
                 }
                 const names = trailingParam(content, msg.join(" "));
                 if (typeof names !== "string" || names.length === 0) {

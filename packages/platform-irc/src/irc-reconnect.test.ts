@@ -39,7 +39,7 @@ interface FakeIrcServer {
 }
 
 function startFakeIrcServer(
-    options: { answerPing?: boolean; port?: number } = {},
+    options: { answerPing?: boolean; port?: number; chantypes?: string } = {},
 ): Promise<FakeIrcServer> {
     const sockets = new Set<net.Socket>();
     const joins: string[] = [];
@@ -47,6 +47,11 @@ function startFakeIrcServer(
     const banned = new Set<string>();
     const state = { rejectPassword: false, silent: false };
     const answerPing = options.answerPing !== false;
+    // Real servers send 005 with 001, in the same chunk.
+    const isupport = (nick: string) =>
+        options.chantypes === undefined
+            ? ""
+            : `:fake 005 ${nick} CHANTYPES=${options.chantypes} :are supported\r\n`;
     const server = net.createServer((socket) => {
         sockets.add(socket);
         socket.on("close", () => sockets.delete(socket));
@@ -66,7 +71,7 @@ function startFakeIrcServer(
                         socket.write(
                             state.rejectPassword
                                 ? `:fake 464 ${nick} :Password incorrect\r\n`
-                                : `:fake 001 ${nick} :Welcome\r\n`,
+                                : `:fake 001 ${nick} :Welcome\r\n${isupport(nick)}`,
                         );
                     }
                 } else if (line.startsWith("JOIN ")) {
@@ -251,8 +256,11 @@ describe("IRC reconnect after a socket drop", () => {
         }
     });
 
-    async function connected(received: ActivityStream[] = []) {
-        const server = await startFakeIrcServer();
+    async function connected(
+        received: ActivityStream[] = [],
+        chantypes?: string,
+    ) {
+        const server = await startFakeIrcServer({ chantypes });
         servers.push(server);
         const platform = makePlatform(received);
         platforms.push(platform);
@@ -298,6 +306,19 @@ describe("IRC reconnect after a socket drop", () => {
         expect(validateActivityStreamResponse(online)).toEqual("");
         expect(server.joins).toEqual(["#room", "#other", "#room", "#other"]);
         expect(await sendToRoom(platform, "#room", "hello")).toBeNull();
+    });
+
+    it("uses the CHANTYPES sent during registration, also after a reconnect", async () => {
+        const received: ActivityStream[] = [];
+        const { server, platform } = await connected(received, "+!");
+        expect(await joinRoom(platform, "+room")).toBeNull();
+        expect(await joinRoom(platform, "#room")).toContain("CHANTYPES");
+
+        server.dropAll();
+        await waitUntil(() => statuses(received).includes("online"));
+        expect(server.joins).toEqual(["+room", "+room"]);
+        expect(await sendToRoom(platform, "+room", "hello")).toBeNull();
+        expect(await joinRoom(platform, "#room")).toContain("CHANTYPES");
     });
 
     it("keeps trying until the server is back", async () => {

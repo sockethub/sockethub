@@ -1,4 +1,9 @@
-import { type IncomingCtcp, IrcToActivityStreams } from "@sockethub/irc2as";
+import {
+    DEFAULT_CHANTYPES,
+    type IncomingCtcp,
+    IrcToActivityStreams,
+    isChannelName as isIrcChannelName,
+} from "@sockethub/irc2as";
 import type {
     ActivityStream,
     Logger,
@@ -60,12 +65,25 @@ export class IrcIncoming {
         this.updateActor = options.updateActor;
     }
 
-    /** Start translating lines from a newly connected client. */
-    attach(client: IrcSocketInstance, server: string) {
+    /** Whether a channel name uses a prefix from the server's live CHANTYPES. */
+    isChannelName(channelName: string): boolean {
+        return this.irc2as
+            ? this.irc2as.isChannelName(channelName)
+            : isIrcChannelName(channelName, DEFAULT_CHANTYPES);
+    }
+
+    /**
+     * Start translating lines from a newly connected client. `isupport` holds
+     * the RPL_ISUPPORT lines it received before this call.
+     */
+    attach(client: IrcSocketInstance, server: string, isupport: string[] = []) {
         this.irc2as = new IrcToActivityStreams({
             server: server,
             contexts: buildCanonicalContext(PlatformIrcSchema.contextUrl),
         });
+        for (const line of isupport) {
+            this.irc2as.input(line);
+        }
         client.on("data", (data: unknown) => {
             this.irc2as.input(data);
         });

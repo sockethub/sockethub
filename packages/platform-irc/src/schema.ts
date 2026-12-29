@@ -1,6 +1,7 @@
 import packageJson from "../package.json" with { type: "json" };
 
 const version = packageJson.version;
+const ROOM_ID_PATTERN = "^[#&+!][^\\s]+@[^\\s@]+$";
 
 export const PlatformIrcSchema = {
     name: "irc",
@@ -35,10 +36,12 @@ export const PlatformIrcSchema = {
                     { $ref: "#/definitions/objectTypes/channels" },
                 ],
             },
-            // Room targets must be server-qualified as `#channel@server`,
+            // Room targets must be server-qualified as `<prefix>channel@server`,
             // consistent with what the platform emits inbound (see irc2as) and
             // with how person actors are addressed (`nick@server`). A bare
-            // `#channel` or an id without the channel sigil is rejected.
+            // `#channel` or an id without an RFC 2811 channel prefix
+            // (`#`, `&`, `+`, `!`) is rejected. Runtime validation against
+            // the server's live CHANTYPES happens in the platform.
             // Non-room targets (e.g. person PMs / nick-change) are left
             // unconstrained here.
             target: {
@@ -51,7 +54,7 @@ export const PlatformIrcSchema = {
                 then: {
                     required: ["id"],
                     properties: {
-                        id: { type: "string", pattern: "^#[^\\s]+@[^\\s@]+$" },
+                        id: { type: "string", pattern: ROOM_ID_PATTERN },
                     },
                 },
             },
@@ -184,8 +187,8 @@ export const PlatformIrcSchema = {
                     required: ["id", "type"],
                     additionalProperties: false,
                     properties: {
-                        // Server-qualified room id: `#channel@server`.
-                        id: { type: "string", pattern: "^#[^\\s]+@[^\\s@]+$" },
+                        // Server-qualified room id: `<prefix>channel@server`.
+                        id: { type: "string", pattern: ROOM_ID_PATTERN },
                         type: { enum: ["room"] },
                         name: { type: "string" },
                     },
