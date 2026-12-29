@@ -85,7 +85,7 @@ function setup() {
     });
     function add(uid: number, from = "friend@example.com", to = actor.id, content = "Hello") {
         const body = Buffer.from(content);
-        messages.set(uid, { uid,
+        messages.set(uid, { uid, headers: Buffer.from("\r\n"),
             bodyStructure: { type: "text/plain", parameters: { charset: "utf-8" }, size: body.length },
             bodyParts: new Map([["1", body]]),
             envelope: { from: [{ address: from }], to: [{ address: to }], subject: "Test", messageId: `<${uid}@example.com>` } });
@@ -505,6 +505,19 @@ describe("email platform", () => {
                 }
             });
             expect((await s.fetchObjects()).map(({ content, html }) => [content, html])).toEqual([["Text", "<p>Html</p>"], ["Text", "<p>Html</p>"]]);
+        });
+        it("reads metadata again when the server leaves out the References header", async () => {
+            const s = setup();
+            for (const uid of [1, 2]) {
+                s.add(uid);
+                s.messages.get(uid)!.headers = Buffer.from(`References: <root${uid}@example.com>\r\n\r\n`);
+            }
+            const fetchOne = s.client.fetchOne.getMockImplementation()!;
+            s.client.fetch.mockImplementation(async function* (range, query) {
+                for (const uid of range.split(",").map(Number)) yield { ...await fetchOne(uid, query), ...(uid === 1 ? { headers: undefined } : {}) };
+            });
+            expect((await s.fetchObjects()).map(({ references }) => references)).toEqual([["<root1@example.com>"], ["<root2@example.com>"]]);
+            expect(s.client.fetchOne.mock.calls.map(([uid, query]) => [uid, Boolean(query.headers)])).toEqual([[1, true]]);
         });
         it("ignores flag updates and response order", async () => {
             const s = setup();

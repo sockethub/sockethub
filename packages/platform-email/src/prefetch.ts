@@ -77,9 +77,11 @@ export async function prefetchMetadata(
             found.set(message.uid, null);
             return;
         }
+        // Without a References header this is an empty buffer, not missing.
+        if (!message.headers) return;
         held +=
             JSON.stringify([message.envelope, message.bodyStructure]).length +
-            (message.headers?.length ?? 0);
+            message.headers.length;
         if (held <= MAX_METADATA_BYTES)
             found.set(message.uid, {
                 message,
@@ -136,6 +138,7 @@ export async function prefetchBodies(
         // One part of one message takes one command either way.
         if (members.size * sizes.size < 2) continue;
         // One byte more than expected shows if a part is longer than declared.
+        // A shorter part is complete, as in readBody: the server had no more.
         const query = {
             bodyParts: [...sizes].map(([key, size]) => ({
                 key,
