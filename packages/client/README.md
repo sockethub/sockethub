@@ -14,7 +14,8 @@ reconnection, and credential replay.
 - `contextFor(platform)` builds canonical `@context` arrays from server metadata
 - `ready()` promise and `ready`/`init_error` observability events
 - Automatic outbound queuing until initialization is complete
-- Auto-replay of credentials and connections on reconnect
+- Auto-replay of credentials and connections on reconnect, with
+  `replay_error`/`replay_complete` events for the outcome
 - A browser-ready bundle in `dist/`
 
 ## How It Works
@@ -235,6 +236,44 @@ rewriting `nick` on reconnect opens a different session. An acknowledgement
 or incoming update that contains `error` does not move the stored entries;
 keep sending as the previous actor. A timeout or a dropped socket, delivered
 as an `Error`, does not move them either.
+
+#### Replay Results
+
+After a reconnect, `ready` fires before the stored state has been resent. Listen
+for these events to learn how the replay went:
+
+- `replay_error` fires for each `credentials`, `connect`, or `join` that failed,
+  with `{ type, platform, actorId, targetId?, error }`. `targetId` is the room
+  of a `join`.
+- `replay_complete` fires once everything resent has been answered, with
+  `{ failures }`, an array of the `replay_error` payloads. It fires after every
+  reconnect, including when there was nothing to resend.
+
+```javascript
+sc.socket.on('replay_error', ({ type, platform, actorId, error }) => {
+    console.error(`${type} failed for ${actorId} on ${platform}:`, error);
+    if (type === 'connect') {
+        // Stop resending this account on later reconnects; ask for a new login
+        sc.clearCredentials({ platform, actorId });
+    }
+});
+sc.socket.on('replay_complete', ({ failures }) => {
+    console.log(failures.length ? 'Partly reconnected' : 'Reconnected');
+});
+```
+
+When `credentials` fail, that account's `connect` and `join` are not sent, and
+only the `credentials` failure is reported. The server only stores credentials
+at that point: a password the remote service rejects is reported as a failed
+`connect`.
+
+An activity the server does not answer is reported as failed after 10 seconds
+for `credentials` and 60 seconds for `connect` and `join`. If the socket drops
+again during a replay, that replay ends without `replay_complete` and the next
+reconnect starts a new one.
+
+Messages you emit while replayed credentials are unanswered are queued and sent
+after the replayed joins.
 
 #### Storage Location
 
