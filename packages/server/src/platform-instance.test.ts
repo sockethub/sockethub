@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { EventEmitter } from "node:events";
 import * as sinon from "sinon";
 import {
     addPlatformContext,
@@ -784,6 +785,48 @@ describe("PlatformInstance", () => {
                 expect(running.firstCall.args[0].error).toContain(
                     "out of memory; pending operation interrupted",
                 );
+            });
+
+            describe("after a fatal error", () => {
+                let clock;
+
+                beforeEach(() => {
+                    delete pi.broadcastFatalError;
+                    clock = sandbox.useFakeTimers({ now: Date.now() });
+                    pi.process = Object.assign(new EventEmitter(), {
+                        exitCode: null,
+                        signalCode: null,
+                        kill: sandbox.spy(),
+                        unref: sandbox.spy(),
+                    });
+                    pi.initQueue("a secret");
+                });
+
+                afterEach(() => clock.restore());
+
+                it("tells clients at once and lets the process send its report", async () => {
+                    pi.sessions.add("a session");
+                    const { process, queue } = pi;
+                    const handled = pi.handleProcessMessage(["error", "boom"]);
+
+                    sandbox.assert.calledOnce(pi.sendToClient);
+                    await clock.tickAsync(2000);
+                    sandbox.assert.notCalled(process.kill);
+                    // Its slot stays taken, so nothing replaces it yet.
+                    expect(platformInstances.get(pi.id)).toBe(pi);
+
+                    process.emit("exit", 1);
+                    await handled;
+                    sandbox.assert.calledOnce(queue.shutdown);
+                    expect(platformInstances.has(pi.id)).toBe(false);
+                });
+
+                it("kills a process that does not exit", async () => {
+                    const handled = pi.handleProcessMessage(["error", "boom"]);
+                    await clock.tickAsync(2500);
+                    await handled;
+                    sandbox.assert.calledOnce(pi.process.kill);
+                });
             });
 
             it("a heartbeat timeout answers jobs still waiting", async () => {

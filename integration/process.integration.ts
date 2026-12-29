@@ -1,6 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { type ChildProcess, spawn } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { io, type Socket } from "socket.io-client";
 import config from "./config.js";
 import createTestUtils from "./utils.js";
@@ -205,6 +208,21 @@ describe("Parent Process Sudden Termination", () => {
     };
     let testChain: Promise<void> = Promise.resolve();
 
+    // Stands in for Sentry and keeps what it is sent.
+    const sentryReports: string[] = [];
+    const sentry = createServer(async (req, res) => {
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const body = Buffer.concat(chunks);
+        sentryReports.push(
+            (req.headers["content-encoding"] === "gzip"
+                ? gunzipSync(body)
+                : body
+            ).toString(),
+        );
+        res.end("{}");
+    });
+
     // Helper function to show recent logs on failure
     function showRecentLogs(context: string, lastNLines = 15) {
         console.log(`\n=== Recent Sockethub Logs (${context}) ===`);
@@ -257,6 +275,11 @@ describe("Parent Process Sudden Termination", () => {
     }
 
     beforeAll(async () => {
+        await new Promise<void>((resolve) =>
+            sentry.listen(0, "127.0.0.1", resolve),
+        );
+        const { port: sentryPort } = sentry.address() as AddressInfo;
+
         // Start Sockethub server in separate process
         const sockethubPath = join(
             process.cwd(),
@@ -270,6 +293,7 @@ describe("Parent Process Sudden Termination", () => {
                 REDIS_URL: config.redis.url,
                 PORT: config.sockethub.port,
                 NODE_ENV: "test",
+                SENTRY_DSN: `http://key@127.0.0.1:${sentryPort}/1`,
                 // Prosody listens on loopback, which the XMPP address guard
                 // blocks unless this config enables allowPrivateAddresses.
                 SOCKETHUB_CONFIG: join(
@@ -366,6 +390,8 @@ describe("Parent Process Sudden Termination", () => {
     });
 
     afterAll(async () => {
+        sentry.close();
+
         // Clean up client connection
         if (testConfig.client) {
             testConfig.client.disconnect();
@@ -940,9 +966,10 @@ describe("Parent Process Sudden Termination", () => {
         );
 
         itWithLogs(
-            "should recover from uncaught TypeError",
+            "should report an uncaught TypeError to Sentry and recover",
             async () =>
                 runWithLogs("Dummy crash: TypeError", async () => {
+                    sentryReports.length = 0;
                     if (!testConfig.dummyChildPid) {
                         await ensureDummyPlatform();
                     }
@@ -961,6 +988,9 @@ describe("Parent Process Sudden Termination", () => {
                         oldStartSeconds,
                     );
                     expect(exited).toBe(true);
+                    expect(sentryReports.join("\n")).toContain(
+                        '"type":"TypeError"',
+                    );
 
                     const newPid = await waitForDummyRestart(
                         oldPid,
