@@ -225,6 +225,13 @@ export const SockethubConfigSchema = {
                     properties: {
                         connectTimeoutMs: { type: "number" },
                         allowPrivateAddresses: { type: "boolean" },
+                        concurrency: {
+                            type: "integer",
+                            minimum: 1,
+                            default: 5,
+                            description:
+                                "Messages one account may have waiting for the IRC server's reply. 1 sends the next message only after the last was accepted",
+                        },
                     },
                 },
                 "@sockethub/platform-xmpp": {

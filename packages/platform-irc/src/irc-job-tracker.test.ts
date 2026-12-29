@@ -61,6 +61,25 @@ describe("IrcJobTracker", () => {
         ]);
     });
 
+    it("does not pass a command's second error reply on to the next one", () => {
+        jobs.awaitPong(record("send 1"));
+        jobs.awaitPong(record("send 2"));
+        jobs.awaitPong(record("send 3"));
+
+        // `PRIVMSG gone,away` draws one 401 for each nick.
+        jobs.error("gone: No such nick");
+        jobs.error("away: No such nick");
+        jobs.pong();
+        jobs.pong();
+        jobs.error("Cannot send to channel");
+        jobs.pong();
+        expect(results).toEqual([
+            ["send 1", "gone: No such nick"],
+            ["send 2", undefined],
+            ["send 3", "Cannot send to channel"],
+        ]);
+    });
+
     it("ignores an error reply when nothing is pending", () => {
         jobs.error("No such nick");
         jobs.awaitPong(record("send"));
@@ -100,6 +119,23 @@ describe("IrcJobTracker", () => {
         expect(jobs.nickChanged()).toEqual(true);
         jobs.pong();
         expect(results).toEqual([
+            ["nick", undefined],
+            ["send", undefined],
+        ]);
+    });
+
+    it("matches a PONG that arrives before the echo to the command after the nick change", () => {
+        jobs.awaitNickAck(record("nick"));
+        jobs.awaitPong(record("ctcp reply"));
+        jobs.pong();
+        jobs.pong();
+        expect(results).toEqual([["ctcp reply", undefined]]);
+
+        expect(jobs.nickChanged()).toEqual(true);
+        jobs.awaitPong(record("send"));
+        jobs.pong();
+        expect(results).toEqual([
+            ["ctcp reply", undefined],
             ["nick", undefined],
             ["send", undefined],
         ]);
@@ -178,5 +214,78 @@ describe("IrcJobTracker", () => {
             ["nick", "IRC connection closed"],
             ["send", undefined],
         ]);
+    });
+
+    describe("room for more commands", () => {
+        const send = (name: string, line = "") =>
+            jobs.whenRoom(
+                line,
+                () => {
+                    results.push([`write ${name}`, undefined]);
+                    jobs.awaitPong(() => {}, line);
+                },
+                record(name),
+            );
+        const written = () => results.map(([name]) => name);
+
+        beforeEach(() => {
+            jobs = new IrcJobTracker(log, () => 2);
+        });
+
+        it("holds sends back until the server handled earlier ones", () => {
+            for (const name of ["a", "b", "c", "d"]) send(name);
+            expect(written()).toEqual(["write a", "write b"]);
+            jobs.pong();
+            expect(written()).toEqual(["write a", "write b", "write c"]);
+            jobs.pong();
+            expect(written()).toHaveLength(4);
+        });
+
+        it("counts commands other than sends", () => {
+            jobs.awaitPong(() => {}); // a leave, or an answered CTCP request
+            send("a");
+            send("b");
+            expect(written()).toEqual(["write a"]);
+            expect(jobs.hasRoom()).toEqual(false);
+        });
+
+        it("counts commands without a PING until a later PONG", () => {
+            for (let i = 0; i < 3; i++) jobs.sentWithoutPing();
+            // Nothing is on its way that could make room, so do not wait.
+            send("a");
+            send("b");
+            expect(written()).toEqual(["write a"]);
+            jobs.pong();
+            expect(written()).toEqual(["write a", "write b"]);
+            expect(jobs.hasRoom()).toEqual(true);
+        });
+
+        it("counts a line longer than IRC allows as several commands", () => {
+            send("a", "x".repeat(2000));
+            send("b");
+            expect(written()).toEqual(["write a"]);
+            jobs.pong();
+            send("c", "x".repeat(2000));
+            expect(written()).toEqual(["write a", "write b"]);
+            jobs.pong();
+            expect(written()).toEqual(["write a", "write b", "write c"]);
+        });
+
+        it("keeps free room for a long send that waits", () => {
+            send("a");
+            send("long", "x".repeat(1000));
+            expect(written()).toEqual(["write a"]);
+            expect(jobs.hasRoom()).toEqual(false);
+            jobs.pong();
+            expect(written()).toEqual(["write a", "write long"]);
+        });
+
+        it("fails a send that still waits when the socket drops", () => {
+            for (const name of ["a", "b", "c"]) send(name);
+            jobs.failAll("IRC connection closed");
+            expect(results.at(-1)).toEqual(["c", "IRC connection closed"]);
+            jobs.pong();
+            expect(written()).toEqual(["write a", "write b", "c"]);
+        });
     });
 });

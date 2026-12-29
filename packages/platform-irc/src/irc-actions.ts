@@ -13,6 +13,9 @@ import type { PlatformIrcCredentialsObject } from "./types.js";
 const BARE_ROOM_ERROR =
     "IRC room targets must be server-qualified as '<channel>@server'";
 
+/** Not a client's value: IrcIncoming ignores the PONG to `PING :ignored`. */
+const PING = "PING sockethub";
+
 /**
  * Resolve an activity target to its IRC recipient (channel or nick).
  *
@@ -197,7 +200,7 @@ export class IrcActions {
             });
             this.log.debug(`sending join ${channel}`);
             client.raw(["JOIN", channel]);
-            client.raw(`PING ${job.actor.name}`);
+            client.raw(PING);
         });
     }
 
@@ -224,7 +227,7 @@ export class IrcActions {
             // leave() does not wait for the server, but a rejected PART (442)
             // must not fail the command that runs next.
             this.jobs.awaitPong(() => {});
-            client.raw(`PING ${job.actor.name}`);
+            client.raw(PING);
             done();
         });
     }
@@ -259,22 +262,29 @@ export class IrcActions {
             }
             job.object.content = outgoing.content;
 
+            let line: string;
             if (job.object.type === "me") {
                 // CTCP ACTION: the payload is wrapped in \x01 delimiters
-                client.raw(
-                    `PRIVMSG ${recipient} :\x01ACTION ${job.object.content}\x01`,
-                );
+                line = `PRIVMSG ${recipient} :\x01ACTION ${job.object.content}\x01`;
             } else if (job.object.type === "notice") {
-                client.raw(`NOTICE ${recipient} :${job.object.content}`);
+                line = `NOTICE ${recipient} :${job.object.content}`;
             } else if (this.isJoined(recipient)) {
-                client.raw(`PRIVMSG ${recipient} :${job.object.content}`);
+                line = `PRIVMSG ${recipient} :${job.object.content}`;
             } else {
                 return done(
                     "cannot send message to a channel of which you've not first joined.",
                 );
             }
-            this.jobs.awaitPong(done);
-            client.raw(`PING ${job.actor.name}`);
+            // Sends overlap, so this one may have to wait for earlier ones.
+            this.jobs.whenRoom(
+                line,
+                () => {
+                    client.raw(line);
+                    this.jobs.awaitPong(done, line);
+                    client.raw(PING);
+                },
+                done,
+            );
         });
     }
 
@@ -349,7 +359,7 @@ export class IrcActions {
             } else {
                 return done(`unknown update action: ${job.object.type}`);
             }
-            client.raw(`PING ${job.actor.name}`);
+            client.raw(PING);
         });
     }
 
@@ -384,6 +394,7 @@ export class IrcActions {
                 }
                 this.log.debug(`query() - sending LIST ${mask ?? ""}`);
                 client.raw(mask ? ["LIST", mask] : ["LIST"]);
+                this.jobs.sentWithoutPing();
                 done();
             } else if (job.object.type === "attendance") {
                 // `resolveTarget` rejects a bare (non server-qualified)
@@ -399,6 +410,7 @@ export class IrcActions {
                 const { name: channel } = resolved;
                 this.log.debug(`query() - sending NAMES for ${channel}`);
                 client.raw(["NAMES", channel]);
+                this.jobs.sentWithoutPing();
                 done();
             } else {
                 done(`unknown 'type' '${job.object.type}'`);

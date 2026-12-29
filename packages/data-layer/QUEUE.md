@@ -114,8 +114,8 @@ User message → Queue → [IRC Platform] + [XMPP Platform]
   queue without pausing or resuming it. Pausing that queue makes the next
   add fail with `queue closed`. See
   [When a worker stops](../../docs/architecture.md#when-a-worker-stops).
-- A stalled job may be recovered up to three times. Email does not rerun a
-  job whose worker disappeared.
+- A stalled job may be recovered up to three times. Email and IRC do not
+  rerun a job whose worker disappeared.
 - The server deletes a worker's queue when it shuts that worker down. A
   server that crashes cannot. Any running server on the same Redis,
   including the restarted one, removes those queues after the dead server's

@@ -31,7 +31,7 @@ import type {
 import { buildCanonicalContext } from "@sockethub/schemas/context";
 import { IrcActions } from "./irc-actions.js";
 import { IrcIncoming } from "./irc-incoming.js";
-import { IrcJobTracker } from "./irc-job-tracker.js";
+import { IrcJobTracker, MAX_UNHANDLED_COMMANDS } from "./irc-job-tracker.js";
 import { IrcSession } from "./irc-session.js";
 import { PlatformIrcSchema } from "./schema.js";
 import type { PlatformIrcCredentialsObject } from "./types.js";
@@ -57,7 +57,12 @@ export class IRC implements PersistentPlatformInterface {
     public credentialsHash: string | undefined;
     config: PersistentPlatformConfig = {
         persist: true,
+        // A send whose worker lost its job may already be on the server. Other
+        // interrupted commands fail too, and are safe for a client to repeat.
+        retryStalledJobs: false,
         requireCredentials: ["connect", "update"],
+        concurrentTypes: ["send"],
+        concurrency: MAX_UNHANDLED_COMMANDS,
         connectTimeoutMs: 30000,
         allowPrivateAddresses: false,
     };
@@ -77,7 +82,9 @@ export class IRC implements PersistentPlatformInterface {
 
         // Sockethub replaces `config` after construction, so the units read
         // it, and the session callbacks, through this instance.
-        this.jobs = new IrcJobTracker(this.log);
+        this.jobs = new IrcJobTracker(this.log, () =>
+            Math.max(MAX_UNHANDLED_COMMANDS, this.config.concurrency ?? 1),
+        );
         this.session = new IrcSession({
             log: this.log,
             config: () => this.config,

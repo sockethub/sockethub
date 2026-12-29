@@ -161,6 +161,24 @@ export default class MyPersistentPlatform implements PersistentPlatformInterface
 }
 ```
 
+Jobs of a persistent platform run one at a time. To let some message types
+overlap, list them in `concurrentTypes` and set `concurrency` to how many may
+run at once. They start in the order the client sent them, and every other type
+still runs alone. IRC does this for `send`:
+
+```typescript
+config = {
+    persist: true,
+    requireCredentials: ["connect", "update"],
+    concurrentTypes: ["send"],
+    concurrency: 5
+};
+```
+
+The handler must then match each reply to the right job. After a crash or a
+lost connection, up to `concurrency` jobs have an unknown outcome, so also set
+`retryStalledJobs` to false if running a job twice does harm.
+
 ## Managing Initialization State
 
 All platforms must implement `isInitialized()` to declare when they're ready to process jobs.

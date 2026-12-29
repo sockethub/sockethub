@@ -17,29 +17,54 @@ export type IrcJobHandler = (err?: string) => void | Promise<void>;
 
 interface PendingJob {
     ack: IrcJobAck;
+    /** Unset once the command completed. */
+    handler?: IrcJobHandler;
+    /** The PING sent after this command was answered. */
+    pongSeen: boolean;
+    /** This command, and those without a PING sent since the one before it. */
+    commands: number;
+}
+
+interface WaitingSend {
+    line: string;
+    write: () => void;
     handler: IrcJobHandler;
-    /**
-     * The PING sent after a nick change was already answered. Completion
-     * must not also skip a later PONG, or the next command never finishes.
-     */
-    pongSeen?: boolean;
+}
+
+/**
+ * Commands the server may have left to handle at once. Servers slow a busy
+ * client down by leaving its lines unread, and close the connection when too
+ * many pile up: Solanum above 20 lines, InspIRCd above 10 KiB. A command and
+ * its PING are two lines, so this stays at half of the lowest of those.
+ */
+export const MAX_UNHANDLED_COMMANDS = 5;
+
+/** The longest line IRC allows. A longer one counts as several commands. */
+const MAX_LINE_BYTES = 512;
+
+/** How many commands a line counts as. */
+function commandsIn(line: string): number {
+    return Math.max(1, Math.ceil(Buffer.byteLength(line) / MAX_LINE_BYTES));
 }
 
 /**
  * Commands sent to the IRC server that are waiting for an acknowledgement.
  *
- * IRC replies carry no request id, so commands complete in the order they
- * were sent, oldest first:
+ * IRC replies carry no request id, but a server handles one connection's
+ * lines in order and each command here is followed by one PING. So every
+ * reply that arrives before a command's PONG belongs to that command, and a
+ * command stays in the list until its PONG arrived, even when it completed
+ * earlier:
  *
- * - `pong()` completes the oldest command if it waits on `pong`.
- * - `nickChanged()` completes the oldest command if it waits on `nickAck`.
  * - `error()` fails the oldest command, whatever it waits on: a numeric
- *   error reply is the server refusing it.
+ *   error reply is the server refusing it. More numerics for the same
+ *   command change nothing, and cannot fail the command sent after it.
+ * - `pong()` ends the oldest command whose PING is unanswered, and completes
+ *   it if it waits on `pong`.
+ * - `nickChanged()` completes the oldest command if it waits on `nickAck`.
  *
- * Each acknowledged command is followed by one PING. When a command
- * completes before its PONG arrives (an error reply, or a nick echo), that
- * PONG is still on its way. It is skipped so it cannot acknowledge the
- * command that runs next.
+ * The unanswered PINGs also tell how much the server has left to handle, so
+ * `whenRoom()` and `hasRoom()` keep that below what a server puts up with.
  *
  * Nothing here times out. A command whose acknowledgement never arrives
  * stays pending. `reset()` on disconnect forgets the PONGs still on their
@@ -48,45 +73,67 @@ interface PendingJob {
  */
 export class IrcJobTracker {
     private readonly log: Logger;
-    private readonly pending: Array<PendingJob> = [];
-    private pongsToSkip = 0;
+    private readonly maxUnhandled: () => number;
+    private pending: Array<PendingJob> = [];
+    private readonly waiting: Array<WaitingSend> = [];
+    private withoutPing = 0;
 
-    constructor(log: Logger) {
+    constructor(log: Logger, maxUnhandled = () => MAX_UNHANDLED_COMMANDS) {
         this.log = log;
+        this.maxUnhandled = maxUnhandled;
     }
 
     /** Number of commands waiting for an acknowledgement. */
     get size(): number {
-        return this.pending.length;
+        return this.pending.filter((job) => job.handler).length;
     }
 
     /** Wait for the PONG to the PING sent after this command. */
-    awaitPong(handler: IrcJobHandler): void {
-        this.pending.push({ ack: "pong", handler });
+    awaitPong(handler: IrcJobHandler, line = ""): void {
+        this.push("pong", handler, commandsIn(line));
     }
 
     /** Wait for the server to echo this connection's nick change. */
     awaitNickAck(handler: IrcJobHandler): void {
-        this.pending.push({ ack: "nickAck", handler });
+        this.push("nickAck", handler, 1);
+    }
+
+    /** A command was sent that no PING follows. */
+    sentWithoutPing(): void {
+        this.withoutPing += 1;
+    }
+
+    /**
+     * Whether an extra command is safe to send now. Never while a send waits:
+     * a long one needs more room, and extra commands would keep taking it.
+     */
+    hasRoom(): boolean {
+        return this.waiting.length === 0 && this.fits("");
+    }
+
+    /**
+     * Call `write` when there is room for `line`, in the order of these calls.
+     * If the socket drops first, `handler` gets the error instead.
+     */
+    whenRoom(line: string, write: () => void, handler: IrcJobHandler): void {
+        this.waiting.push({ line, write, handler });
+        this.writeWaiting();
     }
 
     /** The server answered a PING. */
     pong(): void {
-        if (this.pongsToSkip > 0) {
-            this.pongsToSkip -= 1;
+        const job = this.pending.find(({ pongSeen }) => !pongSeen);
+        if (!job) {
             return;
         }
-        const next = this.pending[0];
-        // A nick change completes on the echo, not this PONG. Remember that
-        // the trailing PING was already answered so the echo does not skip
-        // the next command's PONG.
-        if (next?.ack === "nickAck") {
-            next.pongSeen = true;
-            return;
+        job.pongSeen = true;
+        // A nick change completes on the echo, not this PONG. A bouncer that
+        // answers PING locally can deliver the PONG before the upstream echo.
+        if (job.ack === "pong") {
+            this.complete(job);
         }
-        if (next?.ack === "pong") {
-            this.completeNext();
-        }
+        this.dropFinished();
+        this.writeWaiting();
     }
 
     /**
@@ -96,59 +143,28 @@ export class IrcJobTracker {
      *   rename the server forced on this connection.
      */
     nickChanged(): boolean {
-        const next = this.pending[0];
-        if (next?.ack !== "nickAck") {
+        const [job] = this.pending;
+        if (job?.ack !== "nickAck" || !job.handler) {
             return false;
         }
-        // NICK is followed by a PING, but this echo completes the job before
-        // that PONG arrives. The next command can already be waiting on a
-        // PONG of its own; leaving this one outstanding would acknowledge
-        // that command with success. Same leftover-PONG race as a numeric
-        // error. A bouncer that answers PING locally can deliver that PONG
-        // before the upstream echo. It was ignored because this job is not
-        // waiting on a PONG, so skipping another one would drop the next
-        // command's acknowledgement.
-        if (!next.pongSeen) {
-            this.pongsToSkip += 1;
-        }
-        this.completeNext();
+        this.complete(job);
+        this.dropFinished();
         return true;
     }
 
     /** A numeric error reply arrived. Fails the oldest pending command. */
     error(message: string): void {
-        const next = this.pending[0];
-        if (!next) {
-            return;
-        }
-        // join, send, topic, and nick each write a PING after queueing. The
-        // numeric reply arrives first, so this PONG is still in flight. On a
-        // remote server it lands after the worker has already started the
-        // next queued command, and it would complete that command with
-        // success. A nick change that already observed its PONG must not
-        // skip a second one.
-        if (!next.pongSeen) {
-            this.pongsToSkip += 1;
-        }
-        this.completeNext(message);
-    }
-
-    /** Complete the oldest pending command, failing it when `err` is set. */
-    completeNext(err?: string): void {
-        this.log.debug(`completing job, queue count: ${this.pending.length}`);
-        const job = this.pending.shift();
+        const [job] = this.pending;
         if (job) {
-            void job.handler(err);
-        } else {
-            this.log.debug(
-                "WARNING: job completion event received with an empty job queue.",
-            );
+            this.complete(job, message);
+            this.dropFinished();
         }
     }
 
     /** The connection closed. PONGs still on their way will not arrive. */
     reset(): void {
-        this.pongsToSkip = 0;
+        this.pending = this.pending.filter((job) => job.handler);
+        this.withoutPing = 0;
     }
 
     /**
@@ -156,10 +172,55 @@ export class IrcJobTracker {
      * acknowledged, and a later PONG on a new socket must not complete them.
      */
     failAll(err: string): void {
-        this.pongsToSkip = 0;
-        const jobs = this.pending.splice(0);
-        for (const job of jobs) {
-            void job.handler(err);
+        this.withoutPing = 0;
+        const waiting = this.waiting.splice(0);
+        for (const job of this.pending.splice(0)) {
+            this.complete(job, err);
         }
+        for (const { handler } of waiting) {
+            void handler(err);
+        }
+    }
+
+    private push(ack: IrcJobAck, handler: IrcJobHandler, size: number): void {
+        const commands = size + this.withoutPing;
+        this.withoutPing = 0;
+        this.pending.push({ ack, handler, pongSeen: false, commands });
+    }
+
+    /** Always, when no PING is unanswered: nothing would tell when to go on. */
+    private fits(line: string): boolean {
+        const unanswered = this.pending.filter(({ pongSeen }) => !pongSeen);
+        const unhandled = unanswered.reduce(
+            (total, { commands }) => total + commands,
+            this.withoutPing,
+        );
+        return (
+            unanswered.length === 0 ||
+            unhandled + commandsIn(line) <= this.maxUnhandled()
+        );
+    }
+
+    private writeWaiting(): void {
+        while (this.waiting.length > 0 && this.fits(this.waiting[0].line)) {
+            this.waiting.shift().write();
+        }
+    }
+
+    /** Report the result of a command, once. */
+    private complete(job: PendingJob, err?: string): void {
+        const { handler } = job;
+        if (!handler) {
+            return;
+        }
+        job.handler = undefined;
+        this.log.debug(`completing job, queue count: ${this.pending.length}`);
+        void handler(err);
+    }
+
+    private dropFinished(): void {
+        this.pending = this.pending.filter(
+            (job) => job.handler || !job.pongSeen,
+        );
     }
 }

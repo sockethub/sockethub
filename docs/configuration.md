@@ -446,7 +446,7 @@ session is attached. The shutdown error is:
 
 <!-- markdownlint-enable MD013 -->
 
-Do not automatically retry a send that was in flight. Email also sets
+Do not automatically retry a send that was in flight. Email and IRC also set
 `retryStalledJobs` to false, which sets BullMQ `maxStalledCount` to 0, so a job
 whose worker disappears is not run again. Other platforms allow a stalled job
 to be recovered up to three times.

@@ -85,6 +85,11 @@ export class IrcIncoming {
             this.irc2as.input(line);
         }
         client.on("data", (data: unknown) => {
+            // The socket library sends `PING :ignored` when the server is
+            // silent. That PONG acknowledges none of our commands.
+            if (/^(:\S+ )?PONG (\S+ )?:?ignored$/.test(String(data).trim())) {
+                return;
+            }
             this.irc2as.input(data);
         });
 
@@ -213,6 +218,12 @@ export class IrcIncoming {
         // carry a line break.
         const client = this.session.client;
         if (!client) return;
+        // Anyone can send these at any rate. Answering all of them would let
+        // them get this connection closed for flooding.
+        if (!this.jobs.hasRoom()) {
+            this.log.debug(`too busy to answer ctcp from ${ctcp.from}`);
+            return;
+        }
         client.raw(`NOTICE ${ctcp.from} :\u0001${reply}\u0001`);
         // Some servers answer 401 when the requester has already left. That
         // must not fail a command the client is waiting on.

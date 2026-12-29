@@ -69,7 +69,7 @@ export class MemoryRelease {
     private readonly release: () => void;
     private runningJobs = 0;
     /** The interval ended during a job; release as soon as none is running. */
-    private overdue = false;
+    overdue = false;
     private timer: NodeJS.Timeout | undefined;
 
     constructor(options: MemoryReleaseOptions = {}) {
