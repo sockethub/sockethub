@@ -39,6 +39,7 @@ import type {
     MessageFromPlatform,
     MessageToPlatformChild,
 } from "./platform-ipc.js";
+import { platformProcessEnv } from "./platform-process.js";
 import { type SentryConfig, serializeSentryConfig } from "./sentry-config.js";
 import { __dirname } from "./util.js";
 
@@ -256,9 +257,7 @@ export default class PlatformInstance {
         this.process = fork(
             join(__dirname, "platform.js"),
             [parentId, name, id],
-            {
-                env: env,
-            },
+            { env: { ...env, ...platformProcessEnv(!this.global) } },
         );
     }
 

@@ -45,6 +45,17 @@ describe("Init", () => {
         expect(loadInitMock).toHaveBeenCalledTimes(1);
     });
 
+    it("propagates discovery failures to every waiting caller", async () => {
+        const fail = async () => {
+            throw new Error("platform failed");
+        };
+        const first = getInitObject(fail);
+        const second = getInitObject(loadInitMock);
+        await expect(first).rejects.toThrow("platform failed");
+        await expect(second).rejects.toThrow("platform failed");
+        expect(loadInitMock).not.toHaveBeenCalled();
+    });
+
     it("__loadInit is only called once", async () => {
         getInitObject(loadInitMock);
         getInitObject(loadInitMock);

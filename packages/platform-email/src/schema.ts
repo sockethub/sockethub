@@ -84,6 +84,7 @@ export const PlatformEmailSchema = {
                     "connect",
                     "disconnect",
                     "fetch",
+                    "list-folders",
                     "watch",
                     "unwatch",
                     "send",
@@ -185,11 +186,33 @@ export const PlatformEmailSchema = {
             object: { type: "object" },
             items: {
                 type: "array",
-                maxItems: 50,
-                items: {
-                    type: "object",
-                    required: ["type", "actor", "object"],
-                },
+                anyOf: [
+                    {
+                        maxItems: 50,
+                        items: {
+                            type: "object",
+                            required: ["type", "actor", "object"],
+                        },
+                    },
+                    {
+                        items: {
+                            type: "object",
+                            additionalProperties: false,
+                            required: [
+                                "type",
+                                "path",
+                                "delimiter",
+                                "selectable",
+                            ],
+                            properties: {
+                                type: { const: "folder" },
+                                path: { type: "string" },
+                                delimiter: { type: ["string", "null"] },
+                                selectable: { type: "boolean" },
+                            },
+                        },
+                    },
+                ],
             },
             cursors: { type: "object", additionalProperties: cursor },
             hasMore: { type: "boolean" },

@@ -4,6 +4,7 @@ import path from "node:path";
 import { createLogger, initLogger, setLoggerContext } from "@sockethub/logger";
 import { toError } from "@sockethub/util/error";
 import { findUnknownFlag, parseInfoFlag, renderHelp } from "./cli.js";
+import { MemoryRelease } from "./release-memory.js";
 import type SockethubType from "./sockethub";
 import { SOCKETHUB_VERSION } from "./version.js";
 import {
@@ -228,6 +229,9 @@ export async function server() {
 
     try {
         await sockethub.boot();
+        // Loading the server leaves garbage about as large as the server
+        // itself, which V8 would keep while no client is connected.
+        new MemoryRelease().start();
     } catch (err) {
         const error = toError(err);
         console.error(error);

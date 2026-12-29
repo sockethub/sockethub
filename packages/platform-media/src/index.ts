@@ -20,8 +20,7 @@ import type {
     PlatformSession,
 } from "@sockethub/schemas";
 import { markExpectedError, toError } from "@sockethub/util/error";
-import { createGuardedDispatcher, redactUrl } from "@sockethub/util/net";
-import { fetch as undiciFetch } from "undici";
+import { getHttpTransport, redactUrl } from "@sockethub/util/net";
 import packageJson from "../package.json" with { type: "json" };
 import {
     DEFAULT_DOWNLOAD_CONCURRENCY,
@@ -32,6 +31,8 @@ import {
     TooLargeError,
 } from "./download";
 import { PlatformMediaSchema } from "./schema";
+
+const { createGuardedDispatcher, fetch: undiciFetch } = getHttpTransport();
 
 /** Override per deployment via `packageConfig.userAgent`. */
 const DEFAULT_USER_AGENT = `Mozilla/5.0 (compatible; SockethubBot/${packageJson.version}; +https://sockethub.org)`;

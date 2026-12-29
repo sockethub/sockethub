@@ -8,7 +8,7 @@ import type {
     PlatformSession,
     StatelessPlatformConfig,
 } from "@sockethub/schemas";
-import { buildCanonicalContext } from "@sockethub/schemas";
+import { buildCanonicalContext } from "@sockethub/schemas/context";
 import { CardDavClient, CardDavFailure } from "./dav.js";
 import { PlatformCardDavSchema } from "./schema.js";
 import type {

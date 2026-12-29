@@ -10,13 +10,13 @@
  * it and sockethub will start up another process. This ensures memory safety.
  */
 
-import type { JobHandler } from "@sockethub/data-layer";
+import { buildCredentialsKey } from "@sockethub/data-layer/credentials";
+import type { JobHandler } from "@sockethub/data-layer/worker";
 import {
-    buildCredentialsKey,
     CredentialsStore,
     type JobDataDecrypted,
     JobWorker,
-} from "@sockethub/data-layer";
+} from "@sockethub/data-layer/worker";
 import { createLogger, type Logger, setLoggerContext } from "@sockethub/logger";
 import type {
     ActivityStream,
@@ -29,7 +29,6 @@ import type {
 } from "@sockethub/schemas";
 import { crypto, getPlatformId } from "@sockethub/util/crypto";
 import { errorMessage, isExpectedError, toError } from "@sockethub/util/error";
-import config from "./config";
 import {
     assertAcceptedCredentials,
     derivePlatformCredentialsSecret,
@@ -40,6 +39,7 @@ import {
     type MessageFromPlatform,
     type MessageToPlatformChild,
 } from "./platform-ipc.js";
+import { MemoryRelease } from "./release-memory.js";
 import { resolveSentryConfig } from "./sentry-config.js";
 
 // Simple wrapper function to help with testing
@@ -80,7 +80,7 @@ async function startPlatformProcess() {
     const loggerPrefix = "main";
     let logger = createLogger(loggerPrefix);
 
-    // Cache logger instances per session to avoid recreating Winston loggers with transports
+    // Cache logger instances per session to avoid recreating loggers
     const loggerCache = new Map<string, Logger>();
 
     // conditionally initialize sentry
@@ -125,11 +125,12 @@ async function startPlatformProcess() {
     // reported to Sentry rather than to the no-op stub above. Resolved from
     // the parent's forwarded settings, not this process's own config: a
     // worker is forked without the server's config file.
-    if (resolveSentryConfig().dsn) {
+    if ((await resolveSentryConfig()).dsn) {
         logger.info("initializing sentry");
         sentry = await import("./sentry");
     }
 
+    const memoryRelease = new MemoryRelease();
     let jobWorker: JobWorker;
     let jobWorkerStarted = false;
     let parentSecret1: string;
@@ -245,8 +246,11 @@ async function startPlatformProcess() {
             : undefined;
     }
 
+    // Always forwarded by PlatformInstance. The server's config module is not
+    // loaded here: it would add the config schema and its validators to the
+    // memory of every platform process.
     const heartbeatIntervalMs = Number(
-        config.get("platformHeartbeat:intervalMs") ?? 5000,
+        process.env.SOCKETHUB_PLATFORM_HEARTBEAT_INTERVAL_MS || 5000,
     );
     let heartbeatTimer: NodeJS.Timeout | undefined;
 
@@ -383,7 +387,7 @@ async function startPlatformProcess() {
             job: JobDataDecrypted,
         ): Promise<string | undefined | ActivityStream> => {
             return new Promise((resolve, reject) => {
-                // Use cached logger to avoid creating Winston instances per job
+                // Use cached logger to avoid creating a logger per job
                 const logKey = job.sessionId;
                 let jobLog = loggerCache.get(logKey);
                 if (!jobLog) {
@@ -439,7 +443,7 @@ async function startPlatformProcess() {
                                 type: job.msg.type,
                             });
                         } else {
-                            sentry.reportError(new Error(message));
+                            sentry.reportError(toError(err));
                         }
                         reject(new Error(message));
                     } else {
@@ -638,6 +642,7 @@ async function startPlatformProcess() {
     function getSendFunction(command: string) {
         return (msg: ActivityStream, special?: string) => {
             if (platform.config.persist) {
+                memoryRelease.touch();
                 process.send([command, msg, special]);
             } else {
                 logger.warn(
@@ -841,8 +846,9 @@ async function startPlatformProcess() {
         logger.info(
             `listening on the queue for incoming jobs (concurrency: ${concurrency})`,
         );
-        jobWorker.onJob(getJobHandler());
+        jobWorker.onJob(memoryRelease.track(getJobHandler()));
         jobWorkerStarted = true;
+        memoryRelease.start();
     }
 }
 

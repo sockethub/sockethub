@@ -21,14 +21,15 @@ import type {
     PlatformSession,
 } from "@sockethub/schemas";
 import { toError } from "@sockethub/util/error";
-import { createGuardedDispatcher } from "@sockethub/util/net";
-import { fetch as undiciFetch } from "undici";
+import { getHttpTransport } from "@sockethub/util/net";
 import {
     DEFAULT_TTL_SECONDS,
     MAX_CONTENT_BYTES,
     PlatformWebPushSchema,
 } from "./schema";
 import { Vapid, type VapidConfig } from "./vapid";
+
+const { createGuardedDispatcher, fetch: undiciFetch } = getHttpTransport();
 
 /**
  * The push services of the browser vendors. Without an allowlist the server

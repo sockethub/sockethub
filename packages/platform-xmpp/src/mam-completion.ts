@@ -3,7 +3,7 @@ import type {
     ActivityObject,
     ActivityStream,
 } from "@sockethub/schemas";
-import { buildCanonicalContext } from "@sockethub/schemas";
+import { buildCanonicalContext } from "@sockethub/schemas/context";
 
 import { PlatformSchema } from "./schema.js";
 import type { XmppMamQuery } from "./types.js";

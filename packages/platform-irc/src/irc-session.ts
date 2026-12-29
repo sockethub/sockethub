@@ -46,6 +46,19 @@ export type GetClientCallback = (
     client?: IrcSocketInstance,
 ) => void;
 
+type IrcConnectCallback = (
+    err: string | null,
+    client?: IrcSocketInstance,
+    /** The server refused the credentials, so trying again cannot help. */
+    authFailed?: boolean,
+) => void;
+
+/** `irc-socket-sasl` failures that mean the credentials were refused. */
+const AUTH_FAILURES = ["bad password", "sasl authentication failed"];
+
+const RECONNECT_MIN_DELAY_MS = 1000;
+const RECONNECT_MAX_DELAY_MS = 60000;
+
 /**
  * Nick to register on a new IRC connection.
  *
@@ -173,14 +186,20 @@ export interface IrcSessionOptions {
     onConnected: (client: IrcSocketInstance, server: string) => void;
     /**
      * The live socket dropped after registration. Channel membership and
-     * commands waiting on that socket are no longer valid.
+     * commands waiting on that socket are no longer valid. The session is
+     * already reconnecting.
      */
     onDisconnected?: () => void;
+    /** A new socket replaced the one that dropped. */
+    onReconnected?: () => void;
+    /** The server refused the credentials; the session stopped retrying. */
+    onReconnectFailed?: (err: string) => void;
 }
 
 /**
  * The connection to one IRC server: opening the socket (TLS, SASL, address
- * guards), sharing it with every action, the nick it holds, and closing it.
+ * guards), sharing it with every action, the nick it holds, reopening it
+ * after a drop, and closing it.
  */
 export class IrcSession {
     client?: IrcSocketInstance;
@@ -192,7 +211,16 @@ export class IrcSession {
     readonly handledActors = new Set<string>();
     initialized = false;
     clientConnecting = false;
+    /** The socket dropped and the session is trying to replace it. */
+    reconnecting = false;
     private forceDisconnect = false;
+    private reconnectAttempts = 0;
+    private reconnectTimer?: ReturnType<typeof setTimeout>;
+    private connectedAt = 0;
+    /** Abandon the latest connection attempt. No-op once it has settled. */
+    private cancelAttempt?: () => void;
+    /** Callers waiting for the connection attempt in progress. */
+    private readonly waiting: Array<GetClientCallback> = [];
     private readonly log: Logger;
     private readonly options: IrcSessionOptions;
 
@@ -216,6 +244,7 @@ export class IrcSession {
     /**
      * Return the connected client. Without one, wait for a connect already
      * in progress, or open a new connection when `credentials` are given.
+     * While the session is reconnecting, that replaces its next attempt.
      */
     getClient(
         key: string,
@@ -234,17 +263,14 @@ export class IrcSession {
             return cb(null, this.client);
         }
 
+        // Fail now rather than wait: jobs run one at a time, so a waiting
+        // command would hold up a disconnect queued behind it.
+        if (this.reconnecting && !credentials) {
+            return cb("IRC connection lost, reconnecting");
+        }
+
         if (this.clientConnecting) {
-            // client is in the process of connecting, wait
-            setTimeout(() => {
-                if (this.client) {
-                    this.log.debug(
-                        `resolving delayed getClient call for ${key}`,
-                    );
-                    return cb(null, this.client);
-                }
-                return cb("failed to get irc client, please try again.");
-            }, this.options.config().connectTimeoutMs);
+            this.waiting.push(cb);
             return;
         }
 
@@ -254,24 +280,74 @@ export class IrcSession {
             );
         }
 
-        this.ircConnect(credentials, (err, client) => {
+        this.open(key, credentials, cb);
+    }
+
+    /** Connect, then settle the caller and everyone who waited meanwhile. */
+    private open(
+        key: string,
+        credentials: PlatformIrcCredentialsObject,
+        cb: GetClientCallback,
+    ) {
+        clearTimeout(this.reconnectTimer);
+        this.ircConnect(credentials, (err, client, authFailed) => {
+            const wasReconnecting = this.reconnecting;
             if (err) {
                 this.initialized = false;
-                return cb(err);
+                if (wasReconnecting && authFailed) {
+                    this.reconnecting = false;
+                    this.options.onReconnectFailed?.(err);
+                } else if (wasReconnecting) {
+                    this.scheduleReconnect();
+                }
+            } else {
+                this.handledActors.add(key);
+                this.client = client;
+                this.credentials = credentials;
+                this.options.onConnected(client, credentials.object.server);
+                this.initialized = true;
+                this.reconnecting = false;
+                this.connectedAt = Date.now();
+                if (wasReconnecting) {
+                    this.options.onReconnected?.();
+                }
             }
-            this.handledActors.add(key);
-            this.client = client;
-            this.credentials = credentials;
-            this.options.onConnected(client, credentials.object.server);
-            this.initialized = true;
-            return cb(null, client);
+            for (const done of [cb, ...this.waiting.splice(0)]) {
+                done(err, client);
+            }
         });
+    }
+
+    /**
+     * Try again after a delay that doubles with each attempt. The delay is
+     * randomised so a server restart does not bring every connection back in
+     * the same instant.
+     */
+    private scheduleReconnect() {
+        const delay = Math.min(
+            RECONNECT_MIN_DELAY_MS * 2 ** this.reconnectAttempts,
+            RECONNECT_MAX_DELAY_MS,
+        );
+        this.reconnectAttempts += 1;
+        this.reconnectTimer = setTimeout(
+            () => {
+                const credentials = this.credentials;
+                this.open(credentials.actor.id, credentials, (err) => {
+                    this.log.debug(
+                        err
+                            ? `irc reconnect failed: ${err}`
+                            : "irc reconnected",
+                    );
+                });
+            },
+            delay * (0.5 + Math.random() / 2),
+        );
     }
 
     /** Open a socket and register with the server. */
     ircConnect(
         credentials: PlatformIrcCredentialsObject,
-        cb: GetClientCallback,
+        cb: IrcConnectCallback,
     ) {
         const nick = ircRegistrationNick(credentials);
         const lineBreakError = ircLineBreakError([
@@ -308,8 +384,10 @@ export class IrcSession {
         // settle the same attempt. Only the first one may call back, and a
         // later close of this socket must not tear down a replacement.
         let settled = false;
+        let attemptTimer: ReturnType<typeof setTimeout> | undefined;
 
         const dropSocket = () => {
+            clearTimeout(attemptTimer);
             this.clientConnecting = false;
             if (this.client === client) {
                 this.client = undefined;
@@ -321,14 +399,26 @@ export class IrcSession {
             }
         };
 
-        const failAttempt = (err: string) => {
+        const failAttempt = (err: string, authFailed = false) => {
             if (settled) {
                 return;
             }
             settled = true;
             dropSocket();
-            cb(err);
+            cb(err, undefined, authFailed);
         };
+
+        this.cancelAttempt = () =>
+            failAttempt("force disconnect active, aborting connect.");
+
+        // A server that accepts the socket but never answers would otherwise
+        // hold up every later attempt until the library's own ping timeout.
+        if (this.reconnecting) {
+            attemptTimer = setTimeout(
+                () => failAttempt("connection timeout to server."),
+                this.options.config().connectTimeoutMs,
+            );
+        }
 
         const onSocketGone = (err: string) => {
             if (!settled) {
@@ -348,6 +438,14 @@ export class IrcSession {
                     "irc socket closed after connect; releasing client",
                 );
                 dropSocket();
+                // A connection that keeps dropping soon after it registers
+                // (killed, or fighting another client for the nick) must not
+                // restart the backoff each time.
+                if (Date.now() - this.connectedAt > RECONNECT_MAX_DELAY_MS) {
+                    this.reconnectAttempts = 0;
+                }
+                this.reconnecting = true;
+                this.scheduleReconnect();
                 this.options.onDisconnected?.();
             }
         };
@@ -372,7 +470,11 @@ export class IrcSession {
                 return;
             }
             if (res.isFail()) {
-                failAttempt(`unable to connect to server: ${res.fail()}`);
+                const reason = res.fail();
+                failAttempt(
+                    `unable to connect to server: ${reason}`,
+                    AUTH_FAILURES.includes(reason),
+                );
                 return;
             }
             const capabilities = res.ok();
@@ -384,6 +486,7 @@ export class IrcSession {
             }
 
             settled = true;
+            clearTimeout(attemptTimer);
             this.log.debug(`connected to ${options.server} capabilities: `, {
                 capabilities,
             });
@@ -394,7 +497,10 @@ export class IrcSession {
     /** Close the socket. Later connects on this session are refused. */
     end(): void {
         this.initialized = false;
+        this.reconnecting = false;
         this.forceDisconnect = true;
+        clearTimeout(this.reconnectTimer);
+        this.cancelAttempt?.();
         if (typeof this.client === "object") {
             if (typeof this.client.end === "function") {
                 this.client.end();

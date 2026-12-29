@@ -957,7 +957,7 @@ disagree about where to connect.
 
 ### Logging
 
-Sockethub uses Winston for logging with separate log levels for console and file output.
+Sockethub has separate log levels for console and file output.
 
 **Log Levels:** `error`, `warn`, `info`, `debug`
 
@@ -1070,6 +1070,9 @@ These are service-usage aggregates, not durable user analytics: reconnecting
 creates a new connection and Sockethub does not attempt to identify one person
 across connections. Actor IDs, socket/session IDs, credentials, message bodies,
 servers, rooms, URLs, user agents, and client IP addresses are not attached.
+Error messages can quote any of these, so errors are reported with their type,
+code, and stack but without the message; the server log has it. Set
+`sendDefaultPii` to `true` to send messages, breadcrumbs, and request details.
 Logs are opt-in and default to `warn` and `error`. Profiling is disabled by
 default; keep its sample rate low in production.
 

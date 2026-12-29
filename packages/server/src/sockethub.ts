@@ -147,13 +147,7 @@ class Sockethub {
         }
         this.status = true;
 
-        const init = await getInitObject().catch((err) => {
-            log.error(err);
-            process.exit(1);
-        });
-        if (!init) {
-            return;
-        }
+        const init = await getInitObject();
 
         this.processManager = new ProcessManager(
             this.parentId,

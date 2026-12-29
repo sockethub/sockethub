@@ -80,6 +80,13 @@ export async function getRedisConnectionCount(): Promise<number> {
     }
 }
 
+/**
+ * Marks a failure reason a worker encrypted. BullMQ writes some reasons
+ * itself, such as the one for a job that stalled too often, and those reach
+ * the queue as plain text.
+ */
+const ENCRYPTED_FAILURE_PREFIX = "encrypted:";
+
 export class JobBase extends EventEmitter {
     protected crypto: Crypto;
     private readonly secret: string;
@@ -121,5 +128,28 @@ export class JobBase extends EventEmitter {
 
     protected encryptActivityStream(msg: ActivityStream): string {
         return this.crypto.encrypt(msg, this.secret);
+    }
+
+    protected encryptResult(result: unknown): string {
+        // JSON has no `undefined`; BullMQ also reports an empty result as null.
+        return this.crypto.encrypt(result ?? null, this.secret);
+    }
+
+    protected decryptResult(result: string): unknown {
+        return this.crypto.decrypt(result, this.secret);
+    }
+
+    protected encryptFailure(reason: string): string {
+        return `${ENCRYPTED_FAILURE_PREFIX}${this.crypto.encrypt(reason, this.secret)}`;
+    }
+
+    protected decryptFailure(reason: string): string {
+        if (!reason?.startsWith(ENCRYPTED_FAILURE_PREFIX)) {
+            return reason;
+        }
+        return this.crypto.decrypt(
+            reason.slice(ENCRYPTED_FAILURE_PREFIX.length),
+            this.secret,
+        ) as string;
     }
 }

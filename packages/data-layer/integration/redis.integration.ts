@@ -249,6 +249,68 @@ describe("JobQueue", () => {
         expect(await resultLeft()).toBe(0);
     });
 
+    it("never stores a result or failure reason in clear text", async () => {
+        const marker = `private-${randomUUID()}`;
+        const bull = (queue as unknown as { queue: Queue }).queue;
+        const client = await bull.client;
+        // Every copy BullMQ keeps: the job hash and the event stream. Read
+        // while the job is finished but nothing has been cleaned up yet.
+        const stored = async () => {
+            const jobs = await bull.getJobs(["completed", "failed"]);
+            return JSON.stringify([
+                await Promise.all(
+                    jobs.map((job) => client.hgetall(bull.toKey(job.id))),
+                ),
+                await client.xrange(bull.keys.events, "-", "+"),
+            ]);
+        };
+        // Hold back the cleanup that normally deletes a delivered result.
+        const internals = queue as unknown as {
+            removeResult: () => Promise<void>;
+        };
+        internals.removeResult = async () => {};
+
+        const outcomes: unknown[] = [];
+        const settled = new Promise<void>((resolve) => {
+            const record = (_job: JobDataDecrypted, outcome: unknown) => {
+                outcomes.push(outcome);
+                if (outcomes.length === 2) resolve();
+            };
+            queue.on("completed", record);
+            queue.on("failed", record);
+        });
+        worker.onJob(async (job) => {
+            if (job.msg.type === "fail") throw new Error(marker);
+            return marker;
+        });
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        await queue.add("socket id", as);
+        await queue.add("socket id", { ...as, type: "fail" });
+        await settled;
+
+        expect(outcomes).toEqual([marker, marker]);
+        const contents = await stored();
+        // The copies are there to be read, and neither shows the marker.
+        expect(contents).toContain("returnvalue");
+        expect(contents).toContain("failedReason");
+        expect(contents).not.toContain(marker);
+    });
+
+    it("passes on a failure reason BullMQ wrote itself", async () => {
+        const reason = "job stalled more than allowable limit";
+        const failed = new Promise<string>((resolve) => {
+            queue.on("failed", (_job, error: string) => resolve(error));
+        });
+        const bull = (queue as unknown as { queue: Queue }).queue;
+        const client = await bull.client;
+        await queue.add("socket id", as);
+        const [job] = await bull.getJobs(["waiting"]);
+        // How BullMQ marks a job for its next worker to fail.
+        await client.hset(bull.toKey(job.id), "defa", reason);
+        worker.onJob(async () => undefined);
+        expect(await failed).toBe(reason);
+    });
+
     it("handles job failures", async () => {
         // Set up promise that resolves when job fails
         const failedPromise = new Promise<void>((resolve) => {
@@ -522,4 +584,18 @@ describe("sweepOrphanedQueues", () => {
         await sweepOrphanedQueues(client, `own${tag}`);
         expect((await client.keys(`${prefix(crashed)}:*`)).length).toBe(2);
     });
+});
+
+describe("redisCheck by servers that start together", () => {
+    it("completes for every server and leaves no keys", async () => {
+        const client = new Redis(REDIS_URL);
+        try {
+            await Promise.all(
+                Array.from({ length: 8 }, () => redisCheck({ url: REDIS_URL })),
+            );
+            expect(await client.keys("bull:connectiontest-*")).toEqual([]);
+        } finally {
+            await client.quit();
+        }
+    }, 10_000);
 });

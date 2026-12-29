@@ -107,8 +107,26 @@ describe("JobWorker", () => {
                 decryptedData.msg += " handled";
                 return decryptedData;
             });
+            cryptoMocks.encrypt.returns("an encrypted result");
             const result = await jobWorker.jobHandler(encryptedJob);
-            expect(result.msg).to.eql("an unencrypted message handled");
+            expect(result).to.eql("an encrypted result");
+            expect(cryptoMocks.encrypt.firstCall.args[0].msg).to.eql(
+                "an unencrypted message handled",
+            );
+        });
+
+        it("encrypts the failure reason and keeps it out of the stack", async () => {
+            cryptoMocks.decrypt.returns({ type: "send" });
+            cryptoMocks.encrypt.returns("ciphertext");
+            jobWorker.onJob(async () => {
+                throw new Error("private detail");
+            });
+            const err = await jobWorker
+                .jobHandler({ data: { title: "a title", msg: "encrypted" } })
+                .catch((e: Error) => e);
+            sinon.assert.calledWith(cryptoMocks.encrypt, "private detail");
+            expect(err.message).to.equal("encrypted:ciphertext");
+            expect(err.stack).not.to.contain("private detail");
         });
     });
 

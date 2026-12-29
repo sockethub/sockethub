@@ -442,7 +442,9 @@ sc.socket.emit('message', {
   client echoes a fingerprint so the server skips re-sending an unchanged registry
 - **Context composition**: `contextFor(platform)` builds canonical `@context` arrays
 - **Outbound queueing**: Messages sent before `ready()` are queued and flushed automatically
-- **Auto-replay**: Credentials and connections restored on reconnect
+- **Auto-replay**: Credentials and connections restored on reconnect. Listen for
+  `replay_error` and `replay_complete` to learn the outcome; see
+  [Replay Results](../packages/client/README.md#replay-results)
 - **ActivityStream handling**: outbound messages are normalized and validated against
   the platform's schema (via `@sockethub/schemas`) before sending; incoming messages
   are normalized before delivery. Validation is skipped automatically where the

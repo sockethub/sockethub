@@ -118,6 +118,7 @@ export const PlatformIrcSchema = {
             published: { type: "string" },
             type: {
                 enum: [
+                    "connect",
                     "update",
                     "send",
                     "join",
@@ -144,6 +145,7 @@ export const PlatformIrcSchema = {
             error: { type: "string" },
             object: {
                 oneOf: [
+                    { $ref: "#/definitions/responses/connect" },
                     { $ref: "#/definitions/responses/message" },
                     { $ref: "#/definitions/responses/me" },
                     { $ref: "#/definitions/responses/presence" },
@@ -186,6 +188,17 @@ export const PlatformIrcSchema = {
                         id: { type: "string", pattern: "^#[^\\s]+@[^\\s@]+$" },
                         type: { enum: ["room"] },
                         name: { type: "string" },
+                    },
+                },
+                // Connection state: `reconnecting`, `failed` or `online`.
+                connect: {
+                    type: "object",
+                    required: ["type"],
+                    additionalProperties: false,
+                    properties: {
+                        type: { enum: ["connect"] },
+                        status: { type: "string" },
+                        condition: { type: "string" },
                     },
                 },
                 message: {

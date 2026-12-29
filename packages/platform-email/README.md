@@ -6,7 +6,8 @@ mailbox database and does not change read flags, move messages, or delete mail.
 
 Requires Node.js >=20.19 and Redis through the Sockethub server.
 
-Supported actions: `connect`, `disconnect`, `fetch`, `watch`, `unwatch`, `send`.
+Supported actions: `connect`, `disconnect`, `fetch`, `list-folders`, `watch`,
+`unwatch`, `send`.
 Each client session has its own worker and IMAP connection, so clients using the
 same account can choose different folders and filters independently. Identical
 passwords or tokens do not share that worker. After the credentials change,
@@ -83,6 +84,23 @@ operator can allow a trusted private mail server with:
 
 The examples app includes an `/email` page for configuring an account, fetching,
 watching, and sending. Credentials are entered at runtime.
+
+## List folders
+
+```javascript
+const { items } = await emit('message', { '@context': context, type: 'list-folders', actor });
+// [{ type: 'folder', path: 'INBOX', delimiter: '/', selectable: true }, ...]
+const folders = items.filter((item) => item.selectable).map((item) => item.path);
+```
+
+The response is a `collection` with one item per folder. `path` is the full folder
+path; pass it unchanged in `folders` for fetch or `folder` for watch. `delimiter`
+is the server's hierarchy separator, or `null` if the server has no hierarchy.
+Folders with `selectable: false` only contain other folders and cannot be fetched
+or watched. If the server uses a personal namespace prefix, only `INBOX` and
+folders under that prefix are listed; fetch and watch cannot open others.
+
+Listing does not read messages, and an active watch keeps running with its cursor.
 
 ## Fetch
 
@@ -257,6 +275,6 @@ unit tests, including on a clean checkout. This runs the repository's shared
 `build:foundations` preparation first; it does not build the whole monorepo.
 Direct `bun test` assumes those dependencies have already been built.
 
-After `bun run build`, run `bun run integration:email` for real IMAP fetch/watch
-and SMTP send against local TLS test servers. That check requires `openssl` and
+After `bun run build`, run `bun run integration:email` for real IMAP folder
+listing, fetch/watch, and SMTP send against local TLS test servers. That check requires `openssl` and
 no external mail account.

@@ -1,7 +1,8 @@
 import { lookup as dnsLookup, type LookupAddress } from "node:dns";
 import { isIP, type LookupFunction } from "node:net";
-import { Agent, buildConnector } from "undici";
+import type { Agent, buildConnector } from "undici";
 import { isBlockedAddress } from "./address.js";
+import { loadUndici } from "./undici.js";
 
 /** Default response-body cap (5 MiB) applied by a guarded dispatcher. */
 export const DEFAULT_MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
@@ -101,7 +102,7 @@ type Connector = ReturnType<typeof buildConnector>;
  */
 export function createGuardedConnector(
     allowPrivateAddresses: boolean,
-    connector: Connector = buildConnector({
+    connector: Connector = loadUndici().buildConnector({
         lookup: createGuardedLookup(allowPrivateAddresses),
     }),
 ): Connector {
@@ -143,6 +144,7 @@ export function createGuardedDispatcher(
         maxResponseBytes = DEFAULT_MAX_RESPONSE_BYTES,
         timeoutMs,
     } = options;
+    const { Agent } = loadUndici();
     return new Agent({
         maxResponseSize: maxResponseBytes,
         connect: createGuardedConnector(allowPrivateAddresses),

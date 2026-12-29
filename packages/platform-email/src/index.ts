@@ -6,7 +6,7 @@ import type {
     PlatformCallback,
     PlatformSession,
 } from "@sockethub/schemas";
-import { buildCanonicalContext } from "@sockethub/schemas";
+import { buildCanonicalContext } from "@sockethub/schemas/context";
 import {
     ImapFlow,
     type ImapFlowOptions,
@@ -14,12 +14,12 @@ import {
     type MessageStructureObject,
     type SearchObject,
 } from "imapflow";
-import { simpleParser } from "mailparser";
-import { createTransport, type Transporter } from "nodemailer";
+import type { Transporter } from "nodemailer";
 import type SMTPTransport from "nodemailer/lib/smtp-transport/index.js";
 import {
     bodyParts,
     MAX_CHUNK_BYTES,
+    parseMail,
     readBody,
     transferEstimate,
 } from "./body.js";
@@ -49,6 +49,9 @@ export type {
 const CONTEXT = buildCanonicalContext(PlatformEmailSchema.contextUrl);
 const MAX_BATCH_BYTES = 512 * 1024;
 const SCAN_WINDOW = 500;
+// Many servers announce new mail only during IDLE, so imapflow's 15 s default
+// delays it that long. Not 0, or IDLE would start between consecutive commands.
+const AUTO_IDLE_DELAY_MS = 500;
 
 function publishedAt(date: unknown): string | undefined {
     if (!(date instanceof Date) || Number.isNaN(date.getTime()))
@@ -66,7 +69,9 @@ interface Dependencies {
     imap(options: ImapFlowOptions): ImapFlow;
     smtp(
         options: SMTPTransport.Options,
-    ): Transporter<SMTPTransport.SentMessageInfo>;
+    ):
+        | Transporter<SMTPTransport.SentMessageInfo>
+        | Promise<Transporter<SMTPTransport.SentMessageInfo>>;
 }
 
 export function matchesAddresses(
@@ -141,7 +146,10 @@ export default class Email implements PersistentPlatformInterface {
         session: PlatformSession,
         private readonly dependencies: Dependencies = {
             imap: (options) => new ImapFlow(options),
-            smtp: (options) => createTransport(options),
+            smtp: async (options) => {
+                const { createTransport } = await import("nodemailer");
+                return createTransport(options);
+            },
         },
     ) {
         this.log = session.log;
@@ -235,6 +243,7 @@ export default class Email implements PersistentPlatformInterface {
                 maxLiteralSize: MAX_CHUNK_BYTES + 1,
                 maxResponseSize: MAX_CHUNK_BYTES * 2,
                 maxIdleTime: 5 * 60_000,
+                autoIdleDelay: AUTO_IDLE_DELAY_MS,
                 connectionTimeout: this.config.connectTimeoutMs,
                 greetingTimeout: this.config.connectTimeoutMs,
                 socketTimeout: 10 * 60_000,
@@ -328,6 +337,37 @@ export default class Email implements PersistentPlatformInterface {
                 items,
                 cursors,
                 hasMore,
+            };
+        });
+    }
+    "list-folders"(job: ActivityStream, done: PlatformCallback): void {
+        this.run("list-folders", done, async () => {
+            // LIST leaves the selected mailbox alone, so a watch needs no restoring.
+            const folders = await this.imap().list();
+            const items = folders.map(
+                ({ path, pathAsListed, delimiter, flags }) => ({
+                    type: "folder",
+                    // imapflow strips a leading delimiter here, but not when opening a folder.
+                    path:
+                        delimiter && pathAsListed.startsWith(delimiter)
+                            ? delimiter + path
+                            : path,
+                    // NIL when the server has no folder hierarchy.
+                    delimiter: delimiter || null,
+                    // Attributes are case-insensitive; some servers send \NoSelect.
+                    selectable: ![...flags].some((flag) =>
+                        /^\\(noselect|nonexistent)$/i.test(flag),
+                    ),
+                }),
+            );
+            return {
+                "@context": CONTEXT,
+                id: job.id,
+                type: "collection",
+                actor: job.actor,
+                summary: "Email folders",
+                totalItems: items.length,
+                items,
             };
         });
     }
@@ -443,7 +483,7 @@ export default class Email implements PersistentPlatformInterface {
                 continue;
             }
             const parsed = metadata.headers
-                ? await simpleParser(metadata.headers)
+                ? await parseMail(metadata.headers)
                 : undefined;
             const references = parsed?.references;
             const envelope = metadata.envelope;
@@ -622,7 +662,7 @@ export default class Email implements PersistentPlatformInterface {
             const secure =
                 server.secure === true ||
                 (server.secure === undefined && server.port === 465);
-            const transport = this.dependencies.smtp({
+            const transport = await this.dependencies.smtp({
                 host,
                 port: server.port ?? (secure ? 465 : 587),
                 secure,

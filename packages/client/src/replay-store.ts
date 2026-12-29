@@ -8,6 +8,8 @@ export interface EventMapping {
     join: Map<string, ActivityStream>;
 }
 
+export type ReplayKind = keyof EventMapping;
+
 /**
  * True for the `{ error }` object the server acks a failed job with.
  */
@@ -18,6 +20,26 @@ export function isErrorResult(value: unknown): boolean {
         "error" in value &&
         Boolean((value as { error?: unknown }).error)
     );
+}
+
+/**
+ * The failure an acknowledgement reports, or undefined when it succeeded.
+ *
+ * Socket.IO delivers the ack as `(result)`, or as `(err, result)` when the
+ * socket was created with `ackTimeout`. A timeout or a dropped socket arrives
+ * as an Error in the first slot; the server reports a failed request as
+ * `{ error }` in whichever slot carries the result.
+ */
+export function ackError(args: unknown[]): string | undefined {
+    for (const arg of args) {
+        if (arg instanceof Error) {
+            return arg.message || "unknown error";
+        }
+        if (isErrorResult(arg)) {
+            return String((arg as { error: unknown }).error);
+        }
+    }
+    return undefined;
 }
 
 /**
@@ -67,17 +89,30 @@ function getKey(content: ActivityStream) {
     return `${platform}:${actor}-${target}`;
 }
 
+/** The platform and actor an activity belongs to, without requiring initialization. */
+export function accountOf(content: ActivityStream): {
+    platform: string;
+    actorId: string;
+} {
+    const activity = normalizeActivityStream(content);
+    return {
+        platform:
+            resolvePlatformId(activity) ??
+            platformIdFromContext(activity["@context"]) ??
+            "",
+        actorId: activity.actor?.id ?? "",
+    };
+}
+
 /** Match normalized or queued account credentials without requiring initialization. */
 export function matchesAccount(
     content: unknown,
     scope: { platform: string; actorId: string },
 ): boolean {
     if (!content || typeof content !== "object") return false;
-    const activity = normalizeActivityStream(content as ActivityStream);
+    const account = accountOf(content as ActivityStream);
     return (
-        activity.actor?.id === scope.actorId &&
-        (resolvePlatformId(activity) ??
-            platformIdFromContext(activity["@context"])) === scope.platform
+        account.actorId === scope.actorId && account.platform === scope.platform
     );
 }
 

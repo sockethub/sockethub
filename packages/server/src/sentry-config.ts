@@ -13,7 +13,6 @@
 
 import { createLogger } from "@sockethub/logger";
 import { errorMessage } from "@sockethub/util/error";
-import config from "./config.js";
 
 export type SentryConfig = {
     dsn: string;
@@ -66,12 +65,36 @@ export function mergeForwardedSentryConfig(
 }
 
 /**
- * The Sentry settings this process should use: its own configuration in the
- * server process, overlaid with the parent's resolved block in a platform
- * worker. On malformed forwarded input, log and keep the local settings.
+ * What a platform worker starts from: Sentry off. The parent sends either its
+ * whole resolved block or, when it has no DSN, nothing.
  */
-export function resolveSentryConfig(): SentryConfig {
-    const base = config.get("sentry") as SentryConfig;
+const WORKER_BASE: SentryConfig = {
+    dsn: "",
+    environment: "production",
+    release: "",
+    enableLogs: false,
+    logLevels: ["warn", "error"],
+    enableMetrics: true,
+    tracesSampleRate: 0.1,
+    profileSessionSampleRate: 0,
+    sendDefaultPii: false,
+};
+
+/**
+ * The Sentry settings this process should use: its own configuration in the
+ * server process, the parent's resolved block in a platform worker. On
+ * malformed forwarded input, log and keep the local settings.
+ *
+ * The config module is imported only in the server process. It loads the
+ * config schema and its validators, which a worker has no other use for.
+ */
+export async function resolveSentryConfig(): Promise<SentryConfig> {
+    const base =
+        process.env.SOCKETHUB_PLATFORM_CHILD === "1"
+            ? WORKER_BASE
+            : ((await import("./config.js")).default.get(
+                  "sentry",
+              ) as SentryConfig);
     try {
         return mergeForwardedSentryConfig(base, process.env[SENTRY_CONFIG_ENV]);
     } catch (err) {

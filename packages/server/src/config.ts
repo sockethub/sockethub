@@ -4,7 +4,6 @@ import { validateSockethubConfig } from "@sockethub/schemas";
 import type convict from "convict";
 
 import { buildSchema, EMPTY_ENV_IS_UNSET_VARS } from "./config-schema.js";
-import { createWinstonLogger, type Logger } from "./logger-core.js";
 
 const defaultConfig = "sockethub.config.json";
 
@@ -80,15 +79,9 @@ function applyScheduledDeliverySecretEnv(
 }
 
 export class Config {
-    private log: Logger;
     private conf: convict.Config<Record<string, unknown>>;
 
     constructor() {
-        this.log = createWinstonLogger("sockethub:server:bootstrap:config", {
-            level: "info",
-        });
-        this.log.debug("initializing config");
-
         // Treat empty-string env vars as unset (historical `||` semantics).
         for (const name of EMPTY_ENV_IS_UNSET_VARS) {
             if (process.env[name] === "") {
@@ -101,7 +94,6 @@ export class Config {
         const { file, explicit } = resolveConfigFile();
         if (file && fs.existsSync(file)) {
             const resolved = path.resolve(file);
-            this.log.debug(`reading config file at ${resolved}`);
             this.conf.loadFile(resolved);
         } else if (explicit) {
             throw new Error(`Config file not found: ${path.resolve(file)}`);

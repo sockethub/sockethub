@@ -1,6 +1,32 @@
-import winston from "winston";
+import { createWriteStream, mkdirSync, type WriteStream } from "node:fs";
+import { EOL } from "node:os";
+import { dirname } from "node:path";
+import { configure } from "safe-stable-stringify";
 
-export type Logger = winston.Logger;
+/** Symbol keys of the winston/logform record format, which this follows. */
+const LEVEL = Symbol.for("level");
+const MESSAGE = Symbol.for("message");
+
+export interface LogMethod {
+    (message: string, ...meta: Array<unknown>): Logger;
+    (message: unknown): Logger;
+}
+
+export interface LogTransport {
+    level?: string;
+    format?: { transform(info: LogInfo): LogInfo; options?: unknown };
+}
+
+export interface Logger {
+    error: LogMethod;
+    warn: LogMethod;
+    info: LogMethod;
+    debug: LogMethod;
+    readonly defaultMeta: { namespace: string };
+    readonly transports: ReadonlyArray<LogTransport>;
+}
+
+type LogInfo = Record<PropertyKey, unknown>;
 
 export interface LoggerOptions {
     level?: string;
@@ -22,22 +48,174 @@ let hasLoggedInit = false;
 
 // Process-wide logger context (set once at process startup)
 let loggerContext = "";
-let loggerNamespaceStore = new WeakMap<Logger, string>();
 let globalLogSink: LogSink | null = null;
 
-class SinkTransport extends winston.Transport {
-    log(
-        info: { level?: unknown; message?: unknown; namespace?: unknown },
-        callback: () => void,
-    ): void {
-        setImmediate(() => this.emit("logged", info));
+/**
+ * Priorities of the npm log levels. Sockethub logs at four of them; the others
+ * stay valid as a threshold (`LOG_LEVEL=verbose`). A threshold that is not in
+ * this list matches nothing.
+ */
+const LEVELS: Record<string, number> = {
+    error: 0,
+    warn: 1,
+    info: 2,
+    http: 3,
+    verbose: 4,
+    debug: 5,
+    silly: 6,
+};
+
+/** ANSI foreground colors, applied whether or not stdout is a terminal. */
+const COLORS: Record<string, number> = {
+    error: 31,
+    warn: 33,
+    info: 32,
+    debug: 34,
+};
+
+/** Messages with printf tokens do not have their metadata merged. */
+const PRINTF_TOKENS = /%[scdjifoO%]/g;
+
+interface Transport extends LogTransport {
+    write(info: LogInfo): void;
+}
+
+function isEnabled(threshold: string | undefined, level: string): boolean {
+    return LEVELS[threshold || "debug"] >= LEVELS[level];
+}
+
+const pad = (value: number): string => String(value).padStart(2, "0");
+
+/** Local time as `YYYY-MM-DD HH:mm:ss`. */
+function consoleTimestamp(): string {
+    const now = new Date();
+    return (
+        `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ` +
+        `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`
+    );
+}
+
+function formatForConsole(info: LogInfo, timestamps: boolean): LogInfo {
+    const level = `\u001b[${COLORS[info[LEVEL] as string]}m${info.level}\u001b[39m`;
+    const { level: _level, message, namespace, ...meta } = info;
+    let prefix = "";
+    if (timestamps) {
+        delete meta.timestamp;
+        prefix = `${consoleTimestamp()} `;
+    }
+    const ns = namespace ? `${namespace} ` : "";
+    const metaStr =
+        Object.keys(meta).length > 0 ? ` ${safeStringify(meta)}` : "";
+    info[MESSAGE] = `${prefix}${level}: ${ns}${message}${metaStr}`;
+    return info;
+}
+
+function createConsoleTransport(level: string | undefined): Transport {
+    const timestamps = process.env.NODE_ENV !== "production";
+    const format = {
+        transform: (info: LogInfo) => formatForConsole(info, timestamps),
+    };
+    return {
+        level,
+        format,
+        write(info) {
+            const line = format.transform(info)[MESSAGE] as string;
+            // The stream behind `console.log`, without its formatting.
+            const { _stdout } = console as unknown as {
+                _stdout?: NodeJS.WritableStream;
+            };
+            if (_stdout) {
+                _stdout.write(`${line}${EOL}`);
+            } else {
+                console.log(line);
+            }
+        },
+    };
+}
+
+const stringifyRecord = configure({});
+const bigintToString = (_key: string, value: unknown): unknown =>
+    typeof value === "bigint" ? value.toString() : value;
+
+/** One append stream per log file, shared by every logger that writes to it. */
+const fileStreams = new Map<string, WriteStream>();
+
+function openLogFile(file: string): WriteStream {
+    let stream = fileStreams.get(file);
+    if (!stream) {
+        mkdirSync(dirname(file), { recursive: true });
+        stream = createWriteStream(file, { flags: "a" });
+        // A log file that cannot be written must not take the process down.
+        // The stream closes itself on an error, so this reports once.
+        stream.on("error", (err) => {
+            process.stderr.write(
+                `cannot write log file ${file}: ${err.message}${EOL}`,
+            );
+        });
+        fileStreams.set(file, stream);
+    }
+    return stream;
+}
+
+function createFileTransport(
+    level: string | undefined,
+    file: string,
+): Transport {
+    const stream = openLogFile(file);
+    return {
+        level,
+        write(info) {
+            info.timestamp ||= new Date().toISOString();
+            stream.write(`${stringifyRecord(info, bigintToString)}${EOL}`);
+        },
+    };
+}
+
+const sinkTransport: Transport = {
+    write(info) {
         globalLogSink?.({
             level: String(info.level ?? "info"),
             message: String(info.message ?? ""),
             namespace: String(info.namespace ?? ""),
         });
-        callback();
+    },
+};
+
+/** Build the record for one log call, merging object metadata into it. */
+function buildInfo(
+    defaultMeta: Logger["defaultMeta"],
+    level: string,
+    args: Array<unknown>,
+): LogInfo {
+    if (args.length === 1) {
+        const [first] = args;
+        const { message } = (first ?? {}) as { message?: unknown };
+        return Object.assign(
+            {},
+            message ? first : undefined,
+            { message: message || first, level, [LEVEL]: level },
+            defaultMeta,
+        );
     }
+    const [message = "", meta] = args;
+    const hasTokens =
+        typeof message === "string" && message.match(PRINTF_TOKENS);
+    if (typeof meta !== "object" || meta === null || hasTokens) {
+        return { ...defaultMeta, level, message, [LEVEL]: level };
+    }
+    const info: LogInfo = {
+        ...defaultMeta,
+        ...meta,
+        level,
+        message,
+        [LEVEL]: level,
+    };
+    // Error properties are not enumerable, so the spread above skips them.
+    const error = meta as Partial<Error>;
+    if (error.message) info.message = `${message} ${error.message}`;
+    if (error.stack) info.stack = error.stack;
+    if (error.cause) info.cause = error.cause;
+    return info;
 }
 
 /** Attach or remove a process-wide structured-log sink. */
@@ -176,7 +354,7 @@ export function resetLoggerContext(): void {
 }
 
 /**
- * Creates a Winston logger instance with console and optional file transports.
+ * Creates a logger that writes to the console and, optionally, to a file.
  *
  * Configuration priority (highest to lowest):
  * 1. Explicit options parameter
@@ -190,7 +368,7 @@ export function resetLoggerContext(): void {
  *
  * @param namespace - Logger namespace (e.g., "sockethub:data-layer:queue:...")
  * @param options - Optional logger configuration overrides
- * @returns Winston logger instance
+ * @returns Logger instance
  *
  * @example
  * ```typescript
@@ -230,68 +408,36 @@ export function createLogger(
                   : (process.env.LOG_FILE ?? ""),
     };
 
-    const isProduction = process.env.NODE_ENV === "production";
-
-    const consoleFormat = isProduction
-        ? winston.format.combine(
-              winston.format.colorize(),
-              winston.format.printf(
-                  ({ level, message, namespace, ...meta }) => {
-                      const ns = namespace ? `${namespace} ` : "";
-                      const metaStr =
-                          Object.keys(meta).length > 0
-                              ? ` ${safeStringify(meta)}`
-                              : "";
-                      return `${level}: ${ns}${message}${metaStr}`;
-                  },
-              ),
-          )
-        : winston.format.combine(
-              winston.format.timestamp({ format: "YYYY-MM-DD HH:mm:ss" }),
-              winston.format.colorize(),
-              winston.format.printf(
-                  ({ level, message, timestamp, namespace, ...meta }) => {
-                      const ns = namespace ? `${namespace} ` : "";
-                      const metaStr =
-                          Object.keys(meta).length > 0
-                              ? ` ${safeStringify(meta)}`
-                              : "";
-                      return `${timestamp} ${level}: ${ns}${message}${metaStr}`;
-                  },
-              ),
-          );
-
-    const transports: winston.transport[] = [
-        new winston.transports.Console({
-            level: cfg.level,
-            format: consoleFormat,
-        }),
-    ];
-
+    const transports: Array<Transport> = [createConsoleTransport(cfg.level)];
     if (cfg.file) {
-        transports.push(
-            new winston.transports.File({
-                level: cfg.fileLevel,
-                filename: cfg.file,
-                format: winston.format.combine(
-                    winston.format.timestamp(),
-                    winston.format.json(),
-                ),
-            }),
-        );
+        transports.push(createFileTransport(cfg.fileLevel, cfg.file));
     }
+    // Always attached, so a sink installed later also receives records from
+    // loggers created during bootstrap. It reads globalLogSink at write time.
+    transports.push(sinkTransport);
 
-    const logger = winston.createLogger({
-        level: "debug", // Set to lowest level, let transports filter
-        defaultMeta: { namespace: fullNamespace },
+    const defaultMeta = { namespace: fullNamespace };
+    const write =
+        (level: string): LogMethod =>
+        (...args: Array<unknown>) => {
+            let info: LogInfo | undefined;
+            for (const transport of transports) {
+                if (isEnabled(transport.level, level)) {
+                    info ??= buildInfo(defaultMeta, level, args);
+                    // A copy, because formatting changes the record.
+                    transport.write({ ...info });
+                }
+            }
+            return logger;
+        };
+    const logger: Logger = {
+        error: write("error"),
+        warn: write("warn"),
+        info: write("info"),
+        debug: write("debug"),
+        defaultMeta,
         transports,
-    });
-    // Always attach the lightweight transport so a sink installed later also
-    // receives records from loggers created during bootstrap. The transport
-    // reads globalLogSink at write time, so replacement and clearing do not
-    // retain stale callbacks or require keeping strong references to loggers.
-    logger.add(new SinkTransport());
-    loggerNamespaceStore.set(logger, fullNamespace);
+    };
     return logger;
 }
 
@@ -315,11 +461,7 @@ export function createLogger(
  * ```
  */
 export function getLoggerNamespace(logger: Logger): string {
-    return (
-        loggerNamespaceStore.get(logger) ??
-        (logger.defaultMeta as { namespace?: string })?.namespace ??
-        ""
-    );
+    return logger.defaultMeta?.namespace ?? "";
 }
 
 /**
@@ -330,6 +472,9 @@ export function resetLoggerForTesting(): void {
     globalConfig = null;
     hasLoggedInit = false;
     loggerContext = "";
-    loggerNamespaceStore = new WeakMap<Logger, string>();
     globalLogSink = null;
+    for (const stream of fileStreams.values()) {
+        stream.end();
+    }
+    fileStreams.clear();
 }

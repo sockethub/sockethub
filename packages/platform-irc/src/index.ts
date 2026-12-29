@@ -28,6 +28,7 @@ import type {
     PlatformSession,
     PlatformUpdateActor,
 } from "@sockethub/schemas";
+import { buildCanonicalContext } from "@sockethub/schemas/context";
 import { IrcActions } from "./irc-actions.js";
 import { IrcIncoming } from "./irc-incoming.js";
 import { IrcJobTracker } from "./irc-job-tracker.js";
@@ -84,7 +85,23 @@ export class IRC implements PersistentPlatformInterface {
                 this.incoming.attach(client, server),
             onDisconnected: () => {
                 this.jobs.failAll("IRC connection closed");
-                this.actions.channels.clear();
+                this.actions.connectionLost();
+                this.sendStatus(
+                    { status: "reconnecting", condition: "network" },
+                    "Connection lost. Attempting automatic reconnection...",
+                );
+            },
+            onReconnected: () =>
+                this.actions.rejoin(
+                    (channel, err) => this.sendRejoinRefused(channel, err),
+                    () => this.sendStatus({ status: "online" }),
+                ),
+            onReconnectFailed: (err) => {
+                this.actions.forgetLostChannels();
+                this.sendStatus(
+                    { status: "failed", condition: "not-authorized" },
+                    `Connection failed: ${err}. Manual reconnection required.`,
+                );
             },
         });
         this.actions = new IrcActions({
@@ -118,9 +135,45 @@ export class IRC implements PersistentPlatformInterface {
     /**
      * Returns whether the platform is ready to handle jobs.
      * For IRC, this means we have successfully connected to the server.
+     * Remains true while a dropped connection is being replaced.
      */
     isInitialized(): boolean {
-        return this.session.initialized;
+        return this.session.initialized || this.session.reconnecting;
+    }
+
+    /** Tell every session on this connection that its state changed. */
+    private sendStatus(
+        state: { status: string; condition?: string },
+        error?: string,
+    ) {
+        const person = {
+            id: this.session.credentials.actor.id,
+            type: "person" as const,
+        };
+        this.sendToClient({
+            "@context": buildCanonicalContext(this.schema.contextUrl),
+            type: "connect",
+            actor: person,
+            target: person,
+            ...(error && { error }),
+            object: { type: "connect", ...state },
+        });
+    }
+
+    /** The server refused a channel this connection was in before it dropped. */
+    private sendRejoinRefused(channel: string, error: string) {
+        const { actor, object } = this.session.credentials;
+        this.sendToClient({
+            "@context": buildCanonicalContext(this.schema.contextUrl),
+            type: "join",
+            actor: { id: actor.id, type: "person" },
+            target: {
+                id: `${channel}@${object.server}`,
+                type: "room",
+                name: channel,
+            },
+            error,
+        });
     }
 
     /**

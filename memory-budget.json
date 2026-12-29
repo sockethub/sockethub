@@ -1,0 +1,17 @@
+{
+  "main": 38,
+  "article": 23,
+  "caldav": 24,
+  "carddav": 23,
+  "dummy": 17,
+  "email": 19,
+  "feeds": 23,
+  "instagram": 17,
+  "irc": 15,
+  "media": 23,
+  "messenger": 17,
+  "metadata": 28,
+  "webpush": 23,
+  "whatsapp": 17,
+  "xmpp": 15
+}

@@ -1,5 +1,6 @@
-import { type Agent, fetch as undiciFetch } from "undici";
+import type { Agent } from "undici";
 import { createGuardedDispatcher } from "./dispatcher.js";
+import { loadUndici } from "./undici.js";
 import { assertHttpUrl, redactUrl } from "./url.js";
 
 export interface SafeFetchOptions {
@@ -59,7 +60,7 @@ export async function safeFetch(
     // `fetch` backed by a different undici major (e.g. Node 26 ships undici 8)
     // yields responses with empty headers. Keeping request and dispatcher in
     // the same undici build avoids that mismatch on every Node release.
-    const res = (await undiciFetch(url, init)) as unknown as Response;
+    const res = (await loadUndici().fetch(url, init)) as unknown as Response;
     if (!res.ok) {
         // Drain the unused body so the keep-alive connection is returned to the
         // pool instead of leaking until GC.
