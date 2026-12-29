@@ -65,9 +65,9 @@ it.
 
 A server that limits how fast a client may send still sets the pace of a long
 run of messages. Set `packageConfig["@sockethub/platform-irc"].concurrency` to
-`1` to send each message only after the last was accepted. A higher value suits
-only servers that do not limit clients: others close the connection when too
-many lines wait.
+`1` to start each message only after the last one succeeded or failed. A higher
+value lets more lines wait on the server. Servers that limit clients close the
+connection when too many wait, and how many that is differs between servers.
 
 If the connection or the platform process is lost, every message still waiting
 fails, though the server may have received up to `concurrency` of them. Do not
