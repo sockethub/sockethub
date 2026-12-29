@@ -1423,6 +1423,16 @@ describe("SockethubClient", () => {
             );
         });
 
+        it("stops replaying connect when the disconnect names a target", () => {
+            disconnected({ target: { ...alice } });
+
+            const stored = [...sc.replayStore.events.connect.values()];
+            expect(stored).to.have.length(1);
+            expect(stored[0]["@context"]).to.deep.equal(
+                sc.contextFor("dummy"),
+            );
+        });
+
         it("delivers the disconnect to the application", () => {
             const received = sandbox.spy();
             sc.socket.on("message", received);

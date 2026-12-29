@@ -204,6 +204,22 @@ describe(`IRC Nick Clash Integration Tests at ${config.sockethub.url}`, () => {
             expect(
                 toB.filter((msg) => msg.type === "disconnect"),
             ).to.deep.equal([]);
+
+            // The server sends a result to the other sessions right after
+            // it answers the sender. A's echo is answered after that on the
+            // same socket, so a message meant for A would be here by now.
+            const echo = await emitWithAck(
+                clientA.socket,
+                "message",
+                {
+                    type: "echo",
+                    actor: { id: "nickclash@dummy", type: "person" },
+                    "@context": ctx("dummy"),
+                    object: { type: "message", content: "checkpoint" },
+                },
+                { label: "dummy echo" },
+            );
+            expect(echo?.error).to.equal(undefined);
             expect(toA).to.deep.equal([]);
 
             clientA.socket.off("message", logA);

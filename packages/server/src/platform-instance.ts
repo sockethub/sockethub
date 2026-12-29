@@ -535,6 +535,12 @@ export default class PlatformInstance {
         return handler;
     }
 
+    /** True while a caller still waits for the result of a job. */
+    public hasPendingJobs(): boolean {
+        this.pruneExpiredJobHandlers();
+        return this.completedJobHandlers.size > 0;
+    }
+
     private pruneExpiredJobHandlers() {
         const cutoff = Date.now() - JOB_HANDLER_TTL_MS;
         for (const [title, registeredAt] of this

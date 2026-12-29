@@ -613,10 +613,12 @@ bare JID and returns normalized capabilities:
 }
 ```
 
-Sessions that submitted the same credentials share one XMPP connection. A
-`disconnect` ends it for the session that sent it: that session receives no
-more messages, and the connection closes once the last session has
-disconnected. A session that sends `connect` uses the connection again.
+Sessions share one XMPP connection when they use the same actor and submitted
+identical credentials that carry a password or token. A `disconnect` ends it
+for the session that sent it: that session receives no more messages, and the
+connection closes once the last session has disconnected. A session uses the
+connection again as soon as it sends another activity for that actor, such as
+`connect`.
 
 To close the connection for every session, set `allSessions`:
 

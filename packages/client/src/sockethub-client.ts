@@ -1121,7 +1121,7 @@ export default class SockethubClient {
             !isErrorResult(incoming) &&
             hasActorId(incoming)
         ) {
-            this.replayStore.recordMessage(incoming);
+            this.replayStore.forgetConnect(accountOf(incoming));
         }
     }
 

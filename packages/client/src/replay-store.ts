@@ -163,6 +163,17 @@ export class ReplayStore {
     }
 
     /**
+     * Drops every stored `connect` for an account. The server keeps one
+     * connection per account, so a `target` on the disconnect that ended it
+     * does not narrow which `connect` to forget.
+     */
+    forgetConnect(scope: { platform: string; actorId: string }): void {
+        for (const [key, entry] of this.events.connect) {
+            if (matchesAccount(entry, scope)) this.events.connect.delete(key);
+        }
+    }
+
+    /**
      * Re-keys every stored entry for the rename's `actor` on its platform to
      * its `target`. The credential object itself is left as the application
      * sent it: the server keys the live connection on a fingerprint of that
