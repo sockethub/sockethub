@@ -823,10 +823,13 @@ describe("PlatformInstance", () => {
                     expect(platformInstances.has(pi.id)).toBe(false);
                 });
 
-                it("kills a process that does not exit", async () => {
+                it("kills a process that does not exit, even if its queue cannot be paused", async () => {
+                    const logged = sandbox.spy(pi.log, "error");
+                    pi.queue.pause.rejects(new Error("redis is gone"));
                     const handled = pi.handleProcessMessage(["error", "boom"]);
                     await clock.tickAsync(2500);
                     await handled;
+                    sandbox.assert.calledWithMatch(logged, "redis is gone");
                     sandbox.assert.calledOnce(pi.process.kill);
                 });
             });

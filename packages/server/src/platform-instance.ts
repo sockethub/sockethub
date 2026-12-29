@@ -387,7 +387,11 @@ export default class PlatformInstance {
     private async waitForCrashReport(): Promise<void> {
         const { process } = this;
         if (process.exitCode !== null || process.signalCode !== null) return;
-        this.queue.pause().catch(() => undefined);
+        this.queue.pause().catch((err) => {
+            this.log.error(
+                `failed to pause the queue of crashed platform ${this.name}: ${errorMessage(err)}`,
+            );
+        });
         await new Promise<void>((resolve) => {
             const timer = setTimeout(resolve, CRASH_REPORT_TIMEOUT_MS);
             process.once("exit", () => {
