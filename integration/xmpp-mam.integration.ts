@@ -21,11 +21,12 @@ const host = process.env.XMPP_HOST || "localhost";
 const port = Number(process.env.XMPP_PORT || 5222);
 const password = process.env.XMPP_PASS || randomUUID();
 const accounts: string[] = [];
-const platforms: XMPP[] = [];
+const platforms: { xp: XMPP; client: Client | undefined }[] = [];
 
 // Only the integration harness needs access to these xmpp.js controls.
 type Client = XmppClientInstance & {
     socket: { socket: { destroy(): void } };
+    reconnect: { stop(): void };
     disconnect(): Promise<void>;
     streamManagement: {
         enabled: boolean;
@@ -63,17 +64,19 @@ function prosodyctl(command: "register" | "unregister", user: string) {
 
 function account() {
     const user = `mam-${randomUUID()}`;
-    prosodyctl("register", user);
+    // The command can time out after Prosody has created the account.
     accounts.push(user);
+    prosodyctl("register", user);
     return user;
 }
 
 afterEach(async () => {
     const closed = await Promise.allSettled(
-        platforms.splice(0).map(async (xp) => {
+        platforms.splice(0).map(async ({ xp, client }) => {
             // cleanup() starts stop() without waiting for the stream to close.
             try {
-                await xp.__client?.stop();
+                client?.reconnect.stop();
+                await client?.stop();
             } finally {
                 xp.__client = undefined;
                 xp.cleanup(() => {});
@@ -127,10 +130,9 @@ async function connect(user = process.env.XMPP_USER || account()) {
         sendToClient: (msg) => received.push(msg),
         updateActor: async () => {},
     });
-    platforms.push(xp);
     xp.config.allowPrivateAddresses = true;
     const base = { "@context": [] as string[], actor };
-    await call((done) =>
+    const connecting = call((done) =>
         xp.connect(
             { ...base, type: "connect" },
             {
@@ -148,7 +150,11 @@ async function connect(user = process.env.XMPP_USER || account()) {
             done,
         ),
     );
-    const client = xp.__client as Client;
+    // connect() creates the client synchronously but clears it if start() rejects.
+    const client = xp.__client as Client | undefined;
+    platforms.push({ xp, client });
+    await connecting;
+    if (!client) throw new Error("XMPP connected without a client");
     const sm = client.streamManagement;
     // xmpp.js reports online at bind time, before <enabled/> arrives.
     const negotiated = () =>
