@@ -625,6 +625,24 @@ describe("IrcToActivityStreams", () => {
         ]);
     });
 
+    it("treats no name as a channel when CHANTYPES is empty", () => {
+        irc2as.input(":irc.example.net 005 alice CHANTYPES= :are supported");
+        expect(irc2as.isChannelName("#room")).toEqual(false);
+        expect(irc2as.isChannelName("&room")).toEqual(false);
+    });
+
+    it("does not read a user mode as a + channel", () => {
+        const streams = [];
+        irc2as.events.on("incoming", (stream) => streams.push(stream));
+        irc2as.input(
+            ":irc.example.net 005 alice CHANTYPES=+# :are supported",
+        );
+        irc2as.input(":alice MODE alice +s +c");
+        expect(streams).toEqual([]);
+        irc2as.input(":bob!user@example.test MODE +room +o alice");
+        expect(streams[0].object.object.id).toEqual("+room@localhost");
+    });
+
     it("keeps a positional JOIN channel when the realname is trailing", (done) => {
         irc2as.events.on("incoming", (stream) => {
             expect(stream.target).toEqual({

@@ -183,7 +183,12 @@ export interface IrcSessionOptions {
     /** Read on each connect; Sockethub replaces the platform config. */
     config: () => PersistentPlatformConfig;
     /** A new client is connected and should start receiving IRC lines. */
-    onConnected: (client: IrcSocketInstance, server: string) => void;
+    onConnected: (
+        client: IrcSocketInstance,
+        server: string,
+        /** RPL_ISUPPORT lines that arrived before this call. */
+        isupport: string[],
+    ) => void;
     /**
      * The live socket dropped after registration. Channel membership and
      * commands waiting on that socket are no longer valid. The session is
@@ -219,6 +224,8 @@ export class IrcSession {
     private connectedAt = 0;
     /** Abandon the latest connection attempt. No-op once it has settled. */
     private cancelAttempt?: () => void;
+    /** RPL_ISUPPORT lines from the latest connection attempt. */
+    private isupport: string[] = [];
     /** Callers waiting for the connection attempt in progress. */
     private readonly waiting: Array<GetClientCallback> = [];
     private readonly log: Logger;
@@ -304,7 +311,11 @@ export class IrcSession {
                 this.handledActors.add(key);
                 this.client = client;
                 this.credentials = credentials;
-                this.options.onConnected(client, credentials.object.server);
+                this.options.onConnected(
+                    client,
+                    credentials.object.server,
+                    this.isupport.splice(0),
+                );
                 this.initialized = true;
                 this.reconnecting = false;
                 this.connectedAt = Date.now();
@@ -463,6 +474,16 @@ export class IrcSession {
         client.once("timeout", () => {
             this.log.debug("timeout occurred, force-disconnect");
             onSocketGone("connection timeout to server.");
+        });
+
+        // Servers send 005 right after 001, usually in one chunk, so its lines
+        // are gone by the time the promise below settles.
+        const isupport: string[] = [];
+        this.isupport = isupport;
+        client.on("data", (line: string) => {
+            if (!settled && line.split(" ", 2)[1] === "005") {
+                isupport.push(line);
+            }
         });
 
         client.connect().then((res: IrcSocketConnectResponse) => {

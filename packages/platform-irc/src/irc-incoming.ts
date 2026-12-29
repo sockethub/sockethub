@@ -72,12 +72,18 @@ export class IrcIncoming {
             : isIrcChannelName(channelName, DEFAULT_CHANTYPES);
     }
 
-    /** Start translating lines from a newly connected client. */
-    attach(client: IrcSocketInstance, server: string) {
+    /**
+     * Start translating lines from a newly connected client. `isupport` holds
+     * the RPL_ISUPPORT lines it received before this call.
+     */
+    attach(client: IrcSocketInstance, server: string, isupport: string[] = []) {
         this.irc2as = new IrcToActivityStreams({
             server: server,
             contexts: buildCanonicalContext(PlatformIrcSchema.contextUrl),
         });
+        for (const line of isupport) {
+            this.irc2as.input(line);
+        }
         client.on("data", (data: unknown) => {
             this.irc2as.input(data);
         });

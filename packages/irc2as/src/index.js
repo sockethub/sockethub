@@ -122,7 +122,8 @@ function parseIsupportChantypes(pos2, pos3, msg) {
         const key = token.slice(0, eq);
         const value = token.slice(eq + 1);
         if (key === "CHANTYPES") {
-            return value.length > 0 ? value : DEFAULT_CHANTYPES;
+            // Empty means the server has no channels at all.
+            return value;
         }
     }
     return undefined;
@@ -357,7 +358,9 @@ export class IrcToActivityStreams {
             // custom event indicating a channel mode has been updated, used to re-query user or channel
             case MODE: {
                 const user_mode = pos2 || content;
-                if (!channel) {
+                // A user mode such as `+i` is not a channel, even on a server
+                // where `+` is a channel prefix.
+                if (!channel || channel !== pos1) {
                     break;
                 } // don't handle cases with no channel defined
                 if (!pos3) {

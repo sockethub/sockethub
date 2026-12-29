@@ -81,8 +81,8 @@ export class IRC implements PersistentPlatformInterface {
         this.session = new IrcSession({
             log: this.log,
             config: () => this.config,
-            onConnected: (client, server) =>
-                this.incoming.attach(client, server),
+            onConnected: (client, server, isupport) =>
+                this.incoming.attach(client, server, isupport),
             onDisconnected: () => {
                 this.jobs.failAll("IRC connection closed");
                 this.actions.connectionLost();

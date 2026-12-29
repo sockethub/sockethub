@@ -592,6 +592,27 @@ describe("Initialize IRC Platform", () => {
                 );
             });
 
+            it("rejects sending to an unsupported channel that is not typed as a room", (done) => {
+                platform.send(
+                    {
+                        "@context": IRC_CONTEXT,
+                        type: "send",
+                        actor: actor,
+                        target: {
+                            type: "person",
+                            id: "+modeless@irc.example.com",
+                            name: "+modeless",
+                        },
+                        object: { type: "message", content: "hello" },
+                    } as ActivityStream,
+                    (err) => {
+                        expect(err).toContain("CHANTYPES");
+                        expect(rawCalls).toEqual([]);
+                        done();
+                    },
+                );
+            });
+
             it("accepts + and ! rooms after RPL_ISUPPORT CHANTYPES", (done) => {
                 platform.incoming.irc2as.input(
                     ":irc.example.com 005 testingham CHANTYPES=+#! :are supported",
