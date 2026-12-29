@@ -88,7 +88,8 @@ export default class CardDav implements PlatformInterface {
             .then((book) =>
                 client.query(book, (job.object ?? {}) as ContactQuery),
             )
-            .then((items) =>
+            .then((items) => {
+                this.logSkipped(job, client);
                 done(null, {
                     "@context": CONTEXT,
                     ...(job.id ? { id: job.id } : {}),
@@ -96,8 +97,8 @@ export default class CardDav implements PlatformInterface {
                     summary: "CardDAV contacts",
                     totalItems: items.length,
                     items,
-                } as never),
-            )
+                } as never);
+            })
             .catch((error) => this.fail(job, error, done, credentials))
             .finally(() => client.close().catch(() => {}));
     }
@@ -136,7 +137,8 @@ export default class CardDav implements PlatformInterface {
                       )
                     : client.sync(book, input.syncToken),
             )
-            .then((result) =>
+            .then((result) => {
+                this.logSkipped(job, client);
                 done(null, {
                     "@context": CONTEXT,
                     ...(job.id ? { id: job.id } : {}),
@@ -144,8 +146,8 @@ export default class CardDav implements PlatformInterface {
                     summary: "CardDAV changes",
                     totalItems: result.items.length,
                     ...result,
-                } as never),
-            )
+                } as never);
+            })
             .catch((error) => this.fail(job, error, done, credentials))
             .finally(() => client.close().catch(() => {}));
     }
@@ -203,6 +205,13 @@ export default class CardDav implements PlatformInterface {
             )
             .catch((error) => this.fail(job, error, done, credentials))
             .finally(() => client.close().catch(() => {}));
+    }
+
+    private logSkipped(job: ActivityStream, client: CardDavClient): void {
+        if (client.skipped)
+            this.log.warn(
+                `CardDAV ${job.type} skipped ${client.skipped} unreadable card(s) for actor ${job.actor.id}`,
+            );
     }
 
     private client(credentials: CardDavCredentials): CardDavClient {

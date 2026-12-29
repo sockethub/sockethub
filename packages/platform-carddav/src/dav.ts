@@ -9,6 +9,7 @@ import {
     rejectDavResponse,
     successfulProps,
 } from "@sockethub/dav";
+import { omitInvalidFields } from "./readable.js";
 import type {
     AddressBookDescription,
     Contact,
@@ -58,19 +59,10 @@ function queryBody(query: ContactQuery): string {
 
 export { DavFailure as CardDavFailure };
 
-function contact(data: string, id: string, etag: unknown): Contact {
-    try {
-        return parseVCard(
-            data,
-            id,
-            typeof etag === "string" ? etag : undefined,
-        );
-    } catch {
-        throw new DavFailure("carddav:invalid-response");
-    }
-}
-
 export class CardDavClient extends DavClient {
+    /** Cards `query` and `sync` left out because they cannot be parsed. */
+    skipped = 0;
+
     constructor(
         url: string,
         authentication: DavAuthentication,
@@ -165,9 +157,13 @@ export class CardDavClient extends DavClient {
             const itemHref = davHref(item.href);
             const data = propertyText(props["address-data"]);
             if (!itemHref || data === undefined) continue;
-            contacts.push(
-                contact(data, new URL(itemHref, book.id).href, props.getetag),
+            const parsed = this.contact(
+                data,
+                new URL(itemHref, book.id).href,
+                props.getetag,
             );
+            if (!parsed) continue;
+            contacts.push(parsed);
             if (query.limit && contacts.length >= query.limit) break;
         }
         return contacts;
@@ -192,10 +188,32 @@ export class CardDavClient extends DavClient {
         );
         return {
             ...result,
-            items: resources.map((resource) =>
-                contact(resource.data, resource.id, resource.etag),
-            ),
+            items: resources
+                .map((resource) =>
+                    this.contact(resource.data, resource.id, resource.etag),
+                )
+                .filter((item): item is Contact => item !== undefined),
         };
+    }
+
+    private contact(
+        data: string,
+        id: string,
+        etag: unknown,
+    ): Contact | undefined {
+        try {
+            return omitInvalidFields(
+                parseVCard(
+                    data,
+                    id,
+                    typeof etag === "string" ? etag : undefined,
+                ),
+            );
+        } catch {
+            // One unreadable card must not hide every other contact.
+            this.skipped += 1;
+            return undefined;
+        }
     }
 
     async create(
