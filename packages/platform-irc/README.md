@@ -57,10 +57,11 @@ as it appears on IRC (for example `#general` or `&local`).
 }
 ```
 
-Up to five messages can wait for the server's reply at once, so a burst does
-not take a network round trip per message. They reach the server in the order
-they were sent, and each `send` still gets its own result. Every other action
-waits for earlier messages to finish, and later messages wait for it.
+Several messages can wait for the server's reply at once, five by default, so a
+burst does not take a network round trip per message. They reach the server in
+the order they were sent, and each `send` still gets its own result. Every
+other action waits for earlier messages to finish, and later messages wait for
+it.
 
 A server that limits how fast a client may send still sets the pace of a long
 run of messages. Set `packageConfig["@sockethub/platform-irc"].concurrency` to
@@ -69,8 +70,8 @@ only servers that do not limit clients: others close the connection when too
 many lines wait.
 
 If the connection or the platform process is lost, every message still waiting
-fails, though the server may have received it. Do not resend those
-automatically.
+fails, though the server may have received up to `concurrency` of them. Do not
+resend those automatically.
 
 ### Join Channel Example
 
