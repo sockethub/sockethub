@@ -276,15 +276,13 @@ Small exception: after a browser refresh, a reconnect from the same client IP
 lands back on the original connection while the old stale socket is waiting for
 janitor cleanup.
 
-### IRC socket drops
+### IRC connection loss
 
-If the IRC socket closes while the browser Socket.IO connection stays up,
-the client library does not replay `connect` or `join`. Commands still
-waiting fail with `IRC connection closed`. Later `join`, `leave`, `send`,
-`query`, and `disconnect` fail with `<type> called on uninitialized platform`
-until the app sends `connect` again. After that connect, join each channel
-again. Details are in the
-[IRC platform README](../packages/platform-irc/README.md#unexpected-socket-drops).
+If the IRC socket drops while the browser Socket.IO connection stays up,
+the platform reconnects on its own and rejoins its channels. Commands sent
+before the connection is back fail with `IRC connection lost, reconnecting`.
+Details are in the
+[IRC platform README](../packages/platform-irc/README.md#connection-loss).
 
 ### IRC nick changes
 
