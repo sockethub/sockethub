@@ -66,13 +66,14 @@ async function runPlatformKilledOnError(env: Record<string, string>) {
         });
         child.on("message", (message) => {
             if (Array.isArray(message) && message[0] === "error") {
+                console.log("server was told");
                 child.kill("SIGKILL");
             }
         });
         child.on("exit", () => process.exit(0));
         setTimeout(() => { child.kill("SIGKILL"); process.exit(2); }, 30_000);
     `;
-    await runNode(["--input-type=module", "-e", script], env);
+    return runNode(["--input-type=module", "-e", script], env);
 }
 
 /** Everything `run` sends to the Sentry server at the DSN it is given. */
@@ -150,12 +151,13 @@ describe("platform process bundle", () => {
 
     it("flushes a fatal crash report before the server can kill the platform process", async () => {
         const reports = await sentryReports(async (dsn) => {
-            await runPlatformKilledOnError({
+            const output = await runPlatformKilledOnError({
                 SOCKETHUB_SENTRY_CONFIG: JSON.stringify({
                     dsn,
                     environment: "bundle-test",
                 }),
             });
+            expect(output).toContain("server was told");
         });
         expect(reports).toContain('"value":"ERR_MODULE_NOT_FOUND"');
         expect(reports).toContain('"environment":"bundle-test"');
