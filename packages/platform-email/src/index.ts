@@ -8,6 +8,7 @@ import type {
 } from "@sockethub/schemas";
 import { buildCanonicalContext } from "@sockethub/schemas/context";
 import {
+    type FetchMessageObject,
     ImapFlow,
     type ImapFlowOptions,
     type MessageEnvelopeObject,
@@ -19,11 +20,20 @@ import type SMTPTransport from "nodemailer/lib/smtp-transport/index.js";
 import {
     bodyParts,
     MAX_CHUNK_BYTES,
+    type MessageBody,
     parseMail,
     readBody,
     transferEstimate,
 } from "./body.js";
 import { mailHost } from "./net.js";
+import {
+    FIRST_SCAN,
+    MAX_SCAN,
+    type Metadata,
+    prefetchable,
+    prefetchBodies,
+    prefetchMetadata,
+} from "./prefetch.js";
 import { PlatformEmailSchema } from "./schema.js";
 import type {
     Cursor,
@@ -49,6 +59,11 @@ export type {
 const CONTEXT = buildCanonicalContext(PlatformEmailSchema.contextUrl);
 const MAX_BATCH_BYTES = 512 * 1024;
 const SCAN_WINDOW = 500;
+const METADATA_QUERY = {
+    envelope: true,
+    bodyStructure: true,
+    headers: ["references"],
+};
 // Many servers announce new mail only during IDLE, so imapflow's 15 s default
 // delays it that long. Not 0, or IDLE would start between consecutive commands.
 const AUTO_IDLE_DELAY_MS = 500;
@@ -434,35 +449,72 @@ export default class Email implements PersistentPlatformInterface {
         if (!Array.isArray(uids)) {
             throw new Error("email:search-failed; retry fetch");
         }
-        for (const uid of uids) {
-            const metadata = await client.fetchOne(
-                uid,
-                {
-                    envelope: true,
-                    bodyStructure: true,
-                    headers: ["references"],
-                },
-                { uid: true },
-            );
-            if (!metadata) await this.confirmDeleted(client, uid);
-            if (
-                !metadata ||
-                !metadata.envelope ||
-                !matchesAddresses(metadata.envelope, filter)
-            ) {
+        const accepts = ({ envelope }: FetchMessageObject) =>
+            !!envelope && matchesAddresses(envelope, filter);
+        let known = new Map<number, Metadata | null>();
+        let bodies = new Map<number, MessageBody>();
+        // Each scan is larger than the last, because a filter may reject most
+        // messages. Without one, a scan never reads more than can be returned.
+        let scan = FIRST_SCAN;
+        let scanned = 0;
+        let bodiesRead = 0;
+        for (const [index, uid] of uids.entries()) {
+            if (index === scanned) {
+                const wanted = limit - items.length;
+                const next = uids.slice(
+                    index,
+                    index + (terms.length ? scan : Math.min(scan, wanted)),
+                );
+                known = await prefetchMetadata(
+                    client,
+                    this.log,
+                    next,
+                    METADATA_QUERY,
+                    accepts,
+                );
+                scanned += next.length;
+                scan = Math.min(scan * 2, MAX_SCAN);
+            }
+            let entry = known.get(uid);
+            if (entry === undefined) {
+                const message = await client.fetchOne(uid, METADATA_QUERY, {
+                    uid: true,
+                });
+                if (!message) await this.confirmDeleted(client, uid);
+                entry =
+                    message && accepts(message)
+                        ? { message, parts: bodyParts(message.bodyStructure) }
+                        : null;
+            }
+            known.delete(uid);
+            if (!entry?.message.envelope) {
                 cursor.uid = uid;
                 continue;
             }
-            const parts = bodyParts(metadata.bodyStructure);
+            const { message: metadata, parts } = entry;
+            const envelope = entry.message.envelope;
             // One body may need more than a whole batch allows, so the first
             // message of a batch is always read; otherwise it never would be.
             const used = MAX_BATCH_BYTES - byteLimit + bytes;
             if (used > 0 && used + transferEstimate(parts) > MAX_BATCH_BYTES)
                 break;
+            if (index >= bodiesRead) {
+                const following = uids
+                    .slice(index + 1, scanned)
+                    .map((next) => known.get(next))
+                    .filter((next) => !!next);
+                const group = prefetchable(
+                    [entry, ...following],
+                    limit - items.length,
+                    MAX_BATCH_BYTES - used,
+                );
+                bodies = await prefetchBodies(client, this.log, group);
+                bodiesRead =
+                    1 + uids.indexOf(group.at(-1)?.message.uid ?? uid, index);
+            }
             let disappeared = false;
-            const body = await readBody(
-                parts,
-                async (key, start, maxLength) => {
+            const readAlone = () =>
+                readBody(parts, async (key, start, maxLength) => {
                     if (disappeared) return undefined;
                     const message = await client.fetchOne(
                         uid,
@@ -474,8 +526,9 @@ export default class Email implements PersistentPlatformInterface {
                     await this.confirmDeleted(client, uid);
                     disappeared = true;
                     return undefined;
-                },
-            );
+                });
+            const body = bodies.get(uid) ?? (await readAlone());
+            bodies.delete(uid);
             bytes += body.bytes;
             if (disappeared) {
                 // Deleted since its metadata was read; keep the other messages.
@@ -486,7 +539,6 @@ export default class Email implements PersistentPlatformInterface {
                 ? await parseMail(metadata.headers)
                 : undefined;
             const references = parsed?.references;
-            const envelope = metadata.envelope;
             items.push({
                 "@context": CONTEXT,
                 type: "post",

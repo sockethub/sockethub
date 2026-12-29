@@ -56,6 +56,7 @@ const mailboxes = [
 ];
 const selections = [];
 const fetchedSections = [];
+let fetches = 0;
 const submissions = [];
 const events = new EventEmitter();
 const commandTimeout = AbortSignal.timeout(15000);
@@ -123,9 +124,13 @@ const imap = serve(
                     .join(" ")}\r\n`,
             );
         } else if (command === "UID" && rest.startsWith("FETCH")) {
-            const uid = Number(/^FETCH (\d+)/.exec(rest)?.[1]);
-            const text = messages[uid - 1];
-            if (text) {
+            fetches++;
+            for (const uid of /^FETCH ([\d,]+)/
+                .exec(rest)[1]
+                .split(",")
+                .map(Number)) {
+                const text = messages[uid - 1];
+                if (!text) continue;
                 const content = Buffer.from(text);
                 const section = /BODY\.PEEK\[([\d.]*)\]<(\d+)\.(\d+)>/.exec(
                     rest,
@@ -324,6 +329,14 @@ try {
         if (!socket.destroyed) socket.write("* 3 EXISTS\r\n");
     const [third] = await next;
     assert.equal(third.object.uid, 3);
+    // imapflow reads all three with one command for metadata and one for bodies.
+    fetches = 0;
+    const page = await call((done) => platform.fetch(job("fetch"), done));
+    assert.deepEqual(
+        page.items.map(({ object }) => object.content),
+        messages,
+    );
+    assert.equal(fetches, 2);
     await call((done) => platform.unwatch(job("unwatch"), done));
     const sent = await call((done) =>
         platform.send(

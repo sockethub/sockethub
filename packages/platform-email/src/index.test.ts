@@ -52,6 +52,13 @@ function setup() {
             }
             return { uid, bodyParts };
         }),
+        // Answers like fetchOne, so a test that replaces fetchOne affects both.
+        fetch: mock(async function* (range: string, query: FetchQueryObject, _options: { uid: boolean }): AsyncGenerator<Partial<FetchMessageObject>> {
+            for (const uid of range.split(",").map(Number)) {
+                const message = await client.fetchOne.getMockImplementation()!(uid, query);
+                if (message) yield { uid, ...message };
+            }
+        }),
         list: mock(async () => [
             { path: "INBOX", pathAsListed: "INBOX", delimiter: "/", flags: new Set(["\\HasNoChildren"]) },
             { path: "Archive", pathAsListed: "Archive", delimiter: "/", flags: new Set(["\\NoSelect"]) },
@@ -78,7 +85,7 @@ function setup() {
     });
     function add(uid: number, from = "friend@example.com", to = actor.id, content = "Hello") {
         const body = Buffer.from(content);
-        messages.set(uid, { uid,
+        messages.set(uid, { uid, headers: Buffer.from("\r\n"),
             bodyStructure: { type: "text/plain", parameters: { charset: "utf-8" }, size: body.length },
             bodyParts: new Map([["1", body]]),
             envelope: { from: [{ address: from }], to: [{ address: to }], subject: "Test", messageId: `<${uid}@example.com>` } });
@@ -88,13 +95,22 @@ function setup() {
         add(uid);
         Object.assign(messages.get(uid)!, { bodyStructure, bodyParts: new Map(Object.entries(parts).map(([key, data]) => [key, Buffer.from(data as string)])) });
     }
-    const fetchedParts = () => client.fetchOne.mock.calls.flatMap(([, query]) => (query.bodyParts ?? []) as { key: string; start: number; maxLength: number }[]);
+    const partsOf = (query: FetchQueryObject) => (query.bodyParts ?? []) as { key: string; start: number; maxLength: number }[];
+    const fetchedParts = () => [
+        ...client.fetch.mock.calls.flatMap(([range, query]) => range.split(",").flatMap(() => partsOf(query))),
+        ...client.fetchOne.mock.calls.flatMap(([, query]) => partsOf(query)),
+    ];
+    /** Every FETCH command as the UIDs and the parts it named; no parts means metadata. */
+    const commands = () => [
+        ...client.fetch.mock.calls.map(([range, query]) => [range, partsOf(query).map(({ key }) => key).join()]),
+        ...client.fetchOne.mock.calls.map(([uid, query]) => [`${uid}`, partsOf(query).map(({ key }) => key).join()]),
+    ];
     async function fetchObjects() {
         await call(done => platform.connect(job("connect"), credentials, done));
         const result = await call(done => platform.fetch(job("fetch"), done)) as ActivityStream & { items: ActivityStream[] };
         return result.items.map(item => item.object as Record<string, unknown>);
     }
-    return { platform, client, messages, mailboxes, transport, sent, output, add, addParts, fetchedParts, fetchObjects, get imapOptions() { return imapOptions; }, get smtpOptions() { return smtpOptions; } };
+    return { platform, client, messages, mailboxes, transport, sent, output, add, addParts, fetchedParts, commands, fetchObjects, get imapOptions() { return imapOptions; }, get smtpOptions() { return smtpOptions; } };
 }
 
 describe("email platform", () => {
@@ -422,6 +438,122 @@ describe("email platform", () => {
         const search = s.client.search.getMockImplementation()!;
         s.client.search.mockImplementation(async query => String(query.uid).includes(":") ? search(query) : false as never);
         await expect(call(done => s.platform.fetch(job("fetch"), done))).rejects.toThrow("email:message-read-failed");
+    });
+    describe("bulk reads", () => {
+        const alternative = (first: number, second: number) => ({ type: "multipart/alternative", childNodes: [plain({ size: first }), html({ size: second })] });
+        const uidsOf = (objects: Record<string, unknown>[]) => objects.map(({ uid }) => uid);
+        it("reads metadata once and bodies once per set of parts", async () => {
+            const s = setup();
+            for (const uid of [1, 2, 3, 4, 5]) if (uid % 2) s.addParts(uid, alternative(2, 9), { "1": `T${uid}`, "2": `<p>${uid}</p>.` });
+            else s.addParts(uid, { type: "multipart/mixed", childNodes: [plain({ size: 2 }), pdf] }, { "1": `T${uid}`, "2": "never requested" });
+            const objects = await s.fetchObjects();
+            expect(objects.map(({ uid, content, html }) => [uid, content, html])).toEqual([
+                [1, "T1", "<p>1</p>."], [2, "T2", undefined], [3, "T3", "<p>3</p>."], [4, "T4", undefined], [5, "T5", "<p>5</p>."],
+            ]);
+            expect(s.commands()).toEqual([["1,2,3,4,5", ""], ["1,3,5", "1,2"], ["2,4", "1"]]);
+        });
+        it("reads a lone message with a single part by itself", async () => {
+            const s = setup();
+            s.add(1);
+            await s.fetchObjects();
+            expect(s.client.fetch).not.toHaveBeenCalled();
+            expect(s.commands()).toEqual([["1", ""], ["1", "1"]]);
+        });
+        it("scans further each time while a filter rejects messages, and reads only matching bodies", async () => {
+            const s = setup();
+            for (let uid = 1; uid <= 400; uid++) s.add(uid, uid % 200 ? "notfriend@example.com" : "friend@example.com");
+            await call(done => s.platform.connect(job("connect"), credentials, done));
+            const result = await call(done => s.platform.fetch(job("fetch", { from: ["friend@example.com"], limit: 2 }), done)) as ActivityStream & { items: ActivityStream[] };
+            expect(result.items.map(item => item.object?.uid)).toEqual([200, 400]);
+            const scans = s.commands().filter(([, parts]) => !parts).map(([range]) => range.split(",").length);
+            expect(scans).toEqual([10, 20, 40, 80, 100, 100, 50]);
+            expect(s.commands().filter(([, parts]) => parts)).toEqual([["200", "1"], ["400", "1"]]);
+        });
+        it("requests no message past the limit", async () => {
+            const s = setup();
+            for (let uid = 1; uid <= 9; uid++) s.add(uid);
+            await call(done => s.platform.connect(job("connect"), credentials, done));
+            await call(done => s.platform.fetch(job("fetch", { limit: 3 }), done));
+            expect(s.commands()).toEqual([["1,2,3", ""], ["1,2,3", "1"]]);
+        });
+        it("requests at most 256 KiB at once and no body the batch has no room for", async () => {
+            const s = setup();
+            const size = 100 * 1024;
+            for (let uid = 1; uid <= 9; uid++) s.addParts(uid, plain({ size }), { "1": "a".repeat(size) });
+            expect(uidsOf(await s.fetchObjects())).toEqual([1, 2, 3, 4, 5]);
+            expect(s.commands().filter(([, parts]) => parts)).toEqual([["1,2", "1"], ["3,4", "1"], ["5", "1"]]);
+        });
+        it("reads a part that is longer than declared, or has no declared size, by itself", async () => {
+            const s = setup();
+            s.addParts(1, plain(), { "1": "no size" });
+            s.addParts(2, plain({ size: 3 }), { "1": "longer than declared" });
+            s.addParts(3, plain({ size: 3 }), { "1": "abc" });
+            s.addParts(4, plain({ size: Number.NaN }), { "1": "bad size" });
+            const objects = await s.fetchObjects();
+            expect(objects.map(({ content }) => content)).toEqual(["no size", "longer than declared", "abc", "bad size"]);
+            expect(objects.some(({ bodyTruncated }) => bodyTruncated)).toBeFalse();
+        });
+        it("does not return a message as empty when the server leaves out one of its parts", async () => {
+            const s = setup();
+            for (const uid of [1, 2]) s.addParts(uid, alternative(4, 11), { "1": "Text", "2": "<p>Html</p>" });
+            const fetchOne = s.client.fetchOne.getMockImplementation()!;
+            s.client.fetch.mockImplementation(async function* (range, query) {
+                for (const uid of range.split(",").map(Number)) {
+                    const message = await fetchOne(uid, query);
+                    if (message && query.bodyParts && uid === 1) message.bodyParts!.delete("2");
+                    if (message) yield message;
+                }
+            });
+            expect((await s.fetchObjects()).map(({ content, html }) => [content, html])).toEqual([["Text", "<p>Html</p>"], ["Text", "<p>Html</p>"]]);
+        });
+        it("reads metadata again when the server leaves out the References header", async () => {
+            const s = setup();
+            for (const uid of [1, 2]) {
+                s.add(uid);
+                s.messages.get(uid)!.headers = Buffer.from(`References: <root${uid}@example.com>\r\n\r\n`);
+            }
+            const fetchOne = s.client.fetchOne.getMockImplementation()!;
+            s.client.fetch.mockImplementation(async function* (range, query) {
+                for (const uid of range.split(",").map(Number)) yield { ...await fetchOne(uid, query), ...(uid === 1 ? { headers: undefined } : {}) };
+            });
+            expect((await s.fetchObjects()).map(({ references }) => references)).toEqual([["<root1@example.com>"], ["<root2@example.com>"]]);
+            expect(s.client.fetchOne.mock.calls.map(([uid, query]) => [uid, Boolean(query.headers)])).toEqual([[1, true]]);
+        });
+        it("ignores flag updates and response order", async () => {
+            const s = setup();
+            for (const uid of [1, 2, 3]) s.add(uid, "friend@example.com", actor.id, `Text ${uid}`);
+            const fetchOne = s.client.fetchOne.getMockImplementation()!;
+            s.client.fetch.mockImplementation(async function* (range, query) {
+                yield { uid: 1, flags: new Set(["\\Seen"]) };
+                for (const uid of range.split(",").map(Number).reverse()) yield (await fetchOne(uid, query)) as Partial<FetchMessageObject>;
+                yield { uid: 2, flags: new Set(["\\Seen"]) };
+            });
+            expect((await s.fetchObjects()).map(({ content }) => content)).toEqual(["Text 1", "Text 2", "Text 3"]);
+            expect(s.client.fetchOne).not.toHaveBeenCalled();
+        });
+        it("reads messages one by one when the server rejects or cuts short a bulk read", async () => {
+            const s = setup();
+            for (const uid of [1, 2, 3]) s.add(uid);
+            const fetchOne = s.client.fetchOne.getMockImplementation()!;
+            s.client.fetch.mockImplementation(async function* (_range, query) {
+                yield (await fetchOne(1, query)) as Partial<FetchMessageObject>;
+                throw new Error("NO some messages were expunged");
+            });
+            expect(uidsOf(await s.fetchObjects())).toEqual([1, 2, 3]);
+            expect(s.client.fetchOne.mock.calls.map(([uid]) => uid)).toEqual([1, 2, 2, 3, 3]);
+            s.client.fetchOne.mockImplementation(async () => { throw new Error("NO server unavailable"); });
+            await expect(call(done => s.platform.fetch(job("fetch"), done))).rejects.toThrow("email:fetch-failed");
+        });
+        it("keeps little metadata when it is very large, and still returns every message", async () => {
+            const s = setup();
+            for (let uid = 1; uid <= 6; uid++) {
+                s.add(uid);
+                s.messages.get(uid)!.envelope!.cc = Array.from({ length: 5000 }, (_, index) => ({ address: `recipient${index}@example.com` }));
+            }
+            expect(uidsOf(await s.fetchObjects())).toEqual([1, 2, 3, 4, 5, 6]);
+            // About 220 KB each, so two fit in 512 KiB.
+            expect(s.commands().filter(([range, parts]) => !parts && !range.includes(",")).map(([uid]) => uid)).toEqual(["3", "4", "5", "6"]);
+        });
     });
     it("shares the budget between plain text and HTML", async () => {
         const s = setup();

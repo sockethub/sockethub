@@ -19,7 +19,7 @@ export const MAX_BODY_BYTES = 256 * 1024;
  * bytes for each decoded one, so this leaves room for a full body budget.
  */
 export const MAX_TRANSFER_BYTES = 4 * MAX_CHUNK_BYTES;
-const MAX_BODY_PARTS = 20;
+export const MAX_BODY_PARTS = 20;
 
 /** Read a byte range of one MIME part, or nothing if the server has no data. */
 export type FetchPart = (
@@ -196,15 +196,17 @@ export async function readBody(
         const previous = isHtml ? html : content;
         const separator = isHtml ? "<br/>\n" : "\n";
         const addition = previous === undefined ? text : separator + text;
-        // encodeInto stops at a character boundary when the budget runs out.
-        const { read, written } = new TextEncoder().encodeInto(
-            addition,
-            new Uint8Array(remaining),
-        );
-        if (read < addition.length) {
+        const size = Buffer.byteLength(addition);
+        let read = addition.length;
+        if (size > remaining) {
+            // encodeInto stops at a character boundary when the budget runs out.
+            read = new TextEncoder().encodeInto(
+                addition,
+                new Uint8Array(remaining),
+            ).read;
             bodyTruncated = true;
             remaining = 0;
-        } else remaining -= written;
+        } else remaining -= size;
         const value = (previous ?? "") + addition.slice(0, read);
         if (isHtml) html = value;
         else content = value;

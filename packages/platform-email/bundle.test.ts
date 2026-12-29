@@ -77,6 +77,10 @@ describe("platform bundles", () => {
                 getMailboxLock: async () => ({ release() {} }),
                 status: async () => ({ uidNext: messages.length + 1, uidValidity: 1 }),
                 search: async () => messages.map((_, index) => index + 1),
+                async *fetch(range, query) {
+                    for (const uid of range.split(",").map(Number))
+                        yield { uid, ...(await this.fetchOne(uid, query)) };
+                },
                 fetchOne: async (uid, query) => {
                     const { type, charset, data } = messages[uid - 1];
                     if (query.bodyParts) return { bodyParts: new Map([["1", data]]) };
