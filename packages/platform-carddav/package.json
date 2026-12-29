@@ -24,7 +24,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "bun build src/index.ts --outdir dist --target node --format esm --external '@sockethub/*' --external ajv --external ajv-formats --sourcemap=external",
+    "build": "bun build.ts",
     "clean": "rm -rf dist",
     "clean:deps": "rm -rf node_modules",
     "test": "bun test src/"

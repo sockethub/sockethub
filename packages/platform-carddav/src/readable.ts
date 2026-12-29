@@ -1,17 +1,6 @@
-import Ajv, { type ValidateFunction } from "ajv";
-import addFormats from "ajv-formats";
-import { responseContactProperties } from "./schema.js";
 import type { Contact } from "./types.js";
+import validators from "./validators.js";
 
-const ajv = new Ajv({ strictTypes: false });
-addFormats(ajv);
-
-const FIELDS = new Map<string, ValidateFunction>(
-    Object.entries(responseContactProperties).map(([name, schema]) => [
-        name,
-        ajv.compile(schema),
-    ]),
-);
 // One bad entry in these lists does not make the others wrong.
 const LISTS = new Set([
     "additionalNames",
@@ -24,16 +13,20 @@ const LISTS = new Set([
     "photoUrls",
 ]);
 
+/** Whether a read can return this value of a contact field. */
+export function isReadable(field: string, value: unknown): boolean {
+    return validators[field](value) as boolean;
+}
+
 /**
  * Remove field values the response schema rejects, such as an empty EMAIL or
  * a PHOTO URL the schema does not accept. The server drops a whole collection
  * when any value in it is invalid, so one odd card would hide the address
- * book. Updates re-read the stored card, so a property left out here stays
- * on the server.
+ * book. An update puts back what is left out here; see `prepareVCardUpdate`.
  */
 export function omitInvalidFields(contact: Contact): Contact {
     const fields = contact as unknown as Record<string, unknown>;
-    for (const [name, valid] of FIELDS) {
+    for (const [name, valid] of Object.entries(validators)) {
         const value = fields[name];
         // `id` comes from the request URL, not from the stored text.
         if (name === "id" || value === undefined || valid(value)) continue;
