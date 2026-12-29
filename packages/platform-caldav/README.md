@@ -139,6 +139,14 @@ only and ignored on create and update. Keep the ETag for later update or
 delete requests. Use date
 ranges for large calendars; responses larger than 10 MiB are rejected.
 
+An event or task with no `SUMMARY` uses its UID as `name`, and an event with
+no start is left out. A stored value the response schema rejects, such as an
+attendee whose address is not an email, is left out of its item. Text longer
+than the create and update limits is returned in full. A completed task with
+no `COMPLETED` stamp has no `completedTime`. These rules also apply to `sync`
+and feed `read`. A resource that cannot be parsed at all fails the whole
+`query` or `sync` with `caldav:invalid-response`; a feed `read` skips it.
+
 ### Sync changes
 
 `sync` reports changes without downloading the whole calendar each time. Send

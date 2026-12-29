@@ -276,6 +276,14 @@ Small exception: after a browser refresh, a reconnect from the same client IP
 lands back on the original connection while the old stale socket is waiting for
 janitor cleanup.
 
+### IRC connection loss
+
+If the IRC socket drops while the browser Socket.IO connection stays up,
+the platform reconnects on its own and rejoins its channels. Commands sent
+before the connection is back fail with `IRC connection lost, reconnecting`.
+Details are in the
+[IRC platform README](../packages/platform-irc/README.md#connection-loss).
+
 ### IRC nick changes
 
 Send `update` with `object.type` `"address"`. `actor` is the current identity.
