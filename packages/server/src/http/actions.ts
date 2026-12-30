@@ -743,7 +743,8 @@ export function registerHttpActionsRoutes(
 
             // Track which platform instances were touched so janitor
             // does not reap them mid-request.
-            const platformIds = new Set<string>();
+            const queueIds = new Set<string>();
+            let completionStarted = false;
 
             const credentialsStore = buildCredentialsStore(
                 options.parentId,
@@ -762,15 +763,13 @@ export function registerHttpActionsRoutes(
                 // Express ignores forwarding headers unless trust proxy is configured.
                 clientIp: normalizeIp(req.ip ?? req.socket.remoteAddress),
                 onPlatformInstance: (platformInstance) => {
-                    // Only persistent platforms need lifecycle tracking during
-                    // HTTP-only requests.
-                    if (!platformInstance.config.persist) {
+                    // A lookup can finish after timeout cleanup. Never register
+                    // a request that can no longer release its session.
+                    if (completionStarted || !platformInstance.config.persist) {
                         return;
                     }
-                    if (!platformIds.has(platformInstance.id)) {
-                        platformIds.add(platformInstance.id);
-                        registerHttpSession(platformInstance.id);
-                    }
+                    queueIds.add(platformInstance.queueId);
+                    registerHttpSession(platformInstance.queueId, sessionId);
                 },
             });
 
@@ -786,7 +785,6 @@ export function registerHttpActionsRoutes(
             let responseClosed = false;
             let requestTimeoutId: ReturnType<typeof setTimeout> | undefined;
             let idleTimeoutId: ReturnType<typeof setTimeout> | undefined;
-            let completionStarted = false;
             let cachedBytes = 0;
             let cacheOverflowed = false;
             let redisWriteChain = Promise.resolve();
@@ -796,10 +794,10 @@ export function registerHttpActionsRoutes(
             });
 
             const cleanup = () => {
-                for (const platformId of platformIds) {
-                    unregisterHttpSession(platformId);
+                for (const queueId of queueIds) {
+                    unregisterHttpSession(queueId, sessionId);
                 }
-                platformIds.clear();
+                queueIds.clear();
                 clearSessionScopes(sessionId);
                 // This session id is single-use; drop its credential namespace
                 // so it does not linger in Redis (SecureStore writes have no

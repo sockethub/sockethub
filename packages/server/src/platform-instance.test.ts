@@ -702,26 +702,24 @@ describe("PlatformInstance", () => {
 
             it("counts an in-flight HTTP request as another session", () => {
                 pi.registerSession("mine");
-                registerHttpSession(pi.id);
+                registerHttpSession(pi.queueId, "http:one");
                 try {
-                    // A socket disconnect must not close a connection an HTTP
-                    // request is still using.
-                    expect(pi.hasOtherSessions("mine")).toEqual(true);
-                    // The HTTP request itself still sees the socket session.
-                    expect(pi.hasOtherSessions("http:only")).toEqual(true);
-                } finally {
-                    unregisterHttpSession(pi.id);
-                }
+                    expect(pi.hasOtherSessions("mine")).toBeTrue();
+                    expect(pi.hasOtherSessions("http:one")).toBeTrue();
 
-                pi.sessions.clear();
-                registerHttpSession(pi.id);
-                try {
-                    expect(pi.hasOtherSessions("http:only")).toEqual(false);
-                    registerHttpSession(pi.id);
-                    expect(pi.hasOtherSessions("http:only")).toEqual(true);
+                    pi.updateIdentifier(
+                        "renamed identifier",
+                        "alice_away@irc.example.org",
+                    );
+                    expect(pi.hasOtherSessions("mine")).toBeTrue();
+
+                    pi.deregisterSession("mine");
+                    expect(pi.hasOtherSessions("http:one")).toBeFalse();
+                    registerHttpSession(pi.queueId, "http:two");
+                    expect(pi.hasOtherSessions("http:one")).toBeTrue();
                 } finally {
-                    unregisterHttpSession(pi.id);
-                    unregisterHttpSession(pi.id);
+                    unregisterHttpSession(pi.queueId, "http:one");
+                    unregisterHttpSession(pi.queueId, "http:two");
                 }
             });
 

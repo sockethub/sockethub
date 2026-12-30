@@ -1,47 +1,28 @@
-/**
- * Tests for tracking in-flight HTTP sessions per platform.
- */
 import { describe, expect, it } from "bun:test";
 import {
     hasHttpSessions,
-    httpSessionCount,
     registerHttpSession,
     unregisterHttpSession,
 } from "./session-registry.js";
 
-function clearPlatform(platformId: string) {
-    while (hasHttpSessions(platformId)) {
-        unregisterHttpSession(platformId);
-    }
-}
-
 describe("http session registry", () => {
-    it("increments and decrements session counts", () => {
-        const platformId = "platform-1";
-        clearPlatform(platformId);
+    it("counts each request once and excludes only the caller", () => {
+        registerHttpSession("queue", "a");
+        registerHttpSession("queue", "a");
+        expect(hasHttpSessions("queue")).toBeTrue();
+        expect(hasHttpSessions("queue", "a")).toBeFalse();
+        expect(hasHttpSessions("queue", "b")).toBeTrue();
 
-        registerHttpSession(platformId);
-        expect(hasHttpSessions(platformId)).toBeTrue();
-        expect(httpSessionCount(platformId)).toEqual(1);
-
-        registerHttpSession(platformId);
-        expect(hasHttpSessions(platformId)).toBeTrue();
-        expect(httpSessionCount(platformId)).toEqual(2);
-
-        unregisterHttpSession(platformId);
-        expect(hasHttpSessions(platformId)).toBeTrue();
-        expect(httpSessionCount(platformId)).toEqual(1);
-
-        unregisterHttpSession(platformId);
-        expect(hasHttpSessions(platformId)).toBeFalse();
-        expect(httpSessionCount(platformId)).toEqual(0);
+        registerHttpSession("queue", "b");
+        expect(hasHttpSessions("queue", "a")).toBeTrue();
+        unregisterHttpSession("queue", "b");
+        expect(hasHttpSessions("queue", "a")).toBeFalse();
+        unregisterHttpSession("queue", "a");
+        expect(hasHttpSessions("queue")).toBeFalse();
     });
 
-    it("handles unregister for unknown platforms", () => {
-        const platformId = "platform-2";
-        clearPlatform(platformId);
-
-        unregisterHttpSession(platformId);
-        expect(hasHttpSessions(platformId)).toBeFalse();
+    it("handles unregister for unknown queues", () => {
+        unregisterHttpSession("unknown", "a");
+        expect(hasHttpSessions("unknown")).toBeFalse();
     });
 });

@@ -28,7 +28,7 @@ import {
     reassignAnonymousScopes,
     reassignPendingScopes,
 } from "./connection-scope.js";
-import { httpSessionCount } from "./http/session-registry.js";
+import { hasHttpSessions } from "./http/session-registry.js";
 import { getSocket } from "./listener.js";
 import {
     derivePlatformCredentialsSecret,
@@ -606,11 +606,7 @@ export default class PlatformInstance {
                 return true;
             }
         }
-        const httpCount = httpSessionCount(this.id);
-        if (sessionId.startsWith("http:")) {
-            return httpCount > 1;
-        }
-        return httpCount > 0;
+        return hasHttpSessions(this.queueId, sessionId);
     }
 
     /**
