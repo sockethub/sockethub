@@ -100,7 +100,7 @@ export class Janitor {
             // its caller still waits for the answer.
             const hasSessions =
                 platformInstance.sessions.size > 0 ||
-                hasHttpSessions(platformInstance.id) ||
+                hasHttpSessions(platformInstance.queueId) ||
                 platformInstance.hasPendingJobs();
             if (
                 (platformInstance.config.persist &&

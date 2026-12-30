@@ -6,6 +6,7 @@ import {
     beginCredentialScope,
     resetConnectionScopes,
 } from "./connection-scope.js";
+import { registerHttpSession, unregisterHttpSession } from "./http/session-registry.js";
 import listener from "./listener.js";
 import PlatformInstance, { platformInstances } from "./platform-instance.js";
 import ProcessManager from "./process-manager.js";
@@ -114,6 +115,26 @@ describe("ProcessManager", () => {
             object: { type: "credentials", ...object },
         } as never);
     }
+
+    it("attaches an admitted HTTP caller before a concurrent disconnect checks for peers", async () => {
+        submitCredentials("socket", "actor", { password: "same-secret" });
+        submitCredentials("http:req", "actor", { password: "same-secret" });
+        const pi = await manager.get("fakeplatform", "actor", "socket");
+        try {
+            // The disconnect resumes while the HTTP lookup is returning.
+            const disconnect = manager.get("fakeplatform", "actor", "socket")
+                .then((worker) => worker.hasOtherSessions("socket"));
+            const request = manager.get(
+                "fakeplatform", "actor", undefined, "192.0.2.1", "http:req",
+                (queueId) => registerHttpSession(queueId, "http:req"),
+            );
+            const [hasPeer, worker] = await Promise.all([disconnect, request]);
+            expect(worker).toBe(pi);
+            expect(hasPeer).toBeTrue();
+        } finally {
+            unregisterHttpSession(pi.queueId, "http:req");
+        }
+    });
 
     it("keeps session-owned platform connections separate", async () => {
         const platforms = fakePlatforms(true);

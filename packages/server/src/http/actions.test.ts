@@ -14,10 +14,7 @@ import { createMessageHandlers } from "../message-handlers.js";
 import type { PlatformMap } from "../bootstrap/load-platforms.js";
 import { apiVersionFromSemver, SOCKETHUB_VERSION } from "../version.js";
 import { redactRequestId, registerHttpActionsRoutes } from "./actions.js";
-import {
-    hasHttpSessions,
-    unregisterHttpSession,
-} from "./session-registry.js";
+import { hasHttpSessions } from "./session-registry.js";
 
 class FakeRedis {
     store = new Map<string, string>();
@@ -1017,11 +1014,9 @@ describe("http actions", () => {
     });
 
     it("cleans up tracked platform sessions after an idempotent client disconnect times out", async () => {
-        const platformId = "platform-http-cleanup";
-        while (hasHttpSessions(platformId)) {
-            unregisterHttpSession(platformId);
-        }
+        const queueId = "platform-http-cleanup";
 
+        const lookups: Array<() => void> = [];
         const fakeRedis = new FakeRedis();
         const handlers = buildHandlers({
             fakeRedis,
@@ -1029,38 +1024,37 @@ describe("http actions", () => {
                 "httpActions:requestTimeoutMs": 20,
                 "httpActions:idleTimeoutMs": 10,
             },
-            createMessageHandlersOverride: ({ onPlatformInstance }: any) => ({
+            createMessageHandlersOverride: ({ onPersistentQueue }: any) => ({
                 credentials: (_payload: unknown, cb: (data: unknown) => void) =>
                     cb({ ok: true, id: "c1" }),
                 message: (_payload: unknown, _cb: (data: unknown) => void) => {
-                    onPlatformInstance?.({
-                        id: platformId,
-                        config: { persist: true },
-                    });
+                    lookups.push(() => onPersistentQueue(queueId));
                 },
             }),
         });
 
         const { req, res } = createReqRes({
-            body: [singlePayload],
+            body: [singlePayload, singlePayload],
             headers: { "x-request-id": "timeout-123" },
         });
 
         await handlers["/sockethub-http"](req, res);
-        expect(hasHttpSessions(platformId)).toBeTrue();
+        lookups[0]();
+        expect(hasHttpSessions(queueId)).toBeTrue();
 
         req.triggerClose();
         await new Promise((resolve) => setTimeout(resolve, 40));
 
-        expect(hasHttpSessions(platformId)).toBeFalse();
+        expect(hasHttpSessions(queueId)).toBeFalse();
         expect(res.ended).toBeTrue();
+
+        // Another lookup from the same batch finishes after cleanup.
+        lookups[1]();
+        expect(hasHttpSessions(queueId)).toBeFalse();
     });
 
     it("best-effort disconnect keeps platform tracking until jobs finish", async () => {
-        const platformId = "platform-http-besteffort";
-        while (hasHttpSessions(platformId)) {
-            unregisterHttpSession(platformId);
-        }
+        const queueId = "platform-http-besteffort";
 
         const fakeRedis = new FakeRedis();
         // No requestId (best-effort mode); a job stays pending after disconnect.
@@ -1071,14 +1065,11 @@ describe("http actions", () => {
                 "httpActions:requestTimeoutMs": 30,
                 "httpActions:idleTimeoutMs": 20,
             },
-            createMessageHandlersOverride: ({ onPlatformInstance }: any) => ({
+            createMessageHandlersOverride: ({ onPersistentQueue }: any) => ({
                 credentials: (_payload: unknown, cb: (data: unknown) => void) =>
                     cb({ ok: true, id: "c1" }),
                 message: (_payload: unknown, _cb: (data: unknown) => void) => {
-                    onPlatformInstance?.({
-                        id: platformId,
-                        config: { persist: true },
-                    });
+                    onPersistentQueue(queueId);
                     // never call back -> job stays pending
                 },
             }),
@@ -1086,16 +1077,16 @@ describe("http actions", () => {
 
         const { req, res } = createReqRes({ body: [singlePayload] });
         await handlers["/sockethub-http"](req, res);
-        expect(hasHttpSessions(platformId)).toBeTrue();
+        expect(hasHttpSessions(queueId)).toBeTrue();
 
         // Disconnect while the job is still pending: tracking must survive so
         // the janitor cannot reap the platform mid-job.
         req.triggerClose();
-        expect(hasHttpSessions(platformId)).toBeTrue();
+        expect(hasHttpSessions(queueId)).toBeTrue();
 
         // Only the request timeout finally releases it.
         await new Promise((resolve) => setTimeout(resolve, 50));
-        expect(hasHttpSessions(platformId)).toBeFalse();
+        expect(hasHttpSessions(queueId)).toBeFalse();
     });
 
     it("returns an error for a malformed credentials payload instead of throwing", async () => {

@@ -38,7 +38,7 @@ export interface MessageHandlersOptions {
     clientIp?: string;
     // Socket path uses this to preserve existing ProcessManager session behavior.
     platformSessionId?: string;
-    onPlatformInstance?: (platformInstance: PlatformInstance) => void;
+    onPersistentQueue?: (queueId: string) => void;
     /** Bounded telemetry dimension identifying the public request path. */
     transport?: "socket" | "http" | "scheduler";
     /** Called only after platform and action labels pass schema validation. */
@@ -119,7 +119,7 @@ export function createMessageHandlers(
         credentialsStore,
         clientIp,
         platformSessionId,
-        onPlatformInstance,
+        onPersistentQueue,
         transport = "socket",
         onPlatformAction,
         scheduleDelivery,
@@ -261,6 +261,7 @@ export function createMessageHandlers(
                         // Credentials are registered under this session, which
                         // over HTTP is not the same as platformSessionId.
                         sessionId,
+                        onPersistentQueue,
                     );
                 } catch (err) {
                     // e.g. limits.maxPlatformInstances reached
@@ -272,9 +273,6 @@ export function createMessageHandlers(
                     if (!followedUp) {
                         newestForAccount.delete(account);
                     }
-                }
-                if (onPlatformInstance) {
-                    onPlatformInstance(platformInstance);
                 }
                 platformInstance.rememberSessionSecret(
                     sessionId,

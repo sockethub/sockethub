@@ -27,6 +27,10 @@ import {
     resolveConnectionScope,
 } from "./connection-scope.js";
 import config from "./config.js";
+import {
+    registerHttpSession,
+    unregisterHttpSession,
+} from "./http/session-registry.js";
 import PlatformInstance, {
     childPlatformConfig,
     platformInstances,
@@ -694,6 +698,29 @@ describe("PlatformInstance", () => {
                 pi.getSocket = (sessionId: string) =>
                     sessionId === "peer" ? undefined : socketMock;
                 expect(pi.hasOtherSessions("mine")).toEqual(false);
+            });
+
+            it("counts an in-flight HTTP request as another session", () => {
+                pi.registerSession("mine");
+                registerHttpSession(pi.queueId, "http:one");
+                try {
+                    expect(pi.hasOtherSessions("mine")).toBeTrue();
+                    expect(pi.hasOtherSessions("http:one")).toBeTrue();
+
+                    pi.updateIdentifier(
+                        "renamed identifier",
+                        "alice_away@irc.example.org",
+                    );
+                    expect(pi.hasOtherSessions("mine")).toBeTrue();
+
+                    pi.deregisterSession("mine");
+                    expect(pi.hasOtherSessions("http:one")).toBeFalse();
+                    registerHttpSession(pi.queueId, "http:two");
+                    expect(pi.hasOtherSessions("http:one")).toBeTrue();
+                } finally {
+                    unregisterHttpSession(pi.queueId, "http:one");
+                    unregisterHttpSession(pi.queueId, "http:two");
+                }
             });
 
             it("has a pending job until its caller is answered", async () => {
