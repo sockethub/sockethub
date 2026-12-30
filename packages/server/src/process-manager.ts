@@ -40,7 +40,9 @@ class ProcessManager {
      * @param sessionId socket id to register with the instance; absent for HTTP
      * @param credentialSessionId session the credentials were submitted under.
      *   Defaults to `sessionId`; HTTP passes its own single-use session, which
-     *   is not a socket and so is never registered.
+     *   is not a socket.
+     * @param onPersistentQueue registers the HTTP request when admitted to a
+     *   persistent worker, before a concurrent disconnect can inspect it.
      */
     async get(
         platform: string,
@@ -48,6 +50,7 @@ class ProcessManager {
         sessionId?: string,
         sessionIp?: string,
         credentialSessionId?: string,
+        onPersistentQueue?: (queueId: string) => void,
     ): Promise<PlatformInstance> {
         const platformDetails = this.init.platforms.get(platform);
         // A persistent instance is selected by actor *and* a server-derived
@@ -70,6 +73,7 @@ class ProcessManager {
                   actorId,
                   sessionIp,
                   connectionScope,
+                  onPersistentQueue,
               )
             : // ensure process is started - one for all jobs
               await this.ensureProcess(platform);
@@ -120,6 +124,7 @@ class ProcessManager {
         actor?: string,
         sessionIp?: string,
         connectionScope?: ConnectionScope,
+        onPersistentQueue?: (queueId: string) => void,
     ): Promise<PlatformInstance> {
         const identifier = getPlatformId(
             platform,
@@ -143,6 +148,7 @@ class ProcessManager {
                 actor,
                 sessionIp,
                 connectionScope,
+                onPersistentQueue,
             ),
         );
         // Park a settled (never-rejecting) copy for the next caller, and
@@ -167,6 +173,7 @@ class ProcessManager {
         actor?: string,
         sessionIp?: string,
         connectionScope?: ConnectionScope,
+        onPersistentQueue?: (queueId: string) => void,
     ): Promise<PlatformInstance> {
         const platformConfig = this.init.platforms.get(platform).config;
         let existing = platformInstances.get(identifier);
@@ -299,6 +306,9 @@ class ProcessManager {
         if (sessionId) {
             platformInstance.registerSession(sessionId, sessionIp);
         }
+        // Attach both transports before yielding. A disconnect can resume
+        // while this lookup is still returning through the promise chain.
+        onPersistentQueue?.(platformInstance.queueId);
         platformInstances.set(identifier, platformInstance);
         // Session-derived scopes are recorded against the instance so a page
         // refresh can reclaim this connection. Cleared in

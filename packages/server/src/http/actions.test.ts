@@ -1024,13 +1024,11 @@ describe("http actions", () => {
                 "httpActions:requestTimeoutMs": 20,
                 "httpActions:idleTimeoutMs": 10,
             },
-            createMessageHandlersOverride: ({ onPlatformInstance }: any) => ({
+            createMessageHandlersOverride: ({ onPersistentQueue }: any) => ({
                 credentials: (_payload: unknown, cb: (data: unknown) => void) =>
                     cb({ ok: true, id: "c1" }),
                 message: (_payload: unknown, _cb: (data: unknown) => void) => {
-                    lookups.push(() =>
-                        onPlatformInstance({ queueId, config: { persist: true } }),
-                    );
+                    lookups.push(() => onPersistentQueue(queueId));
                 },
             }),
         });
@@ -1067,14 +1065,11 @@ describe("http actions", () => {
                 "httpActions:requestTimeoutMs": 30,
                 "httpActions:idleTimeoutMs": 20,
             },
-            createMessageHandlersOverride: ({ onPlatformInstance }: any) => ({
+            createMessageHandlersOverride: ({ onPersistentQueue }: any) => ({
                 credentials: (_payload: unknown, cb: (data: unknown) => void) =>
                     cb({ ok: true, id: "c1" }),
                 message: (_payload: unknown, _cb: (data: unknown) => void) => {
-                    onPlatformInstance?.({
-                        queueId,
-                        config: { persist: true },
-                    });
+                    onPersistentQueue(queueId);
                     // never call back -> job stays pending
                 },
             }),

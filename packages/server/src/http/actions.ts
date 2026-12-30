@@ -762,14 +762,14 @@ export function registerHttpActionsRoutes(
                 scheduleDelivery: options.scheduleDelivery,
                 // Express ignores forwarding headers unless trust proxy is configured.
                 clientIp: normalizeIp(req.ip ?? req.socket.remoteAddress),
-                onPlatformInstance: (platformInstance) => {
+                onPersistentQueue: (queueId) => {
                     // A lookup can finish after timeout cleanup. Never register
                     // a request that can no longer release its session.
-                    if (completionStarted || !platformInstance.config.persist) {
+                    if (completionStarted) {
                         return;
                     }
-                    queueIds.add(platformInstance.queueId);
-                    registerHttpSession(platformInstance.queueId, sessionId);
+                    queueIds.add(queueId);
+                    registerHttpSession(queueId, sessionId);
                 },
             });
 
