@@ -24,3 +24,8 @@ export function unregisterHttpSession(platformId: string): void {
 export function hasHttpSessions(platformId: string): boolean {
     return httpSessionsByPlatform.has(platformId);
 }
+
+/** How many HTTP requests are still using this platform instance. */
+export function httpSessionCount(platformId: string): number {
+    return httpSessionsByPlatform.get(platformId) ?? 0;
+}

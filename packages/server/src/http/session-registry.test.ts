@@ -4,6 +4,7 @@
 import { describe, expect, it } from "bun:test";
 import {
     hasHttpSessions,
+    httpSessionCount,
     registerHttpSession,
     unregisterHttpSession,
 } from "./session-registry.js";
@@ -21,15 +22,19 @@ describe("http session registry", () => {
 
         registerHttpSession(platformId);
         expect(hasHttpSessions(platformId)).toBeTrue();
+        expect(httpSessionCount(platformId)).toEqual(1);
 
         registerHttpSession(platformId);
         expect(hasHttpSessions(platformId)).toBeTrue();
+        expect(httpSessionCount(platformId)).toEqual(2);
 
         unregisterHttpSession(platformId);
         expect(hasHttpSessions(platformId)).toBeTrue();
+        expect(httpSessionCount(platformId)).toEqual(1);
 
         unregisterHttpSession(platformId);
         expect(hasHttpSessions(platformId)).toBeFalse();
+        expect(httpSessionCount(platformId)).toEqual(0);
     });
 
     it("handles unregister for unknown platforms", () => {

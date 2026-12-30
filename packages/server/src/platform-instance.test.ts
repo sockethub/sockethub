@@ -27,6 +27,10 @@ import {
     resolveConnectionScope,
 } from "./connection-scope.js";
 import config from "./config.js";
+import {
+    registerHttpSession,
+    unregisterHttpSession,
+} from "./http/session-registry.js";
 import PlatformInstance, {
     childPlatformConfig,
     platformInstances,
@@ -694,6 +698,31 @@ describe("PlatformInstance", () => {
                 pi.getSocket = (sessionId: string) =>
                     sessionId === "peer" ? undefined : socketMock;
                 expect(pi.hasOtherSessions("mine")).toEqual(false);
+            });
+
+            it("counts an in-flight HTTP request as another session", () => {
+                pi.registerSession("mine");
+                registerHttpSession(pi.id);
+                try {
+                    // A socket disconnect must not close a connection an HTTP
+                    // request is still using.
+                    expect(pi.hasOtherSessions("mine")).toEqual(true);
+                    // The HTTP request itself still sees the socket session.
+                    expect(pi.hasOtherSessions("http:only")).toEqual(true);
+                } finally {
+                    unregisterHttpSession(pi.id);
+                }
+
+                pi.sessions.clear();
+                registerHttpSession(pi.id);
+                try {
+                    expect(pi.hasOtherSessions("http:only")).toEqual(false);
+                    registerHttpSession(pi.id);
+                    expect(pi.hasOtherSessions("http:only")).toEqual(true);
+                } finally {
+                    unregisterHttpSession(pi.id);
+                    unregisterHttpSession(pi.id);
+                }
             });
 
             it("has a pending job until its caller is answered", async () => {

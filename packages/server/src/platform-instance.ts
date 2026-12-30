@@ -28,6 +28,7 @@ import {
     reassignAnonymousScopes,
     reassignPendingScopes,
 } from "./connection-scope.js";
+import { httpSessionCount } from "./http/session-registry.js";
 import { getSocket } from "./listener.js";
 import {
     derivePlatformCredentialsSecret,
@@ -594,8 +595,10 @@ export default class PlatformInstance {
     }
 
     /**
-     * Whether a session other than `sessionId` is attached with an open
-     * socket. One the janitor has yet to drop does not count.
+     * Whether a session other than `sessionId` is still using this connection.
+     * A socket the janitor has yet to drop does not count. HTTP requests have
+     * no socket: they are counted while the request is in flight, and the
+     * disconnecting HTTP session itself is excluded.
      */
     public hasOtherSessions(sessionId: string): boolean {
         for (const sid of this.sessions) {
@@ -603,7 +606,11 @@ export default class PlatformInstance {
                 return true;
             }
         }
-        return false;
+        const httpCount = httpSessionCount(this.id);
+        if (sessionId.startsWith("http:")) {
+            return httpCount > 1;
+        }
+        return httpCount > 0;
     }
 
     /**
