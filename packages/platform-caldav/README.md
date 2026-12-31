@@ -279,9 +279,9 @@ rescheduled occurrences appear as additional items. An event or task with no
 `SUMMARY` is returned with its UID as `name`. Components the platform cannot
 represent are skipped and logged rather than failing the whole feed. An
 all-day event without an end
-lasts one day when matching a range. Feeds larger than 10 MiB are rejected,
-and the same HTTPS and private-address policies apply as for CalDAV servers,
-including on every redirect.
+lasts one day when matching a range. Feeds larger than 10 MiB after
+decompression are rejected, and the same HTTPS and private-address policies
+apply as for CalDAV servers, including on every redirect.
 
 ### Create an event
 

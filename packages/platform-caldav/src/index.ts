@@ -29,8 +29,30 @@ import type {
 const { createGuardedDispatcher, fetch: undiciFetch } = getHttpTransport();
 
 const CONTEXT = buildCanonicalContext(PlatformCalDavSchema.contextUrl);
-const MAX_FEED_BYTES = 10 * 1024 * 1024;
+/**
+ * Largest feed read, counted after decompression. The dispatcher's own cap
+ * counts bytes on the wire, so a small gzip response could otherwise expand
+ * without limit and take down the shared CalDAV process.
+ */
+export const MAX_FEED_BYTES = 10 * 1024 * 1024;
 const MAX_FEED_REDIRECTS = 5;
+
+/** Read a feed body, giving up once it exceeds `maxBytes` after decoding. */
+export async function readFeedBody(
+    body: Iterable<Uint8Array> | AsyncIterable<Uint8Array> | null,
+    maxBytes: number,
+): Promise<string> {
+    const chunks: Array<Uint8Array> = [];
+    let total = 0;
+    for await (const chunk of body ?? []) {
+        total += chunk.byteLength;
+        if (total > maxBytes) {
+            throw new Error(`feed is larger than ${maxBytes} bytes`);
+        }
+        chunks.push(chunk);
+    }
+    return new TextDecoder().decode(Buffer.concat(chunks));
+}
 
 /**
  * `fetch` that honours an undici `dispatcher`. Defaults to undici's own
@@ -391,8 +413,12 @@ export default class CalDav implements PlatformInterface {
                 throw new CalDavFailure("caldav:feed-failed");
             }
             try {
-                return { url: current, body: await response.text() };
+                return {
+                    url: current,
+                    body: await readFeedBody(response.body, MAX_FEED_BYTES),
+                };
             } catch (error) {
+                await response.body?.cancel().catch(() => {});
                 throw new CalDavFailure("caldav:feed-failed", error);
             }
         }
