@@ -7,6 +7,45 @@ const { createGuardedDispatcher, fetch: undiciFetch } = getHttpTransport();
 
 const MAX_REDIRECTS = 5;
 const MAX_AUTH_ATTEMPTS = 2;
+/** Default decoded-body cap, matching the dispatcher's wire cap. */
+const DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
+
+/**
+ * Read a body as text, giving up once the decoded size exceeds `maxBytes`.
+ * The guarded dispatcher counts bytes on the wire, and gzip can expand far
+ * past that.
+ */
+async function readTextCapped(
+    body: ReadableStream<Uint8Array> | null,
+    maxBytes: number,
+    tooLargeCode: string,
+): Promise<string> {
+    if (!body) return "";
+    const reader = body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            total += value.byteLength;
+            if (total > maxBytes) {
+                await reader.cancel().catch(() => {});
+                throw new DavFailure(tooLargeCode);
+            }
+            chunks.push(value);
+        }
+    } finally {
+        reader.releaseLock();
+    }
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+        bytes.set(chunk, offset);
+        offset += chunk.byteLength;
+    }
+    return new TextDecoder().decode(bytes);
+}
 
 export type DavAuthentication =
     | { username: string; password: string }
@@ -419,6 +458,7 @@ const xmlEscape = (value: string) =>
 export class DavClient {
     private readonly dispatcher: Agent;
     private readonly fetchImpl: DavFetch;
+    private readonly maxResponseBytes: number;
     private authenticationScheme?: "basic" | "digest";
     private challenge?: DigestChallenge;
     private nonceCount = 0;
@@ -443,10 +483,11 @@ export class DavClient {
             throw new DavFailure(`${errorPrefix}:https-required`);
         this.serviceUrl.username = "";
         this.serviceUrl.password = "";
+        this.maxResponseBytes =
+            networkOptions.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
         this.dispatcher = createGuardedDispatcher({
             allowPrivateAddresses: networkOptions.allowPrivateAddresses,
-            maxResponseBytes:
-                networkOptions.maxResponseBytes ?? 10 * 1024 * 1024,
+            maxResponseBytes: this.maxResponseBytes,
         });
         this.fetchImpl =
             networkOptions.fetch ?? (undiciFetch as unknown as DavFetch);
@@ -565,6 +606,23 @@ export class DavClient {
         return response;
     }
 
+    /**
+     * Read a DAV response as text without letting decompression exceed the
+     * same byte cap the dispatcher applies on the wire.
+     */
+    async readResponseText(response: Response): Promise<string> {
+        try {
+            return await readTextCapped(
+                response.body,
+                this.maxResponseBytes,
+                `${this.errorPrefix}:response-too-large`,
+            );
+        } catch (error) {
+            if (error instanceof DavFailure) throw error;
+            throw new DavFailure(`${this.errorPrefix}:invalid-response`, error);
+        }
+    }
+
     async propfind(
         url: URL,
         depth: 0 | 1,
@@ -613,14 +671,15 @@ export class DavClient {
         try {
             responses = asArray(
                 (
-                    parseDavXml(await response.text(), {
+                    parseDavXml(await this.readResponseText(response), {
                         parseTagValue: false,
                     }).multistatus as Record<string, unknown> | undefined
                 )?.response as
                     | Record<string, unknown>
                     | Record<string, unknown>[],
             );
-        } catch {
+        } catch (error) {
+            if (error instanceof DavFailure) throw error;
             throw new DavFailure(`${this.errorPrefix}:invalid-response`);
         }
         const token = successfulProps(responses[0] ?? {})["sync-token"];
@@ -675,8 +734,13 @@ export class DavClient {
         if (response.status !== 207) {
             let body = "";
             try {
-                body = await response.text();
-            } catch {
+                body = await this.readResponseText(response);
+            } catch (error) {
+                if (
+                    error instanceof DavFailure &&
+                    error.code.endsWith(":response-too-large")
+                )
+                    throw error;
                 // The status alone decides below.
             }
             const preconditions = davPreconditions(body);
@@ -697,12 +761,13 @@ export class DavClient {
         }
         let multistatus: Record<string, unknown>;
         try {
-            const parsed = parseDavXml(await response.text(), {
+            const parsed = parseDavXml(await this.readResponseText(response), {
                 parseTagValue: false,
             }).multistatus;
             if (!parsed || typeof parsed !== "object") throw new Error();
             multistatus = parsed as Record<string, unknown>;
-        } catch {
+        } catch (error) {
+            if (error instanceof DavFailure) throw error;
             throw new DavFailure(`${this.errorPrefix}:invalid-response`);
         }
         const token = multistatus["sync-token"];
@@ -826,14 +891,15 @@ export class DavClient {
         response: Response,
     ): Promise<Record<string, unknown>[]> {
         try {
-            const parsed = parseDavXml(await response.text());
+            const parsed = parseDavXml(await this.readResponseText(response));
             return asArray(
                 (parsed.multistatus as Record<string, unknown> | undefined)
                     ?.response as
                     | Record<string, unknown>
                     | Record<string, unknown>[],
             );
-        } catch {
+        } catch (error) {
+            if (error instanceof DavFailure) throw error;
             throw new DavFailure(`${this.errorPrefix}:invalid-response`);
         }
     }

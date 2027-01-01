@@ -269,8 +269,9 @@ export class CardDavClient extends DavClient {
         if (!current.ok)
             return rejectDavResponse(current, "carddav:update-failed");
         let stored: Contact;
+        const storedText = await this.readResponseText(current);
         try {
-            stored = parseVCard(await current.text(), input.id, input.etag);
+            stored = parseVCard(storedText, input.id, input.etag);
         } catch {
             throw new DavFailure("carddav:unsupported-update");
         }
