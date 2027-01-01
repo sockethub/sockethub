@@ -94,7 +94,7 @@ jobs:
       # The article platform's heap limit relies on the server's Node; check
       # the oldest version the engines field allows.
       - name: Use Node 20
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '20.19'
 
@@ -273,7 +273,7 @@ jobs:
         with:
           bun-version: latest
       - name: Use Node ${{ matrix.node-version }}
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: ${{ matrix.node-version }}
       - run: bun install
