@@ -74,7 +74,8 @@ export async function readCappedJson(
 
 /**
  * Decode a page with the charset from its meta tag, then its Content-Type,
- * then a guess from the bytes: older pages often declare none.
+ * then a guess from the bytes: older pages often declare none, or one the
+ * runtime does not know, such as `cp932`.
  */
 export function decodeHtml(
     bytes: Uint8Array,
@@ -84,15 +85,23 @@ export function decodeHtml(
         bytes.subarray(0, CHARSET_SNIFF_BYTES),
     );
     // The repeat is bounded so a page of unclosed tags stays cheap to search.
-    const charset =
-        /<meta\b[^>]{0,512}?charset\s*=\s*["']?([^"'\s;>]+)/i.exec(head)?.[1] ??
-        /charset\s*=\s*["']?([^"'\s;]+)/i.exec(contentType ?? "")?.[1] ??
-        detect(bytes) ??
-        "utf-8";
+    const declared = [
+        /<meta\b[^>]{0,512}?charset\s*=\s*["']?([^"'\s;>]+)/i.exec(head)?.[1],
+        /charset\s*=\s*["']?([^"'\s;]+)/i.exec(contentType ?? "")?.[1],
+    ];
+    const decoder =
+        declared.map(decoderFor).find(Boolean) ??
+        decoderFor(detect(bytes)) ??
+        new TextDecoder();
+    return decoder.decode(bytes);
+}
+
+/** A decoder for `charset`, or undefined when the runtime has none. */
+function decoderFor(charset?: string | null): TextDecoder | undefined {
+    if (!charset) return undefined;
     try {
-        return new TextDecoder(charset).decode(bytes);
+        return new TextDecoder(charset);
     } catch {
-        // Not a charset the runtime knows.
-        return new TextDecoder().decode(bytes);
+        return undefined;
     }
 }

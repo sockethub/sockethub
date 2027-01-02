@@ -39,6 +39,9 @@ describe("metadata response cap", () => {
             "hex",
         );
         expect(decodeHtml(bytes, "text/html")).toContain("今日はいい天気");
+        expect(decodeHtml(bytes, "text/html; charset=cp932")).toContain(
+            "今日はいい天気",
+        );
     });
 
     it("prefers the charset a page declares over its Content-Type", () => {
