@@ -8,9 +8,15 @@ import type {
     PlatformSession,
 } from "@sockethub/schemas";
 import { markExpectedError, toError } from "@sockethub/util/error";
-import { getHttpTransport } from "@sockethub/util/net";
+import { assertHttpUrl, getHttpTransport } from "@sockethub/util/net";
 import ogs from "open-graph-scraper";
 import packageJson from "../package.json" with { type: "json" };
+import {
+    decodeHtml,
+    readCappedBytes,
+    readCappedJson,
+    readCappedText,
+} from "./body";
 import { schemaOrgEvent } from "./event";
 import {
     extractAmazonImage,
@@ -44,6 +50,19 @@ import {
 import { PlatformMetadataSchema } from "./schema";
 
 const { createGuardedDispatcher, fetch: undiciFetch } = getHttpTransport();
+
+/**
+ * Links to files, which get a card naming the file instead of a fetch. Image
+ * suffixes are left out: those links are probed first, and some serve HTML.
+ */
+const FILE_EXTENSION =
+    /\.(docx?|xlsx?|pptx?|3gp|avi|mov|mp4|m4v|m4a|mp3|mkv|ogv|ogm|ogg|oga|webm|wav|zip|rar|tar|tgz|gz|tbz2|bz2|txt|pdf)$/i;
+
+/** Parse a fetched page, keeping the URL it was finally served from. */
+async function parsePage(page: { html: string; url: string }) {
+    const scraped = await ogs({ html: page.html });
+    return { ...scraped, response: { ...scraped.response, url: page.url } };
+}
 
 /**
  * Sent with every outbound request. Sites gate their scraper-facing
@@ -343,7 +362,7 @@ export default class Metadata implements PlatformInterface {
             if (!res.ok) {
                 throw new Error(`YouTube oEmbed returned HTTP ${res.status}`);
             }
-            const embed = parseYouTubeOEmbed(await res.json());
+            const embed = parseYouTubeOEmbed(await readCappedJson(res));
             if (!embed) {
                 throw new Error("YouTube oEmbed returned an invalid payload");
             }
@@ -377,7 +396,7 @@ export default class Metadata implements PlatformInterface {
                 await res.body?.cancel().catch(() => undefined);
                 throw new Error(`Facebook embed returned HTTP ${res.status}`);
             }
-            const image = extractFacebookEmbedImage(await res.text());
+            const image = extractFacebookEmbedImage(await readCappedText(res));
             if (!image) {
                 throw new Error("Facebook embed contained no CDN image");
             }
@@ -403,7 +422,7 @@ export default class Metadata implements PlatformInterface {
             } as RequestInit & {
                 dispatcher: ReturnType<typeof createGuardedDispatcher>;
             });
-            const status = (await res.json()) as FxTwitterStatus;
+            const status = (await readCappedJson(res)) as FxTwitterStatus;
             const page = tweetToPageObject(status);
             if (page) {
                 job.actor.id = page.url || job.actor.id;
@@ -591,7 +610,7 @@ export default class Metadata implements PlatformInterface {
             if (!res.ok) {
                 throw new Error(`Reddit oEmbed returned HTTP ${res.status}`);
             }
-            const embed = parseRedditOEmbed(await res.json());
+            const embed = parseRedditOEmbed(await readCappedJson(res));
             if (!embed)
                 throw new Error("Reddit oEmbed returned an invalid payload");
             const image = redditOEmbedImage(embed);
@@ -633,74 +652,28 @@ export default class Metadata implements PlatformInterface {
               ? this.compatUserAgent()
               : this.userAgent();
         // The server fetches whatever URL a client puts in actor.id, so guard
-        // it against SSRF and oversized responses. open-graph-scraper forwards
-        // `fetchOptions` to its undici fetch; the guarded dispatcher refuses to
-        // connect to private/loopback/metadata addresses (including across
-        // redirect hops) and caps the response body. The escape hatch is set
-        // via packageConfig — see the package README.
-        const dispatcher = this.getDispatcher();
+        // it against SSRF and oversized responses. The guarded dispatcher
+        // refuses private/loopback/metadata addresses (including across
+        // redirect hops) and caps bytes on the wire. The decoded body is
+        // capped separately, because gzip can expand far past that.
+        // The escape hatch is set via packageConfig — see the package README.
         // YouTube truncates its Open Graph description; the full text lives
         // in the watch page's player JSON, so capture it while scraping.
         let youtubeDescription: string | undefined;
         this.log.debug(`scrape started for ${job.actor.id} via ${scrapeUrl}`);
-        const options = {
-            url: scrapeUrl,
-            // Keep the complete Reddit oEmbed + scrape pipeline within the
-            // HTTP action request deadline. OGS uses this for its Undici
-            // request signal; spelling it out avoids relying on its default.
-            timeout: scrapeTimeoutMs / 1_000,
-            // open-graph-scraper *replaces* (does not merge) the default URL
-            // validator settings, so we restate the defaults and only relax
-            // require_tld. This lets the scraper accept TLD-less hosts such as
-            // `localhost` and intranet names. Private/loopback destinations are
-            // blocked at the connection layer by the guarded dispatcher above.
-            urlValidatorSettings: {
-                allow_fragments: true,
-                allow_protocol_relative_urls: false,
-                allow_query_components: true,
-                allow_trailing_dot: false,
-                allow_underscores: false,
-                protocols: ["http", "https"],
-                require_host: true,
-                require_port: false,
-                require_protocol: false,
-                require_tld: false,
-                require_valid_protocol: true,
-                validate_length: true,
-            },
-            fetchOptions: {
-                dispatcher,
-                headers: { "user-agent": userAgent },
-            } as RequestInit & {
-                dispatcher: ReturnType<typeof createGuardedDispatcher>;
-            },
-        };
-        // OGS's internal fetch can remain pending under the platform's Bun
-        // development runtime even after its AbortSignal fires. Reddit is the
-        // path where this is reproducible, so fetch that HTML with the same
-        // explicit Undici client used by oEmbed and let OGS only parse it.
-        // YouTube takes the same path so the player JSON is available here.
-        const scrape =
-            isRedditUrl(job.actor.id) || youtubeVideo
-                ? this.fetchImpl(scrapeUrl, {
-                      dispatcher,
-                      headers: { "user-agent": userAgent },
-                      signal: AbortSignal.timeout(SCRAPE_TIMEOUT_MS),
-                  } as RequestInit & {
-                      dispatcher: ReturnType<typeof createGuardedDispatcher>;
-                  }).then(async (res) => {
-                      if (!res.ok) {
-                          throw new Error(
-                              `metadata scrape returned HTTP ${res.status}`,
-                          );
-                      }
-                      const html = await res.text();
-                      if (youtubeVideo) {
-                          youtubeDescription = extractYouTubeDescription(html);
-                      }
-                      return ogs({ html });
-                  })
-                : ogs(options);
+        // Fetch the page here and let OGS only parse it. Given a URL, OGS reads
+        // the whole body with no limit on its decompressed size.
+        const scrape = this.fetchHtml(
+            scrapeUrl,
+            userAgent,
+            scrapeTimeoutMs,
+            !isRedditUrl(job.actor.id) && !youtubeVideo,
+        ).then((page) => {
+            if (youtubeVideo) {
+                youtubeDescription = extractYouTubeDescription(page.html);
+            }
+            return parsePage(page);
+        });
         withDeadline(scrape, scrapeTimeoutMs)
             .then(async (data) => {
                 let { result } = data;
@@ -722,7 +695,12 @@ export default class Metadata implements PlatformInterface {
                 ) {
                     try {
                         const canonical = await withDeadline(
-                            ogs({ ...options, url: result.ogUrl }),
+                            this.fetchHtml(
+                                result.ogUrl,
+                                userAgent,
+                                SCRAPE_TIMEOUT_MS,
+                                true,
+                            ).then(parsePage),
                             SCRAPE_TIMEOUT_MS,
                         );
                         const canonicalOgUrl =
@@ -947,6 +925,63 @@ export default class Metadata implements PlatformInterface {
                     ),
                 );
             });
+    }
+
+    /**
+     * Fetch a page through the guarded dispatcher and decode it, refusing a
+     * body over the limit once decompressed. `htmlOnly` also asks for HTML and
+     * turns other content away; Reddit and YouTube get a bare request.
+     */
+    private async fetchHtml(
+        pageUrl: string,
+        userAgent: string,
+        timeoutMs: number,
+        htmlOnly: boolean,
+    ): Promise<{ html: string; url: string }> {
+        // Clients may leave the scheme out, as in `example.com/page`.
+        const url = /^[a-z][a-z0-9+.-]*:\/\//i.test(pageUrl)
+            ? pageUrl
+            : `http://${pageUrl}`;
+        const { href, pathname } = assertHttpUrl(url);
+        if (htmlOnly && FILE_EXTENSION.test(pathname)) {
+            throw new Error("Must scrape an HTML page");
+        }
+        let res: Response;
+        try {
+            res = (await this.fetchImpl(url, {
+                dispatcher: this.getDispatcher(),
+                headers: {
+                    ...(htmlOnly ? { origin: href, accept: "text/html" } : {}),
+                    "user-agent": userAgent,
+                },
+                signal: AbortSignal.timeout(timeoutMs),
+            })) as unknown as Response;
+        } catch (err) {
+            // Undici says only "fetch failed"; the cause has the reason.
+            const cause = (err as Error).cause;
+            if (!(cause instanceof Error)) throw err;
+            const { code } = cause as NodeJS.ErrnoException;
+            // These messages can hold a resolved address, so keep them back.
+            throw /^(ENOTFOUND|EHOSTUNREACH|ENETUNREACH)$/.test(code ?? "")
+                ? new Error("Page not found")
+                : cause;
+        }
+        if (!res.ok) {
+            await res.body?.cancel().catch(() => undefined);
+            throw new Error(`metadata scrape returned HTTP ${res.status}`);
+        }
+        const contentType = res.headers.get("content-type");
+        if (
+            htmlOnly &&
+            contentType &&
+            !contentType.toLowerCase().includes("text/")
+        ) {
+            await res.body?.cancel().catch(() => undefined);
+            throw new Error("Must scrape an HTML page");
+        }
+        const html = decodeHtml(await readCappedBytes(res), contentType);
+        if (!html) throw new Error("Page not found");
+        return { html, url: res.url || url };
     }
 
     cleanup(cb: PlatformCallback) {

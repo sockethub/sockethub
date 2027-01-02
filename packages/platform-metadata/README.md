@@ -212,7 +212,8 @@ exhaustion. The fetch runs through a guarded connection layer that:
   address. The local-use NAT64 prefix `64:ff9b:1::/48` is refused entirely.
   The ranges are listed under
   [Outbound URL guard](../../docs/configuration.md#outbound-url-guard);
-* caps the response body size.
+* caps the response body at 5 MiB received and 5 MiB after decompression
+  (a missing or lying `Content-Length` does not bypass the decoded cap).
 
 ### `allowPrivateAddresses`
 
