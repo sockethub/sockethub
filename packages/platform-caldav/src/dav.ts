@@ -314,7 +314,7 @@ export class CalDavClient extends DavClient {
             return rejectDavResponse(current, "caldav:not-found");
         if (!current.ok)
             return rejectDavResponse(current, "caldav:update-failed");
-        const stored = await current.text();
+        const stored = await this.readResponseText(current);
         if (!isUpdateSupported(stored))
             throw new CalDavFailure("caldav:unsupported-update");
         const replacement = typeof body === "function" ? body(stored) : body;

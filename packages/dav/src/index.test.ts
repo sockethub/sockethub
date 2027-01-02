@@ -69,6 +69,46 @@ describe("shared DAV helpers", () => {
         ).toThrow(new DavFailure("davtest:invalid-url"));
     });
 
+    it("rejects a decoded body larger than maxResponseBytes", async () => {
+        const fetch: DavFetch = async () =>
+            new Response("x".repeat(64), { status: 207 });
+        const client = new DavClient(
+            "https://dav.example/",
+            { token: "token" },
+            "davtest",
+            15_000,
+            { fetch, maxResponseBytes: 32 },
+        );
+        await expect(
+            client.propfind(new URL("https://dav.example/"), 0, "<d:propfind/>"),
+        ).rejects.toEqual(new DavFailure("davtest:response-too-large"));
+        await client.close();
+    });
+
+    it("rejects a gzip body that expands past maxResponseBytes", async () => {
+        const decoded = new TextEncoder().encode("a".repeat(10_000));
+        const gzipped = Bun.gzipSync(decoded);
+        expect(gzipped.byteLength).toBeLessThan(100);
+        const fetch: DavFetch = async () =>
+            new Response(
+                new Blob([gzipped])
+                    .stream()
+                    .pipeThrough(new DecompressionStream("gzip")),
+                { status: 207 },
+            );
+        const client = new DavClient(
+            "https://dav.example/",
+            { token: "token" },
+            "davtest",
+            15_000,
+            { fetch, maxResponseBytes: 1_000 },
+        );
+        await expect(
+            client.propfind(new URL("https://dav.example/"), 0, "<d:propfind/>"),
+        ).rejects.toEqual(new DavFailure("davtest:response-too-large"));
+        await client.close();
+    });
+
     it("rejects cross-origin and unsafe write redirects", async () => {
         const fetch: DavFetch = async () =>
             new Response(null, {
