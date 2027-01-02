@@ -8,13 +8,15 @@ import type {
     PlatformSession,
 } from "@sockethub/schemas";
 import { markExpectedError, toError } from "@sockethub/util/error";
-import {
-    DEFAULT_MAX_RESPONSE_BYTES,
-    getHttpTransport,
-} from "@sockethub/util/net";
+import { assertHttpUrl, getHttpTransport } from "@sockethub/util/net";
 import ogs from "open-graph-scraper";
 import packageJson from "../package.json" with { type: "json" };
-import { MetadataTooLargeError, readCappedJson, readCappedText } from "./body";
+import {
+    decodeHtml,
+    readCappedBytes,
+    readCappedJson,
+    readCappedText,
+} from "./body";
 import { schemaOrgEvent } from "./event";
 import {
     extractAmazonImage,
@@ -48,9 +50,19 @@ import {
 import { PlatformMetadataSchema } from "./schema";
 
 const { createGuardedDispatcher, fetch: undiciFetch } = getHttpTransport();
-/** Same decoded-body cap as the dispatcher's default wire cap. */
-export const MAX_METADATA_BYTES = DEFAULT_MAX_RESPONSE_BYTES;
-export { MetadataTooLargeError };
+
+/**
+ * Links to files, which get a card naming the file instead of a fetch. Image
+ * suffixes are left out: those links are probed first, and some serve HTML.
+ */
+const FILE_EXTENSION =
+    /\.(docx?|xlsx?|pptx?|3gp|avi|mov|mp4|m4v|m4a|mp3|mkv|ogv|ogm|ogg|oga|webm|wav|zip|rar|tar|tgz|gz|tbz2|bz2|txt|pdf)$/i;
+
+/** Parse a fetched page, keeping the URL it was finally served from. */
+async function parsePage(page: { html: string; url: string }) {
+    const scraped = await ogs({ html: page.html });
+    return { ...scraped, response: { ...scraped.response, url: page.url } };
+}
 
 /**
  * Sent with every outbound request. Sites gate their scraper-facing
@@ -649,23 +661,18 @@ export default class Metadata implements PlatformInterface {
         // in the watch page's player JSON, so capture it while scraping.
         let youtubeDescription: string | undefined;
         this.log.debug(`scrape started for ${job.actor.id} via ${scrapeUrl}`);
-        // Fetch HTML ourselves so the decoded body can be capped. OGS would
-        // otherwise call `response.arrayBuffer()`, and gzip can expand far
-        // past the dispatcher's wire-size limit. Reddit and YouTube already
-        // took this path; YouTube still needs the HTML for player JSON.
+        // Fetch the page here and let OGS only parse it. Given a URL, OGS reads
+        // the whole body with no limit on its decompressed size.
         const scrape = this.fetchHtml(
             scrapeUrl,
             userAgent,
             scrapeTimeoutMs,
-        ).then(async (page) => {
+            !isRedditUrl(job.actor.id) && !youtubeVideo,
+        ).then((page) => {
             if (youtubeVideo) {
                 youtubeDescription = extractYouTubeDescription(page.html);
             }
-            const scraped = await ogs({ html: page.html });
-            return {
-                ...scraped,
-                response: { ...scraped.response, url: page.url },
-            };
+            return parsePage(page);
         });
         withDeadline(scrape, scrapeTimeoutMs)
             .then(async (data) => {
@@ -692,16 +699,8 @@ export default class Metadata implements PlatformInterface {
                                 result.ogUrl,
                                 userAgent,
                                 SCRAPE_TIMEOUT_MS,
-                            ).then(async (page) => {
-                                const scraped = await ogs({ html: page.html });
-                                return {
-                                    ...scraped,
-                                    response: {
-                                        ...scraped.response,
-                                        url: page.url,
-                                    },
-                                };
-                            }),
+                                true,
+                            ).then(parsePage),
                             SCRAPE_TIMEOUT_MS,
                         );
                         const canonicalOgUrl =
@@ -929,34 +928,60 @@ export default class Metadata implements PlatformInterface {
     }
 
     /**
-     * Fetch a page through the guarded dispatcher and refuse a decoded body
-     * larger than {@link MAX_METADATA_BYTES}.
+     * Fetch a page through the guarded dispatcher and decode it, refusing a
+     * body over the limit once decompressed. `htmlOnly` also asks for HTML and
+     * turns other content away; Reddit and YouTube get a bare request.
      */
     private async fetchHtml(
-        url: string,
+        pageUrl: string,
         userAgent: string,
         timeoutMs: number,
+        htmlOnly: boolean,
     ): Promise<{ html: string; url: string }> {
-        const res = await this.fetchImpl(url, {
-            dispatcher: this.getDispatcher(),
-            headers: { "user-agent": userAgent },
-            signal: AbortSignal.timeout(timeoutMs),
-        } as RequestInit & {
-            dispatcher: ReturnType<typeof createGuardedDispatcher>;
-        });
-        if (res.ok === false) {
+        // Clients may leave the scheme out, as in `example.com/page`.
+        const url = /^[a-z][a-z0-9+.-]*:\/\//i.test(pageUrl)
+            ? pageUrl
+            : `http://${pageUrl}`;
+        const { href, pathname } = assertHttpUrl(url);
+        if (htmlOnly && FILE_EXTENSION.test(pathname)) {
+            throw new Error("Must scrape an HTML page");
+        }
+        let res: Response;
+        try {
+            res = (await this.fetchImpl(url, {
+                dispatcher: this.getDispatcher(),
+                headers: {
+                    ...(htmlOnly ? { origin: href, accept: "text/html" } : {}),
+                    "user-agent": userAgent,
+                },
+                signal: AbortSignal.timeout(timeoutMs),
+            })) as unknown as Response;
+        } catch (err) {
+            // Undici says only "fetch failed"; the cause has the reason.
+            const cause = (err as Error).cause;
+            if (!(cause instanceof Error)) throw err;
+            const { code } = cause as NodeJS.ErrnoException;
+            // These messages can hold a resolved address, so keep them back.
+            throw /^(ENOTFOUND|EHOSTUNREACH|ENETUNREACH)$/.test(code ?? "")
+                ? new Error("Page not found")
+                : cause;
+        }
+        if (!res.ok) {
             await res.body?.cancel().catch(() => undefined);
             throw new Error(`metadata scrape returned HTTP ${res.status}`);
         }
-        const contentType = res.headers?.get?.("content-type") ?? null;
-        if (contentType && !contentType.toLowerCase().includes("text/")) {
+        const contentType = res.headers.get("content-type");
+        if (
+            htmlOnly &&
+            contentType &&
+            !contentType.toLowerCase().includes("text/")
+        ) {
             await res.body?.cancel().catch(() => undefined);
             throw new Error("Must scrape an HTML page");
         }
-        return {
-            html: await readCappedText(res, MAX_METADATA_BYTES, contentType),
-            url: res.url || url,
-        };
+        const html = decodeHtml(await readCappedBytes(res), contentType);
+        if (!html) throw new Error("Page not found");
+        return { html, url: res.url || url };
     }
 
     cleanup(cb: PlatformCallback) {

@@ -100,7 +100,7 @@ describe("metadata fetch SSRF hardening", () => {
         fetchedUrls.length = 0;
     });
 
-    it("passes a guarded undici dispatcher to open-graph-scraper", async () => {
+    it("fetches pages through a guarded undici dispatcher", async () => {
         ogsBehavior = () => Promise.resolve({ result: {} });
         await runFetch(makePlatform());
         expect(lastFetchInit?.dispatcher).toBeInstanceOf(Agent);
@@ -445,7 +445,7 @@ describe("facebook scrape", () => {
                     ? "https://www.facebook.com/login/?next=https%3A%2F%2Fwww.facebook.com%2Freel%2F123%2F"
                     : String(url),
                 headers: new Headers({ "content-type": "text/html" }),
-                text: () => Promise.resolve("<html></html>"),
+                body: htmlResponse().body,
             })) as any;
         ogsBehavior = () =>
             lastFetchUrl === "https://www.facebook.com/share/r/abc/"
@@ -726,14 +726,11 @@ describe("reddit structured metadata", () => {
         // biome-ignore lint/suspicious/noExplicitAny: controlled Reddit fetch stub
         globalThis.fetch = ((url: URL, options?: RequestInit) => {
             fetchCalls.push({ url: String(url), options });
-            return Promise.resolve({
-                ok: true,
-                status: 200,
-                json: () =>
-                    Promise.resolve([
-                        { data: { children: [{ data: postResponse }] } },
-                    ]),
-            });
+            return Promise.resolve(
+                Response.json([
+                    { data: { children: [{ data: postResponse }] } },
+                ]),
+            );
         }) as any;
     });
 
@@ -861,11 +858,7 @@ describe("reddit structured metadata", () => {
         // the job fails, but as an expected operational outcome.
         redditJsonBehavior = () => Promise.reject(new Error("no JSON"));
         globalThis.fetch = (() =>
-            Promise.resolve({
-                ok: false,
-                status: 400,
-                json: () => Promise.reject(new Error("no body")),
-            })) as any;
+            Promise.resolve(new Response(null, { status: 400 }))) as any;
         const { err } = await runFetch(
             makePlatform(),
             "https://www.reddit.com/gallery/abc123",
@@ -880,15 +873,12 @@ describe("reddit structured metadata", () => {
     it("falls back to oEmbed when Reddit JSON fails", async () => {
         redditJsonBehavior = () => Promise.reject(new Error("JSON down"));
         globalThis.fetch = ((url: URL) =>
-            Promise.resolve({
-                      ok: true,
-                      status: 200,
-                      json: () =>
-                          Promise.resolve({
-                              title: "Fallback title",
-                              provider_name: "reddit",
-                          }),
-                  })) as any;
+            Promise.resolve(
+                Response.json({
+                    title: "Fallback title",
+                    provider_name: "reddit",
+                }),
+            )) as any;
         const { err, result } = await runFetch(
             makePlatform(),
             "https://reddit.com/r/words/comments/abc123/post/",
@@ -958,25 +948,18 @@ describe("youtube video resolution", () => {
                 watchUserAgent = (
                     options?.headers as Record<string, string> | undefined
                 )?.["user-agent"];
-                return Promise.resolve({
-                    ok: true,
-                    status: 200,
-                    text: () => Promise.resolve(youtubeHtml),
-                });
+                return Promise.resolve(htmlResponse(youtubeHtml));
             }
-            return Promise.resolve({
-                ok: true,
-                status: 200,
-                json: () =>
-                    Promise.resolve({
-                        title: "oEmbed title",
-                        provider_name: "YouTube",
-                        thumbnail_url:
-                            "https://i.ytimg.com/vi/eJnBBLKCLjE/hqdefault.jpg",
-                        thumbnail_width: 480,
-                        thumbnail_height: 360,
-                    }),
-            });
+            return Promise.resolve(
+                Response.json({
+                    title: "oEmbed title",
+                    provider_name: "YouTube",
+                    thumbnail_url:
+                        "https://i.ytimg.com/vi/eJnBBLKCLjE/hqdefault.jpg",
+                    thumbnail_width: 480,
+                    thumbnail_height: 360,
+                }),
+            );
         }) as any;
     });
 
@@ -1096,12 +1079,8 @@ describe("twitter status resolution", () => {
         globalThis.fetch = ((url: string, init: Record<string, unknown>) => {
             fetchedUrl = String(url);
             fetchedInit = init;
-            if (String(url).includes("api.fxtwitter.com")) {
-                return Promise.resolve({
-                    ok: true,
-                    status: 200,
-                    json: () => tweetResponse(),
-                });
+            if (new URL(url).hostname === "api.fxtwitter.com") {
+                return tweetResponse().then((status) => Response.json(status));
             }
             return Promise.resolve(htmlResponse());
         }) as any;
@@ -1262,6 +1241,19 @@ describe("non-HTML links", () => {
         expect(err).toBeNull();
         // biome-ignore lint/suspicious/noExplicitAny: test result shape
         expect((result as any).object.title).toEqual("b.pdf");
+    });
+});
+
+describe("page requests", () => {
+    it("defaults to http for a link without a scheme", async () => {
+        const { err } = await runFetch(makePlatform(), "example.com/page");
+        expect(err).toBeNull();
+        expect(lastFetchUrl).toEqual("http://example.com/page");
+    });
+
+    it("asks for HTML", async () => {
+        await runFetch(makePlatform());
+        expect(lastFetchInit?.headers?.accept).toEqual("text/html");
     });
 });
 
