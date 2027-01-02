@@ -2,7 +2,7 @@ import { describe, expect, it, spyOn } from "bun:test";
 import type { PlatformSession } from "@sockethub/schemas";
 import Ajv from "ajv";
 import { CalDavClient, CalDavFailure } from "./dav.js";
-import CalDav, { assertCalendarResource } from "./index.js";
+import CalDav, { assertCalendarResource, MAX_FEED_BYTES } from "./index.js";
 import { PlatformCalDavSchema } from "./schema.js";
 
 describe("CalDAV resource membership", () => {
@@ -173,6 +173,19 @@ describe("CalDAV read", () => {
                 )
             )[0],
         ).toBe("caldav:invalid-response");
+    });
+
+    it("rejects a feed that expands past 10 MiB after decompression", async () => {
+        const oversized: FeedFetch = async () =>
+            new Response("A".repeat(MAX_FEED_BYTES + 1), { status: 200 });
+        expect(
+            (
+                await read(
+                    new CalDav(session, oversized),
+                    "https://example.test/cal.ics",
+                )
+            )[0],
+        ).toBe("caldav:feed-failed");
     });
 
     // Node-runtime redirect + undici fetch regression: integration/dav-node.integration.mjs
