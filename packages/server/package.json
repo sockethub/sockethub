@@ -19,6 +19,7 @@
   },
   "files": [
     "dist/",
+    "!dist/**/*.map",
     "bin/",
     "res/",
     "static/"
@@ -71,7 +72,7 @@
   },
   "scripts": {
     "build": "bun run clean && bun build src/index.ts src/platform.ts src/platform-process.ts src/platform-discovery.ts --outdir dist --target node --format esm --splitting --minify-whitespace --minify-syntax --sourcemap=external --external '@sockethub/*' --external '@sentry/node' --external '@sentry/profiling-node'",
-    "build:res": "rm -rf res && mkdir -p res && cp ../../node_modules/@sockethub/client/dist/sockethub-client.min.js res/sockethub-client.js && cp ../../node_modules/socket.io-client/dist/socket.io.js res/socket.io.js",
+    "build:res": "bun ./scripts/build-res.ts",
     "clean": "rm -rf dist",
     "clean:deps": "rm -rf node_modules",
     "dev": "bun run --hot ./bin/sockethub --examples",

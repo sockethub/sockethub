@@ -152,12 +152,15 @@ metrics and traces. Logs are opt-in. Profiling is disabled when its sample rate
 is zero. Run `sockethub --sentry-test --config /path/to/config.json` to send a
 verification event and exit.
 
-The published server package intentionally omits source maps. They accounted
-for most of the package size while providing limited value for the server
-bundles. Source maps are not uploaded to Sentry either: Sockethub does not
+The published server package intentionally omits the source maps of the server
+bundles. They accounted for most of the package size while providing limited
+value. Source maps are not uploaded to Sentry either: Sockethub does not
 currently run a release artifact upload, and its public source remains the
-debugging reference. If artifact uploads are added later, maps should remain
-excluded from npm packages.
+debugging reference. If artifact uploads are added later, server maps should
+remain excluded from npm packages. The one map it does include belongs to the
+minified browser client: the server serves it at
+`/sockethub-client.min.js.map`, and browsers fetch it only when developer tools
+are open.
 
 The build also leaves the Sentry runtime packages external. The package
 manager can then install the profiler binary appropriate for the deployment
