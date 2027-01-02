@@ -69,7 +69,7 @@ try {
         await fetchMetadata(platform, url);
         throw new Error("controlled fetch unexpectedly succeeded");
     } catch (err) {
-        if (!String(err).includes("500 Internal Server Error")) throw err;
+        if (!String(err).includes("HTTP 500")) throw err;
     }
     const first = await fetchMetadata(platform, url);
     const second = await fetchMetadata(platform, url);
